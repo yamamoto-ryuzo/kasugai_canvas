@@ -1292,11 +1292,21 @@ async function addKascLayer(item, baseUrl, preloaded, paneName) {
     }
     // GeometryGenerator/CentroidFill/線装飾生成地物の展開(Leaflet は
     // ネイティブ経路が無いため生成地物として追加)+ displacement 座標変位
+    let qmlSourceGeojson = null;
+    const currentMpp = () => {
+      const z = map.getZoom?.() ?? 0;
+      const lat = map.getCenter?.()?.lat || 0;
+      return 156543.03392 * Math.cos(lat * Math.PI / 180) / 2 ** z;
+    };
+    const expandQmlGenerated = target => qmlExpandGeneratedFeatures(target, item._qml, {
+      decor: { markerline: true, hashline: true, arrow: true },
+      displacement: true, metersPerPx: currentMpp() });
     if (item._qml && geojson?.features?.length) {
       try {
-        qmlExpandGeneratedFeatures(geojson, item._qml, {
-          decor: { markerline: true, hashline: true, arrow: true },
-          displacement: true });
+        // templated line は画面 px 間隔のため、zoomend 再生成用に展開前の
+        // 素ジオメトリを保持する。Leaflet は生成地物経路なので位置も縮尺依存
+        qmlSourceGeojson = JSON.parse(JSON.stringify(geojson));
+        expandQmlGenerated(geojson);
       } catch (_) {}
     }
     // symbollevels=1 の近似: pass 順に地物を並べ替え(SVG レンダラは追加順が z 順)
@@ -1441,6 +1451,15 @@ async function addKascLayer(item, baseUrl, preloaded, paneName) {
     // パスは setStyle、QML アイコンマーカーは setIcon で再生成し、
     // パターン塗りも再適用する
     item._qmlRestyle = () => {
+      if (item._qml?.screenUnitTemplated && qmlSourceGeojson) {
+        try {
+          const regen = JSON.parse(JSON.stringify(qmlSourceGeojson));
+          expandQmlGenerated(regen);
+          layer.clearLayers();
+          layer.addData(regen);
+          item._geojson = regen;
+        } catch (_) {}
+      }
       layer.eachLayer(sub => {
         try {
           if (sub instanceof L.Marker) {

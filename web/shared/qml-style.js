@@ -4429,6 +4429,9 @@ export function compileQmlStyle(xmlText, baseUrl, preloadedImages = new Map(), e
     // is_layer_visible() を含むか。他レイヤーの登録・表示切替後に
     // スタイル/ラベルの再評価が必要になるため、エンジンはこれをゲートにする
     usesLayerVisibility: /is_layer_visible\s*\(/i.test(String(xmlText)),
+    // MarkerLine/HashLine の画面単位間隔はズーム追随再配置が必要。
+    // Cesium など座標へ焼き込むエンジンでは縮尺変化時の再適用ゲートに使う
+    screenUnitTemplated: /class="(?:MarkerLine|HashLine|HashedLine)"/i.test(String(xmlText)),
     // @map_scale/@scale DD/式 またはルール別縮尺(scalemin/maxdenom)を含むか。
     // 縮尺変化でシンボル解決が変わるため、エンジンはこれをゲートに
     // ズーム確定後の再評価を行う

@@ -103,7 +103,11 @@ const near = (a, b, eps = 1e-5) => Math.abs(a - b) <= eps;
         }
       }
     }
-    return { pts, segs };
+    const scene = window._viewer.scene;
+    const center = Cesium.Cartesian3.fromDegrees(139.65, 35.62, 0);
+    const d = Math.max(Cesium.Cartesian3.distance(scene.camera.positionWC || scene.camera.position, center), 1);
+    const mpp = 2 * d * Math.tan(scene.camera.frustum.fovy / 2) / (scene.canvas.clientHeight || scene.canvas.height || 1);
+    return { pts, segs, mpp };
   });
   const ex = c.pts.filter(q => near(q.p[1], 35.606, 1e-5));
   report("cesium marker extraItems rendered", ex.length === 3 && [139.615, 139.65, 139.685].every(x => ex.some(q => near(q.p[0], x, 1e-5))), JSON.stringify(ex));
@@ -112,7 +116,9 @@ const near = (a, b, eps = 1e-5) => Math.abs(a - b) <= eps;
   report("cesium marker trim rendered", reg.length > 5 && Math.min(...reg.map(q => q.p[0])) >= 139.619 && Math.max(...reg.map(q => q.p[0])) <= 139.681, `n=${reg.length} x=${Math.min(...reg.map(q => q.p[0]))}..${Math.max(...reg.map(q => q.p[0]))}`);
   const hx = c.segs.filter(s => near(s.mid[1], 35.62, 1e-5));
   report("cesium hash extraItems rendered", hx.length === 3 && [139.615, 139.65, 139.685].every(x => hx.some(s => near(s.mid[0], x, 1e-5))), JSON.stringify(hx.map(s => s.mid)));
-  report("cesium hash tick length scale", hx.length === 3 && hx.every(s => s.len > 35 && s.len < 50), JSON.stringify(hx.map(s => Math.round(s.len * 10) / 10)));
+  const tickPx = 4 * 96 / 25.4;
+  const expectedTick = tickPx * c.mpp;
+  report("cesium hash tick length follows screen px", hx.length === 3 && hx.every(s => Math.abs(s.len / expectedTick - 1) < 0.2), `len=${JSON.stringify(hx.map(s => Math.round(s.len * 10) / 10))} expected=${Math.round(expectedTick * 10) / 10} mpp=${Math.round(c.mpp * 100) / 100}`);
   const hr = c.segs.filter(s => near(s.mid[1], 35.614, 2e-3));
   report("cesium hash trim rendered", hr.length > 5 && Math.min(...hr.map(s => s.mid[0])) >= 139.619 && Math.max(...hr.map(s => s.mid[0])) <= 139.681, `n=${hr.length} x=${Math.min(...hr.map(s => s.mid[0]))}..${Math.max(...hr.map(s => s.mid[0]))}`);
   await pg.close();

@@ -14600,7 +14600,7 @@ const scheduleQmlScaleRefresh = () => {
     lastQmlScaleDenom = denom;
     for (const item of getOrderedLayerItems()) {
       const style = item?.qmlStyle;
-      if (!style?.scaleDependent) continue;
+      if (!(style?.scaleDependent || style?.screenUnitTemplated)) continue;
       const entry = vectorDataSources.find(e => e.id === item.id);
       if (entry) {
         try {

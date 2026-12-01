@@ -503,7 +503,7 @@ export function geomInteriorPointGeo(geom) {
 // __kasc_gspec(properties、embedProps 時。OL/navara 等の props 参照経路用)へ
 // 埋め込む。MapLibre は properties がタイルへ直列化されるため embedProps:false
 // にして feature.__qmlSpec のみ参照する
-export function qmlExpandGeneratedFeatures(geojson, compiled, { geomGen = true, centroid = true, embedProps = true, useIds = false, decor = null, displacement = false } = {}) {
+export function qmlExpandGeneratedFeatures(geojson, compiled, { geomGen = true, centroid = true, embedProps = true, useIds = false, decor = null, displacement = false, metersPerPx = TRIM_PX_TO_M } = {}) {
   if (!compiled?.evaluate || !geojson?.features?.length) return null;
   // 再適用(maplibre の @map_scale 再焼き込み等)で生成地物が増殖しないよう
   // 既存の生成地物を除去してから展開する(冪等)。識別は feature.__qmlSpec
@@ -569,7 +569,7 @@ export function qmlExpandGeneratedFeatures(geojson, compiled, { geomGen = true, 
       const lat = (() => { try {
         const bb = geomBbox(f.geometry); return bb ? (bb[1] + bb[3]) / 2 : 0;
       } catch (_) { return 0; } })();
-      const degPerPx = TRIM_PX_TO_M / Math.max(111319.9 * Math.cos(lat * Math.PI / 180), 1e-6);
+      const degPerPx = (Number(metersPerPx) || TRIM_PX_TO_M) / Math.max(111319.9 * Math.cos(lat * Math.PI / 180), 1e-6);
       const px = v => (Number(v) || 0) * degPerPx;
       const shim = { getType: () => f.geometry.type, getCoordinates: () => f.geometry.coordinates };
       const lineCoords = () => f.geometry.type === "LineString" ? [f.geometry.coordinates]

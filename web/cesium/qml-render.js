@@ -1096,6 +1096,11 @@ function markerlineDecorSamples3D(pos, decor, partIdx = 0) {
   const MAX = 500;
   const out = [];
   if (!pos || pos.length < 2) return out;
+  // QGIS の MM/Pixel/Point 系は画面単位。カメラ距離から現在地点の
+  // m/px を推定し、ズームで間隔が変わらないようにする(未取得時は従来の
+  // 1:1万基準へフォールバック)。再サンプリングは縮尺変化時の再適用が担う。
+  const mpp = metersPerPixelAt(pos[Math.floor(pos.length / 2)]) || LABEL_M_PER_PX;
+  const screenPxToM = v => v * mpp;
   // QGIS 4.2+: trim_distance_start/end は templated line の配置にも効く。
   // Percentage は元ライン全長比、MapUnit/MetersInMapUnits はメートル近似、
   // 絵単位は px→m の既存規約で切断する。
@@ -1108,7 +1113,7 @@ function markerlineDecorSamples3D(pos, decor, partIdx = 0) {
       if (u === "Percentage") return total0 * v / 100;
       if (u === "MetersInMapUnits" || u === "RenderMetersInMapUnits") return v;
       if (u === "MapUnit") return v * 111319.9;
-      return (sizeToPx(v, u) || 0) * LABEL_M_PER_PX;
+      return screenPxToM(sizeToPx(v, u) || 0);
     };
     pos = trimCartesianPositions(pos, conv(ts0, decor.trimStartUnit), conv(te0, decor.trimEndUnit));
     if (!pos || pos.length < 2) return out;
@@ -1119,7 +1124,7 @@ function markerlineDecorSamples3D(pos, decor, partIdx = 0) {
     const u = String(decor.blankSegmentsUnit || "MM");
     if (u === "MetersInMapUnits" || u === "RenderMetersInMapUnits") return v;
     if (u === "MapUnit") return v * 111319.9;
-    return (sizeToPx(v, u) || 0) * LABEL_M_PER_PX;
+    return screenPxToM(sizeToPx(v, u) || 0);
   };
   const blank = blankCheckForPart(decor, partIdx, blankConv);
   const ll = pos.map(p => Cesium.Cartographic.fromCartesian(p));
@@ -1161,8 +1166,8 @@ function markerlineDecorSamples3D(pos, decor, partIdx = 0) {
   };
   const flags = new Set(String(decor.placement || "interval").split(/[|,\s]+/).filter(Boolean));
   if (!flags.size) flags.add("interval");
-  const off = (decor.offsetAlongPx || 0) * LABEL_M_PER_PX;
-  const avg = (decor.avgAnglePx || 0) * LABEL_M_PER_PX;
+  const off = screenPxToM(decor.offsetAlongPx || 0);
+  const avg = screenPxToM(decor.avgAnglePx || 0);
   const n = pos.length;
   const isRing = n > 2 && eq(0, n - 1);
   const windowAngle = d => avg > 0 ? (() => {
@@ -1172,7 +1177,7 @@ function markerlineDecorSamples3D(pos, decor, partIdx = 0) {
     return Math.atan2(cb.longitude - ca.longitude, cb.latitude - ca.latitude);
   })() : undefined;
   if (flags.has("interval")) {
-    const step = Math.max((decor.intervalPx || 30), 5) * LABEL_M_PER_PX;
+    const step = Math.max(screenPxToM(decor.intervalPx || 30), 1e-6);
     let d = off;
     if (isRing && total > 0 && off !== 0) d = ((off % total) + total) % total;
     for (; d <= total && out.length < MAX; d += step) {
@@ -1405,7 +1410,7 @@ function renderLineDecor(entity, decor, t, { addAux, clamp, opacity, partIdx = 0
   } else if (decor.kind === "hashline" && decor.tick) {
     entity.polyline.show = new Cesium.ConstantProperty(false);
     const tick = decor.tick;
-    const half = (tick.lengthPx || 4) * LABEL_M_PER_PX / 2;
+    const half = (metersPerPixelAt(pos[Math.floor(pos.length / 2)]) || LABEL_M_PER_PX) * (tick.lengthPx || 4) / 2;
     const tickAng = (tick.angleDeg ?? 90) * Math.PI / 180;
     // placement/blank_segments/trim(QGIS 4.2+)を含む共通サンプラーを使う
     for (const s of markerlineDecorSamples3D(pos, decor, partIdx)) {
@@ -1698,7 +1703,25 @@ export function installLabelDeclutter(scene, getSources) {
 let _muInstalled = false;
 let _muTimer = null;
 let _muLast = 0;
+let _muScene = null;
+// 現在のカメラ/画布から、指定地点での 1px あたりメートルを推定する。
+// MarkerLine/HashLine の QGIS 画面単位配置をズーム追随させるために使う。
+function metersPerPixelAt(pos) {
+  try {
+    const scene = _muScene;
+    const canvas = scene?.canvas;
+    const frustum = scene?.camera?.frustum;
+    const camPos = scene?.camera?.positionWC || scene?.camera?.position;
+    if (!(canvas && camPos && pos && frustum && frustum.fovy !== undefined)) return 0;
+    const h = canvas.clientHeight || canvas.height || 1;
+    const tan = Math.tan(frustum.fovy / 2);
+    if (!(tan > 0)) return 0;
+    const d = Math.max(Cesium.Cartesian3.distance(camPos, pos), 1);
+    return (2 * d * tan) / h;
+  } catch (_) { return 0; }
+}
 export function installMapUnitScaler(scene, getSources) {
+  if (scene) _muScene = scene;
   if (_muInstalled || !scene) return;
   _muInstalled = true;
   const update = () => {

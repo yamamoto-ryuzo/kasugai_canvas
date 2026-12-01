@@ -274,6 +274,9 @@
       <code>trim_distance_start/end</code>（<code>Percentage</code> は元ライン全長比）と
       data-defined <code>extraItems</code>（レイヤ CRS 座標の
       <code>"x y angle, …"</code> 指定位置へ追加マーカー/刻み）を反映する。
+      Cesium ではカメラ距離から現在のメートル/ピクセルを推定し、縮尺変化後に
+      templated line を再配置するため、マーカー間隔・刻み長もズームへ追随する。
+      Leaflet も生成地物を zoomend に現在のメートル/ピクセルで再生成する。
       RasterLine は MapLibre の <code>line-pattern</code> で画像を線に沿って
       繰り返す（Leaflet/Navara は単色近似）・InterpolatedLine は Cesium で幅/色の
       線形補間を再現（ドレープ時は色のみ。MapLibre は line-gradient
