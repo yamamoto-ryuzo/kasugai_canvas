@@ -159,7 +159,8 @@
             <Option name="average_angle_length" type="double" value="4"/>
             <Option name="average_angle_map_unit_scale" type="QString" value="3x:0,0,0,0,0,0"/>
             <Option name="average_angle_unit" type="QString" value="MM"/>
-            <Option name="interval" type="double" value="1000"/>
+            <!-- Canvas 検証フィクスチャの座標は EPSG:4326 GeoJSON のため interval も度単位へ合わせる（投影 CRS レイヤの m 単位は別途 CRS メタが必要） -->
+            <Option name="interval" type="double" value="0.02"/>
             <Option name="label_offset" type="QString" value="1,0"/>
             <Option name="label_offset_map_unit_scale" type="QString" value="3x:0,0,0,0,0,0"/>
             <Option name="label_offset_unit" type="QString" value="MM"/>

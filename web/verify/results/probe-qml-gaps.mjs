@@ -2,13 +2,17 @@
 // LinearReferencing / MaskMarker / predefinedPositionOrder / symbollevels。
 // フィクスチャ: web/verify/qml-gaps/qml-gaps.kasc(実機 QGIS 4.0.1 出力 QML
 // 由来 + 手書き symbollevels.qml)。
-// 使い方: ローカルサーバー(:8510)起動後に
+// 使い方: ローカルサーバー起動後に
 //   node web/verify/results/probe-qml-gaps.mjs [engine ...]
-// 既定は全5エンジン(cesium/maplibre/openlayers/leaflet/navara)。
+// 既定は全6エンジン(cesium/maplibre/openlayers/leaflet/navara/gsimaps)。
+// 開発サーバー等へ向ける場合は CANVAS_BASE を指定する（例: :8520）。
+// 注意: :8510 がインストール済みインスタンスだと checkout 外の古い
+// web/verify を返すことがある。linref.qml が interval=0.02 か確認し、
+// 古い場合は本 repo を配信しているサーバーへ CANVAS_BASE で向ける。
 import { chromium } from "file:///C:/devin/kasugai_canvas/.testtmp/node_modules/playwright/index.mjs";
 import { writeFileSync, mkdirSync } from "node:fs";
 
-const BASE = "http://127.0.0.1:8510";
+const BASE = process.env.CANVAS_BASE || "http://127.0.0.1:8510";
 const KASC = "/verify/qml-gaps/qml-gaps.kasc";
 const OUT = new URL(".", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
 const SHOTS = `${OUT}qml-gaps`;
@@ -16,7 +20,7 @@ mkdirSync(SHOTS, { recursive: true });
 
 const engines = process.argv.slice(2).length
   ? process.argv.slice(2)
-  : ["cesium", "maplibre", "openlayers", "leaflet", "navara"];
+  : ["cesium", "maplibre", "openlayers", "leaflet", "navara", "gsimaps"];
 
 const results = { checks: [], screenshots: [] };
 const ok = (eng, name, cond, extra = "") => {
@@ -150,6 +154,25 @@ for (const eng of engines) {
     ok(eng, "Navara レイヤ読込", r.layers >= 5, `layers=${r.layers}`);
     ok(eng, "predefinedPositionOrder→variableAnchors", r.varAnchors);
     ok(eng, "LinearReferencing→text マテリアル", r.linrefText);
+  }
+
+  if (eng === "gsimaps") {
+    // vendored GSI Maps は iframe 内 Leaflet/作図へ描くため、全 frame の
+    // permanent tooltip・marker・SVG path を合計して実描画を確認する
+    const r = { tooltips: 0, markers: 0, paths: 0, frames: 0 };
+    for (const fr of page.frames()) {
+      try {
+        const x = await fr.evaluate(() => ({
+          tooltips: document.querySelectorAll(".kasc-label").length,
+          markers: document.querySelectorAll(".leaflet-marker-icon").length,
+          paths: document.querySelectorAll("svg.leaflet-zoom-animated path").length,
+        }));
+        r.tooltips += x.tooltips; r.markers += x.markers; r.paths += x.paths; r.frames++;
+      } catch (_) { /* frame 跨ぎ失敗は無視 */ }
+    }
+    ok(eng, "QML ラベル tooltip", r.tooltips >= 3, `tips=${r.tooltips}`);
+    ok(eng, "QML マーカー/生成点", r.markers >= 5, `markers=${r.markers}`);
+    ok(eng, "QML 線/面 path", r.paths >= 5, `paths=${r.paths}`);
   }
 
   const shot = `${SHOTS}/${eng}.png`;

@@ -182,7 +182,11 @@
       radius/weight_expression/maximum_value/colorramp も反映・
       Navara はフォールバック点）・
       pointCluster（OL/MapLibre/Cesium/Leaflet のクラスタ。
-      Leaflet は tolerance→maxClusterRadius・件数バッジ色も反映）・
+      Leaflet は tolerance→maxClusterRadius・件数バッジ色も反映。
+      <code>centerSymbol</code> は Cesium の件数バッジへ適用）・
+      pointDisplacement（Cesium は QGIS C++ 準拠の Ring/ConcentricRings/Grid
+      配置・輪郭円・centerSymbol を再現。他エンジンは共有の座標変位で
+      リング/グリッド配置を近似し、グルーピング距離は基準縮尺固定）・
       invertedPolygonRenderer（地物を穴とした世界矩形マスクで再現）・
       25dRenderer（固定高さの押出し近似）・
       RandomMarkerFill（count_method=面積密度時は間隔を
@@ -256,7 +260,7 @@
       ジオメトリで実交差判定（<code>obstacleType</code> の 内部/境界のみ/全体 を
       区別）、Leaflet=地物 bbox 近似、MapLibre/OpenLayers=衝突判定の制約上
       非適用。<br>
-      未対応/近似: SimpleLine の線端トリム(<code>trim_distance_start/end</code>)は全エンジンでジオメトリ切断近似（基準縮尺1:1万換算。OpenLayers は解像度連動）・破線開始オフセット(<code>dash_pattern_offset</code>)は OpenLayers/Leaflet のみ・ライン <code>&lt;effect&gt;</code> は MapLibre が <code>line-blur</code>・Cesium が <code>PolylineGlowMaterial</code> で近似・ジオメトリジェネレータ・ダイアグラム(Pie/Histogram)は簡易canvas描画・InterpolatedLineはセグメント分割近似・AnimatedMarkerは先頭フレーム静止表示・ラベルマスクは不透明背景近似・
+      未対応/近似: SimpleLine の線端トリム(<code>trim_distance_start/end</code>)は全エンジンでジオメトリ切断近似（基準縮尺1:1万換算。OpenLayers は解像度連動）・破線開始オフセット(<code>dash_pattern_offset</code>)は OpenLayers/Leaflet のみ・SimpleFill <code>offset</code> はパターンタイル内の平行移動のみで、QGIS のような塗り＋アウトライン全体の変位は未再現・ライン <code>&lt;effect&gt;</code> は MapLibre が <code>line-blur</code>・Cesium が <code>PolylineGlowMaterial</code> で近似・ジオメトリジェネレータ・ダイアグラム(Pie/Histogram)は簡易canvas描画・InterpolatedLineはセグメント分割近似・AnimatedMarkerは先頭フレーム静止表示・ラベルマスクは不透明背景近似・
       ドロップシャドウは Cesium/Leaflet でオフセット近似・
       MarkerLine/HashLine/ArrowLine の形状は OpenLayers・Cesium
       （補助エンティティでマーカー/刻み/矢羽を配置）と MapLibre
@@ -266,7 +270,8 @@
       RasterLine は MapLibre の <code>line-pattern</code> で画像を線に沿って
       繰り返す（Leaflet/Navara は単色近似）・InterpolatedLine は Cesium で幅/色の
       線形補間を再現（ドレープ時は色のみ。MapLibre は line-gradient
-      で色補間。その他は単色近似）・
+      で色補間。その他は単色近似）・Lineburst も同じ補間経路で
+      始端→終端の色変化を近似（線幅は固定幅）・
       FilledLine（塗りつぶしライン）= ネストした fill サブシンボルを取り込み、
       Cesium は <code>CorridorGraphics</code> で line_width 幅の帯を塗り
       （outline は帯両縁ラインで近似）、MapLibre/OpenLayers/Leaflet/Navara は
@@ -274,7 +279,10 @@
       標点へ距離ラベル＋任意マーカー（Cesium=補助エンティティ、
       MapLibre=生成点 symbol レイヤ、OpenLayers=ジオメトリ関数スタイル、
       Leaflet=permanent tooltip、Navara=生成点 text マテリアル。
-      地図単位=m・QGIS と同じく基線は非表示）・VectorField（ベクトル場）=
+      interval は QGIS 側レイヤ座標系の単位（EPSG:4326 では度）として解釈し、
+      QGIS と同じく基線は非表示。ただし投影座標系（メートル）のレイヤを
+      GeoJSON 出力で EPSG:4326 へ変換した場合は元 CRS 情報が欠けるため、
+      interval の単位ずれは残存課題）・VectorField（ベクトル場）=
       x_attribute/y_attribute（Cartesian/Polar/HeightOnly）で矢印画像を
       回転・拡縮して全エンジン表示（ネスト SimpleLine の色・太さを反映。
       線形描画ではなく画像近似）・MaskMarker=ネストしたマーカー
@@ -338,7 +346,15 @@
       カメラ高→縮尺分母（ルール縮尺→距離換算と同係数）で評価し、
       カメラ停止（moveend）後に対象レイヤを再マウントして現在縮尺で
       再評価する（範囲外ラベルは text メッシュのみ show=false）。
-      <strong>GSI Maps</strong>=未対応（凡例スウォッチのみ）。</p>
+      <strong>GSI Maps</strong>=部分対応。共有 QML コンパイラを
+      <code>loadCompiledQml(..., "gsimaps")</code> で適用し、2D 作図レイヤへ
+      塗り/線色・線幅・透過度・マーカー canvas アイコンを渡し、
+      <code>&lt;labeling&gt;</code> は iframe 内 Leaflet の permanent tooltip
+      で描画する。invertedPolygonRenderer・GeometryGenerator・CentroidFill・
+      線装飾（MarkerLine/HashLine/ArrowLine/LinearReferencing/InterpolatedLine）・
+      pointDisplacement も共有の生成地物/マスク変換で近似する。パターン塗り・
+      heatmapRenderer・pointCluster は未対応またはフォールバック、Globe モードは
+      点・線・面の簡易色近似（実機検証: <code>web/verify/results/qml-gaps/gsimaps.png</code>）。</p>
       <p>MapLibre のベクター拡張: <code>extrude=&lt;m&gt;</code>/<code>z=&lt;m&gt;</code>
       オプションと QML 2.5D レンダラは <code>fill-extrusion</code> レイヤへ変換、
       InterpolatedLine は <code>lineMetrics</code>＋<code>line-gradient</code>
