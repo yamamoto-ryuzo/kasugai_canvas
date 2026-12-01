@@ -479,8 +479,13 @@ function _applyQmlStyleToDataSourceInner(ds, style, { clamp = false, clampRef = 
         }
         // 線端トリム(QML trim_distance): 基準縮尺換算のメートル値で
         // Cartesian3 位置列を弦距離切断する近似
-        const tsU = (spec.line.trimStartPx || 0) * TRIM_PX_TO_M;
-        const teU = (spec.line.trimEndPx || 0) * TRIM_PX_TO_M;
+        // templated line(MarkerLine/HashLine)の trim は renderLineDecor 内の
+        // サンプラーが元ライン基準で処理する。ここで先に切断すると二重適用になり、
+        // 特に Percentage は全長比がずれるため対象外にする
+        const decorTrims = spec.line.decor
+          && (Number(spec.line.decor.trimStartNum) || Number(spec.line.decor.trimEndNum));
+        const tsU = decorTrims ? 0 : (spec.line.trimStartPx || 0) * TRIM_PX_TO_M;
+        const teU = decorTrims ? 0 : (spec.line.trimEndPx || 0) * TRIM_PX_TO_M;
         if (tsU > 0 || teU > 0) {
           const pos0 = entity.polyline.positions?.getValue?.(t);
           if (pos0?.length >= 2) {
@@ -1091,6 +1096,23 @@ function markerlineDecorSamples3D(pos, decor, partIdx = 0) {
   const MAX = 500;
   const out = [];
   if (!pos || pos.length < 2) return out;
+  // QGIS 4.2+: trim_distance_start/end は templated line の配置にも効く。
+  // Percentage は元ライン全長比、MapUnit/MetersInMapUnits はメートル近似、
+  // 絵単位は px→m の既存規約で切断する。
+  const ts0 = Number(decor.trimStartNum) || 0, te0 = Number(decor.trimEndNum) || 0;
+  if (ts0 || te0) {
+    let total0 = 0;
+    for (let i = 1; i < pos.length; i++) total0 += Cesium.Cartesian3.distance(pos[i - 1], pos[i]);
+    const conv = (v, unit) => {
+      const u = String(unit || "MM");
+      if (u === "Percentage") return total0 * v / 100;
+      if (u === "MetersInMapUnits" || u === "RenderMetersInMapUnits") return v;
+      if (u === "MapUnit") return v * 111319.9;
+      return (sizeToPx(v, u) || 0) * LABEL_M_PER_PX;
+    };
+    pos = trimCartesianPositions(pos, conv(ts0, decor.trimStartUnit), conv(te0, decor.trimEndUnit));
+    if (!pos || pos.length < 2) return out;
+  }
   // blank_segments_unit → メートル距離 変換(MapUnit=4326度を m 概算換算、
   // 絵単位は px→m の既存 LABEL_M_PER_PX 規約、MetersInMapUnits=生値)
   const blankConv = v => {
@@ -1203,8 +1225,10 @@ function markerlineDecorSamples3D(pos, decor, partIdx = 0) {
 // 画面上方向(線分方位 rad)から hash_angle 度の刻みを地図上に作る
 function offsetPos(pos, azimuthRad, distM) {
   const c = Cesium.Cartographic.fromCartesian(pos);
-  const dLon = (distM * Math.sin(azimuthRad)) / (111320 * Math.cos(c.latitude));
-  const dLat = (distM * Math.cos(azimuthRad)) / 110540;
+  // 111320/110540 はメートル/度。Cartographic はラジアンなので度へ換算後に
+  // ラジアンへ戻す(戻さないと約57.3倍の偏移になる)
+  const dLon = Cesium.Math.toRadians((distM * Math.sin(azimuthRad)) / (111320 * Math.cos(c.latitude)));
+  const dLat = Cesium.Math.toRadians((distM * Math.cos(azimuthRad)) / 110540);
   return Cesium.Cartesian3.fromRadians(c.longitude + dLon, c.latitude + dLat, c.height);
 }
 
@@ -1365,12 +1389,26 @@ function renderLineDecor(entity, decor, t, { addAux, clamp, opacity, partIdx = 0
       if (decor.rotateMarker !== false && s.angle !== undefined) bb.billboard.rotation = -(s.angle - Math.PI / 2);
       addAux(bb);
     }
+    // QGIS 4.2+: ExtraItems はレイヤCRS(4326)の絶対座標と明示角で追加描画
+    if (decor.extraItems?.length) {
+      const h0 = Cesium.Cartographic.fromCartesian(pos[0]).height || 0;
+      for (const it of decor.extraItems) {
+        addAux({
+          position: Cesium.Cartesian3.fromDegrees(it.x, it.y, h0),
+          billboard: { image: cv,
+            verticalOrigin: Cesium.VerticalOrigin.CENTER,
+            horizontalOrigin: Cesium.HorizontalOrigin.CENTER,
+            rotation: -(it.angle * Math.PI / 180) },
+        });
+      }
+    }
   } else if (decor.kind === "hashline" && decor.tick) {
     entity.polyline.show = new Cesium.ConstantProperty(false);
     const tick = decor.tick;
     const half = (tick.lengthPx || 4) * LABEL_M_PER_PX / 2;
     const tickAng = (tick.angleDeg ?? 90) * Math.PI / 180;
-    for (const s of samplePolylinePositions(entity, t, Math.max(decor.intervalPx || 10, 3) * LABEL_M_PER_PX)) {
+    // placement/blank_segments/trim(QGIS 4.2+)を含む共通サンプラーを使う
+    for (const s of markerlineDecorSamples3D(pos, decor, partIdx)) {
       const a = s.angle + tickAng - Math.PI / 2;
       // 刻みごとに独立した polyline を作る(繋げるとジグザグになる)。
       // GroundPolyline は arcType GEODESIC のみ対応するため指定しない
@@ -1382,6 +1420,23 @@ function renderLineDecor(entity, decor, t, { addAux, clamp, opacity, partIdx = 0
           clampToGround: new Cesium.ConstantProperty(clamp),
         },
       });
+    }
+    // QGIS 4.2+: ExtraItems。角度はレイヤCRS/画面の x 軸基準 degree、
+    // hash_angle を加算してから北基準方位へ変換する(±両側なので向き反転は無差別)
+    if (decor.extraItems?.length) {
+      const h0 = Cesium.Cartographic.fromCartesian(pos[0]).height || 0;
+      for (const it of decor.extraItems) {
+        const p = Cesium.Cartesian3.fromDegrees(it.x, it.y, h0);
+        const a = Math.PI / 2 - ((it.angle + (tick.angleDeg ?? 90)) * Math.PI / 180);
+        addAux({
+          polyline: {
+            positions: [offsetPos(p, a, -half), offsetPos(p, a, half)],
+            width: new Cesium.ConstantProperty(Math.max(tick.widthPx || 1, 0.5)),
+            material: new Cesium.ColorMaterialProperty(toCesiumColor(mulAlpha(tick.color, opacity))),
+            clampToGround: new Cesium.ConstantProperty(clamp),
+          },
+        });
+      }
     }
   } else if (decor.kind === "arrowline") {
     entity.polyline.show = new Cesium.ConstantProperty(false);

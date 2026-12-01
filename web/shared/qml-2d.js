@@ -375,6 +375,37 @@ export function trimGeoJsonLine(geom, startM = 0, endM = 0) {
 // (qml-style.js REFERENCE_SCALE と同じ 0.00028 m/mm 換算: 1px ≒ 2.8m)
 export const TRIM_PX_TO_M = 2.8;
 
+// templated line の trim_distance_start/end を単位付きで GeoJSON(4326)へ適用。
+// Percentage は各パート全長比、MetersInMapUnits はメートル、絵単位は
+// 基準縮尺 TRIM_PX_TO_M でメートル近似する(MapLibre 等の静的焼き込み用)。
+export function trimGeoJsonLineUnits(geom, startNum = 0, startUnit = "MM", endNum = 0, endUnit = "MM") {
+  if (!geom || (!Number(startNum) && !Number(endNum))) return;
+  const amount = (v, unit, total) => {
+    const n = Number(v) || 0;
+    if (!n) return 0;
+    const u = String(unit || "MM");
+    if (u === "Percentage") return total * n / 100;
+    if (u === "MetersInMapUnits" || u === "RenderMetersInMapUnits") return n;
+    if (u === "MapUnit") return n * 111319.9; // 4326 度を赤道メートル近似
+    return (sizeToPx(n, u) || 0) * TRIM_PX_TO_M;
+  };
+  const trimPart = coords => {
+    const mcoords = coords.map(ll2m);
+    let total = 0;
+    for (let i = 1; i < mcoords.length; i++)
+      total += Math.hypot(mcoords[i][0] - mcoords[i - 1][0], mcoords[i][1] - mcoords[i - 1][1]);
+    const m = trimCoordsPlanar(mcoords,
+      amount(startNum, startUnit, total), amount(endNum, endUnit, total));
+    return m.map(m2ll);
+  };
+  if (geom.type === "LineString") {
+    const c = trimPart(geom.coordinates);
+    if (c !== geom.coordinates) geom.coordinates = c;
+  } else if (geom.type === "MultiLineString") {
+    geom.coordinates = geom.coordinates.map(c => trimPart(c));
+  }
+}
+
 // ラインジオメトリを stepMap 単位でサンプリング → [x, y, セグメント角度rad]
 function sampleLineGeom(geom, stepMap) {
   const lines = geom.getType() === "LineString" ? [geom.getCoordinates()] : (geom.getCoordinates?.() || []);
@@ -548,6 +579,26 @@ export function qmlExpandGeneratedFeatures(geojson, compiled, { geomGen = true, 
       for (const lspec of spec.lines || (spec.line ? [spec.line] : [])) {
         const d = lspec?.decor;
         if (!d) continue;
+        // QGIS 4.2+: ExtraItems("x y angle,…")は通常配置とは独立に追加描画される。
+        // 座標はレイヤCRS(Canvas 内部では 4326)のため、そのまま生成地物座標に使う。
+        if (decor.extraItems !== false && d.extraItems?.length) {
+          if (d.kind === "markerline" && d.markers?.length) {
+            for (const it of d.extraItems) {
+              push(f, { markers: d.markers.map(m => ({ ...m, rotationDeg: (m.rotationDeg || 0) + it.angle })) },
+                { type: "Point", coordinates: [it.x, it.y] });
+            }
+          } else if (d.kind === "hashline" && d.tick) {
+            const half = px(d.tick.lengthPx || 4) / 2;
+            const tickAng = (d.tick.angleDeg ?? 90) * Math.PI / 180;
+            for (const it of d.extraItems) {
+              const a = it.angle * Math.PI / 180 + tickAng;
+              push(f, { line: { color: d.tick.color, widthPx: d.tick.widthPx } },
+                { type: "LineString", coordinates: [
+                  [it.x - Math.cos(a) * half, it.y - Math.sin(a) * half],
+                  [it.x + Math.cos(a) * half, it.y + Math.sin(a) * half]] });
+            }
+          }
+        }
         if (d.kind === "markerline" && decor.markerline && d.markers?.length) {
           for (const s of markerlineDecorSamples(shim, d, px)) {
             const rot = d.rotateMarker === false ? 0 : s.angle * 180 / Math.PI;
@@ -840,10 +891,30 @@ export function markerlineDecorSamples(geom, decor, px) {
     if (u === "MapUnit" || u === "MetersInMapUnits" || u === "RenderMetersInMapUnits") return v;
     return px(sizeToPx(v, u) || 0);
   };
+  // QGIS 4.2+: trim_distance_start/end は templated line の配置計算にも効く。
+  // Percentage は元ライン全長比、MapUnit/MetersInMapUnits は座標単位、
+  // 絵単位は px 経由で現在縮尺換算する。
+  const trimConv = (v, unit, total) => {
+    const n = Number(v) || 0;
+    if (!n) return 0;
+    const u = String(unit || "MM");
+    if (u === "Percentage") return total * n / 100;
+    if (u === "MapUnit" || u === "MetersInMapUnits" || u === "RenderMetersInMapUnits") return n;
+    return px(sizeToPx(n, u) || 0);
+  };
   let partIdx = -1;
   let firstPart = true;
-  for (const c of lines) {
-    if (!c || c.length < 2) continue;
+  for (const c0 of lines) {
+    if (!c0 || c0.length < 2) continue;
+    let c = c0;
+    const ts0 = Number(decor.trimStartNum) || 0, te0 = Number(decor.trimEndNum) || 0;
+    if (ts0 || te0) {
+      const total0 = totalLen(c0);
+      c = trimCoordsPlanar(c0,
+        trimConv(ts0, decor.trimStartUnit, total0),
+        trimConv(te0, decor.trimEndUnit, total0));
+      if (!c || c.length < 2) continue;
+    }
     partIdx++;
     const isFirst = firstPart; firstPart = false;
     if (out.length >= MAX) break;
@@ -854,9 +925,12 @@ export function markerlineDecorSamples(geom, decor, px) {
     const cum = [0];
     for (let i = 1; i < n; i++) cum.push(cum[i - 1] + Math.hypot(c[i][0] - c[i - 1][0], c[i][1] - c[i - 1][1]));
     const blank = blankCheckForPart(decor, partIdx, blankConv);
-    const windowAngle = d => avg > 0
-      ? segAng(pointAt(c, Math.max(0, d - avg)), pointAt(c, Math.min(total, d + avg)))
-      : undefined;
+    const windowAngle = d => {
+      if (!(avg > 0)) return undefined;
+      const a = pointAt(c, Math.max(0, d - avg));
+      const b = pointAt(c, Math.min(total, d + avg));
+      return Math.atan2(b.y - a.y, b.x - a.x);
+    };
     if (flags.has("interval")) {
       const stepMap = Math.max(px(decor.intervalPx || 30), 1e-6);
       let d = off;
@@ -1129,10 +1203,11 @@ function decorToOlStyles(decor, geom, resolution, OL) {
     const t = decor.tick;
     const half = px(t.lengthPx) / 2;
     const tickAng = (t.angleDeg ?? 90) * Math.PI / 180;
-    const segs = sampleLineGeom(geom, step).map(([x, y, ang]) => {
-      const a = ang + tickAng - Math.PI / 2; // hash_angle=90 → 線分直交
+    // placement/blank_segments/trim(QGIS 4.2+)も通常マーカー線と同じサンプラーで処理する
+    const segs = markerlineDecorSamples(geom, decor, px).map(smp => {
+      const a = smp.angle + tickAng - Math.PI / 2; // hash_angle=90 → 線分直交
       const c = Math.cos(a) * half, s = Math.sin(a) * half;
-      return [[x - c, y - s], [x + c, y + s]];
+      return [[smp.x - c, smp.y - s], [smp.x + c, smp.y + s]];
     });
     if (!segs.length) return [];
     return [new Style({
@@ -1654,11 +1729,16 @@ export function maplibreApplyQml(geojson, compiled) {
     // 基準縮尺換算で切断する近似(4326 → メルカトル換算で m 単位切断)
     {
       const tr = spec.line ?? spec.outline;
-      if (tr && (tr.trimStartPx || tr.trimEndPx) &&
-          /LineString/.test(feature.geometry?.type || "")) {
-        trimGeoJsonLine(feature.geometry,
-          (tr.trimStartPx || 0) * TRIM_PX_TO_M,
-          (tr.trimEndPx || 0) * TRIM_PX_TO_M);
+      if (tr && /LineString/.test(feature.geometry?.type || "")) {
+        const d = tr.decor;
+        if (d && (Number(d.trimStartNum) || Number(d.trimEndNum))) {
+          trimGeoJsonLineUnits(feature.geometry,
+            d.trimStartNum, d.trimStartUnit, d.trimEndNum, d.trimEndUnit);
+        } else if (tr.trimStartPx || tr.trimEndPx) {
+          trimGeoJsonLine(feature.geometry,
+            (tr.trimStartPx || 0) * TRIM_PX_TO_M,
+            (tr.trimEndPx || 0) * TRIM_PX_TO_M);
+        }
       }
     }
     feature.properties = feature.properties || {};

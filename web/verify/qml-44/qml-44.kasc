@@ -1,0 +1,7 @@
+title: qml 4.4 verify
+base: ベースマップなし | none
+cam: 初期 | 35.613 | 139.65 | h=17000 | p=-90
+geojson: qmltest_44StaticDD | canvas_data/static_dd.geojson | style=canvas_data/static_dd.qml | on
+geojson: qmltest_44MarkerExtra | canvas_data/marker_extra.geojson | style=canvas_data/marker_extra.qml | on
+geojson: qmltest_44HashExtra | canvas_data/hash_extra.geojson | style=canvas_data/hash_extra.qml | on
+geojson: qmltest_44CatMulti | canvas_data/cat_multi.geojson | style=canvas_data/cat_multi.qml | on

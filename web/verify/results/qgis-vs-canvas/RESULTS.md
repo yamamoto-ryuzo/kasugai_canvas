@@ -10,6 +10,23 @@ Canvas ビューポート: QGIS キャンバス実解像度 1514×913 / カメ�
 （gsimaps は iframe 内 tilePane を非表示化して同等条件にする）
 対象エンジン: cesium / maplibre / openlayers / leaflet / navara / gsimaps（全6）
 
+## QGIS 4.4 新規項目ペア検証（2026-12-02）
+
+対象: 実機 QGIS 4.4.0-Auckland で作成した `web/verify/qml-44/` 4層
+（`qmltest_44StaticDD`/`qmltest_44MarkerExtra`/`qmltest_44HashExtra`/`qmltest_44CatMulti`）。
+実機 QGIS（pid 23784・geo_driver :50453）と Canvas `:8520` を同範囲・白背景でペア撮影。
+
+| レイヤー | 判定 | 備考 |
+|---|---|---|
+| qmltest_44StaticDD | 一致 | DD Static(type=1) `val=3` の線幅が QGIS と同じ太さで描画 |
+| qmltest_44MarkerExtra | 許容近似 | trim 20%/80%・extraItems 3点（0/45/90°）は一致。通常間隔は Cesium の基準縮尺固定換算のため広域では密に見える |
+| qmltest_44HashExtra | 許容近似 | trim/extraItems 位置・角度は一致。`offsetPos` 57.3倍バグ修正後は刻み長さも 4mm 相当（約42m）に正常化。間隔は同上の固定縮尺近似 |
+| qmltest_44CatMulti | 一致 | `<val type="long">` 複数値カテゴリで cls=1/2 が同色、cls=3 が「その他」色 |
+
+機械検証: `node web/verify/qml-44/verify.mjs` = **18/18 PASS**
+（compile・共有2D展開・Cesium entity 座標/回転/長さ・2D3エンジン smoke）。
+ペア画像: `qgis-cesium-qmltest_44*.png` / `canvas-cesium-qmltest_44*.png`。
+
 ## 判定ルール
 
 - **一致**: 形状・色・配置が目視で同じ（微差は許容）

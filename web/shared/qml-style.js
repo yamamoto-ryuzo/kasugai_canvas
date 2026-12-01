@@ -459,7 +459,13 @@ function parseDataDefined(symbolOrLayerEl) {
     if (!def || typeof def !== "object") continue;
     const active = String(def.active ?? "0") === "1" || String(def.active).toLowerCase() === "true";
     if (!active) continue;
-    out[name] = { expression: def.expression ?? "", field: def.field ?? "", type: String(def.type ?? "") };
+    out[name] = {
+      expression: def.expression ?? "",
+      field: def.field ?? "",
+      type: String(def.type ?? ""),
+      // QgsProperty::Static(type=1) は expression/field ではなく val に値が入る
+      value: def.val ?? def.value,
+    };
   }
   return out;
 }
@@ -521,6 +527,23 @@ export function parseBlankSegments(str) {
   return parts;
 }
 
+// QGIS 4.2/4.4: templated line extra items ("x y angle[,x y angle…]")。
+// 座標はレイヤ CRS、角度は degree。QgsSymbolLayerUtils::parseExtraItems 相当。
+export function parseExtraItems(str) {
+  if (str == null || String(str).trim() === "") return [];
+  const out = [];
+  for (const part of String(str).split(",")) {
+    const bits = part.trim().split(/\s+/).filter(Boolean);
+    if (bits.length !== 3) return null;
+    const nums = bits.map(Number);
+    if (nums.some(v => !Number.isFinite(v))) return null;
+    const angle = nums[2];
+    if (angle < 0 || angle > 360) return null;
+    out.push({ x: nums[0], y: nums[1], angle });
+  }
+  return out;
+}
+
 // decor.blankSegments → 線上距離 d が空白内かを返す判定関数。
 // BlankSegmentsWalker 準拠: 距離が [start,end] に入る標点は描画しない。
 // partIdx はマルチパート/リング index(線では part、面リングは ring 相当)。
@@ -559,6 +582,7 @@ function ddValue(dd, names, props, fallback) {
       if (v !== undefined && v !== null) return v;
     }
     if (entry.field && props && props[entry.field] !== undefined) return props[entry.field];
+    if (entry.value != null && entry.value !== "") return entry.value;
   }
   return fallback;
 }
@@ -1705,24 +1729,46 @@ function compileRenderer(rendererEl, warnings) {
       const cats = [];
       const catEl = [...rendererEl.children].find(c => c.tagName === "categories");
       let elseSymbol = null;
+      // QGIS 4.x: 複数値カテゴリは <category><val value=.. type=../></category>、
+      // fallback(全てのその他)は value="NULL" type="NULL" で出力される
+      const typedCatValue = (v, type) => {
+        if (String(type || "").toUpperCase() === "NULL") return null;
+        if (/^(int|integer|long|longlong|ulonglong|double|float|number)$/i.test(String(type || ""))) return Number(v);
+        if (/^bool$/i.test(String(type || ""))) return String(v).toLowerCase() === "true" || v === "1";
+        return v;
+      };
       for (const c of catEl?.children || []) {
         if (c.tagName !== "category") continue;
-        const value = c.getAttribute("value") ?? "";
         const symbolName = c.getAttribute("symbol") || "";
-        const label = c.getAttribute("label") || String(value);
         const render = c.getAttribute("render") !== "false";
-        if (value === "" || value == null) {
-          // 「その他」カテゴリ(ELSE 相当)も凡例に載せる。空 value が複数あっても1件だけ
+        const vals = [...c.children].filter(x => x.tagName === "val")
+          .map(x => typedCatValue(x.getAttribute("value") ?? "", x.getAttribute("type")));
+        const hasValueAttr = c.hasAttribute("value");
+        const raw = c.getAttribute("value") ?? "";
+        const type = c.getAttribute("type") || "";
+        const value = hasValueAttr ? typedCatValue(raw, type) : null;
+        const label = c.getAttribute("label") || (vals.length ? vals.map(String).join(", ") : String(raw));
+        const isFallback = !vals.length && (!hasValueAttr || raw === "" || String(type).toUpperCase() === "NULL");
+        if (isFallback) {
+          // 「その他」カテゴリ(ELSE 相当)も凡例に載せる。複数あっても1件だけ
           if (!elseSymbol && symbolName) { elseSymbol = symbolName; legend.push({ label, symbolName }); }
         }
-        else { cats.push({ value, symbolName, render }); legend.push({ label, symbolName }); }
+        else {
+          cats.push({ value: vals.length ? null : value, values: vals.length ? vals : null, symbolName, render });
+          legend.push({ label, symbolName });
+        }
       }
+      const catMatches = (catValue, v) =>
+        catValue == v || String(catValue) === String(v)
+        || (catValue == null && (v == null || v === ""));
       return {
         evaluate(props) {
           const v = getAttr(props);
           for (const cat of cats) {
             if (!cat.render) continue;
-            if (cat.value == v || String(cat.value) === String(v)) return [cat.symbolName];
+            if (cat.values?.length) {
+              if (cat.values.some(cv => catMatches(cv, v))) return [cat.symbolName];
+            } else if (catMatches(cat.value, v)) return [cat.symbolName];
           }
           return elseSymbol ? [elseSymbol] : [];
         },
@@ -1903,7 +1949,7 @@ function compileRenderer(rendererEl, warnings) {
       const heatmap = {
         radiusPx: Math.max(sizeToPx(rendererEl.getAttribute("radius") ?? 10, rendererEl.getAttribute("radius_unit") || "MM"), 1),
         weightFn: rendererEl.getAttribute("weight_expression") ? compileExpr(rendererEl.getAttribute("weight_expression")) : null,
-        maxValue: Number(rendererEl.getAttribute("maximum_value")) || 0,
+        maxValue: Number(rendererEl.getAttribute("max_value") ?? rendererEl.getAttribute("maximum_value")) || 0,
         ramp,
         quality: Number(rendererEl.getAttribute("quality")) || 0,
       };
@@ -2872,7 +2918,12 @@ function resolveLineLayerBase(layer, props, warnings, images = null) {
       // 装飾内容を保持し、対応エンジンで形状描画する(#54)
       const decor = buildLineDecor(layer, p, props, images, color, widthUnit, warnings);
       warnOnce(warnings, `ラインシンボル ${layer.cls} は一部エンジンで単色近似です`);
-      return { color: color || [0, 0, 0, 1], widthPx: Math.max(widthPx || sizeToPx(0.26, "MM"), 1), dash: null, decor };
+      // templated line の trim はネイティブ繰り返し配置へジオメトリ切断で
+      // 反映するエンジン(MapLibre 等)用に、従来 SimpleLine と同じ px 近似値も保持する
+      const trimStartPx = decor ? sizeToPx(decor.trimStartNum || 0, decor.trimStartUnit || "MM") || 0 : 0;
+      const trimEndPx = decor ? sizeToPx(decor.trimEndNum || 0, decor.trimEndUnit || "MM") || 0 : 0;
+      return { color: color || [0, 0, 0, 1], widthPx: Math.max(widthPx || sizeToPx(0.26, "MM"), 1), dash: null, decor,
+        ...(trimStartPx || trimEndPx ? { trimStartPx, trimEndPx } : {}) };
     }
     case "GeometryGenerator": {
       const expr = String(p.geometryModifier ?? p.geometry_modifier ?? "") || "$geometry";
@@ -2935,6 +2986,23 @@ function buildLineDecor(layer, p, props, images, color, widthUnit, warnings) {
       return parsed;
     })(),
     blankSegmentsUnit: p.blank_segments_unit || "MM",
+    // QGIS 4.2+: trim_distance_start/end は templated line(MarkerLine/HashLine)
+    // にも効く。単位変換は描画側で縮尺に合わせるため生値も保持する。
+    trimStartNum: Number(ddValue(dd, ["trimDistanceStart", "trimStart", "trim_distance_start"], props,
+      p.trim_distance_start ?? p.trim_start ?? 0)) || 0,
+    trimEndNum: Number(ddValue(dd, ["trimDistanceEnd", "trimEnd", "trim_distance_end"], props,
+      p.trim_distance_end ?? p.trim_end ?? 0)) || 0,
+    trimStartUnit: p.trim_distance_start_unit || p.trim_start_unit || "MM",
+    trimEndUnit: p.trim_distance_end_unit || p.trim_end_unit || "MM",
+    // QGIS 4.2+: extraItems は地物属性/式文字列の "x y angle" 列で、
+    // templated line の通常配置に加えて任意位置へ刻み/マーカーを描く。
+    extraItems: (() => {
+      const raw = String(ddValue(dd, ["extraItems", "extra_items"], props, "") || "");
+      if (!raw.trim()) return null;
+      const parsed = parseExtraItems(raw);
+      if (!parsed) warnOnce(warnings, `extra_items の書式が不正です(スキップ): ${raw.slice(0, 50)}`);
+      return parsed?.length ? parsed : null;
+    })(),
   };
   if (cls === "MarkerLine") {
     const markers = layer.subSymbol

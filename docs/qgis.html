@@ -171,10 +171,13 @@
       <td>ベクターの現在スタイル</td>
       <td><code>canvas_data/&lt;slug&gt;.qml</code> として保存し
       <code>style=canvas_data/&lt;slug&gt;.qml</code> で参照。<code>&lt;renderer-v2&gt;</code>
-      の単一・分類（categorizedSymbol）・段階（graduatedSymbol）・ルール（RuleBased・
+      の単一・分類（categorizedSymbol。QGIS 4.x の複数値カテゴリ
+      <code>&lt;category&gt;&lt;val type="long" value="1"/&gt;…&lt;/category&gt;</code>
+      と数値型値も評価）・段階（graduatedSymbol）・ルール（RuleBased・
       式サブセット評価）レンダラをコンパイルして適用。シンボルレイヤ
       （マーカー/SVG・フォント/ラスタ・ライン実線破線＋結合部/端部/オフセット・
-      塗りつぶし・ハッチ/ドット/画像パターン）・データ定義プロパティ・
+      塗りつぶし・ハッチ/ドット/画像パターン）・データ定義プロパティ
+      （式・フィールドに加え type=1 Static の <code>&lt;Option name="val"&gt;</code> 固定値）・
       シンボルレイヤのブレンドモード/ペイントエフェクト
       （blur/dropShadow/glow/innerGlow/colourize/transform の近似）・
       heatmapRenderer（OpenLayers/MapLibre/Cesium でネイティブまたは
@@ -267,6 +270,10 @@
       （<code>symbol-placement:line</code>＋<code>icon-image</code> で
       マーカー/刻みを線上配置。HashLine の刻み向きは
       QGIS と同じ <code>line角度+hash_angle−90°</code>）で形状再現。
+      QGIS 4.2+ の templated line 拡張にも対応し、MarkerLine/HashLine の
+      <code>trim_distance_start/end</code>（<code>Percentage</code> は元ライン全長比）と
+      data-defined <code>extraItems</code>（レイヤ CRS 座標の
+      <code>"x y angle, …"</code> 指定位置へ追加マーカー/刻み）を反映する。
       RasterLine は MapLibre の <code>line-pattern</code> で画像を線に沿って
       繰り返す（Leaflet/Navara は単色近似）・InterpolatedLine は Cesium で幅/色の
       線形補間を再現（ドレープ時は色のみ。MapLibre は line-gradient

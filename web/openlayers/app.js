@@ -602,7 +602,7 @@ async function buildLayer(item, baseUrl, preloaded) {
         // centroid は olQmlStyleFunction 内で OL ジオメトリ経路があるため展開しない
         try {
           const _nGen = drawGeojson.features?.length || 0;
-          qmlExpandGeneratedFeatures(drawGeojson, compiled, { centroid: false, displacement: true });
+          qmlExpandGeneratedFeatures(drawGeojson, compiled, { centroid: false, displacement: true, decor: { extraItems: true } });
           const _gen = (drawGeojson.features || []).slice(_nGen);
           if (_gen.length) {
             vectorSource.addFeatures(new GeoJSON().readFeatures(
