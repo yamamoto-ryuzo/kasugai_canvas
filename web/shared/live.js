@@ -20,6 +20,8 @@
 // hooks: { baseUrl, kascUrl, applyKascText, getView, applySelection,
 //          addLiveLayer }
 // ?follow=<base|top> は configureFollow({apply}) で live セッションへ統合。
+import { groundCenterFromCam } from "./kasc.js";
+
 let session = null;
 
 export function configureLive(doc, hooks = {}) {
@@ -102,6 +104,16 @@ export function liveSetFollow(on) {
 }
 export function liveIsFollowing() { return liveFollowEnabled; }
 export function liveFollowAvailable() { return typeof engineFollowApply === "function"; }
+// 起動時競合からの再適用要求。live session はプロジェクト読込中に
+// 1回目の /live/state を処理し得るが、その後に .kasc 初期カメラや
+// ディープリンクが同じ状態へ上書きすると followKey 一致で再適用が
+// 抑制される。エンジン初期化完了後に呼び、次回ポーリングで同じ
+// QGIS 状態でも追従をやり直させる(通常の静的 .kasc 表示には影響しない)。
+export function liveRefreshFollow() {
+  lastFollowKey = "";
+  if (session?.cfg) void session.tickState();
+  else if (followPoller) void followPoller.tick();
+}
 // QGIS 側選択ハイライトの表示切替(OFF で受信適用を止め表示を消す)。
 // applyLiveState からの QGIS 側正適用でも通るため、POST は発信側
 // (外部 API 呼出)のみが必要になるよう opts で制御する
@@ -154,9 +166,12 @@ let liveFollowEnabled = false;
 let followUserSet = false;
 // ユーザー入力起点のカメラ操作判定窓。ポインタ/ホイール/タッチ/キー入力の
 // あった直後だけ /live/camera 送信を許可し、follow 適用や flyTo 等の
-// プログラム移動が QGIS へエコーされるのを防ぐ(入力起点ルール)
+// プログラム移動が QGIS へエコーされるのを防ぐ(入力起点ルール)。
+// Cesium の慣性移動では moveEnd が入力終了の数秒後に来るため、
+// 2.5s だと実際のユーザードラッグを取りこぼす。慣性停止を含めて
+// ユーザー操作由来とみなせるよう長めに保持する。
 let userCamInputUntil = 0;
-function markUserCamInput() { userCamInputUntil = Date.now() + 2500; }
+function markUserCamInput() { userCamInputUntil = Date.now() + 8000; }
 if (typeof document !== "undefined") {
   const _io = { capture: true, passive: true };
   for (const ev of ["pointerdown", "wheel", "touchstart", "keydown"]) {
@@ -358,6 +373,73 @@ class FollowPoller {
   }
 }
 
+// Live follow 専用の地表注視点 → カメラ位置逆算。
+// shared/kasc.js の camFromGroundCenter は平地近似で、高高度・大チルトでは
+// 数km級の誤差が出る。ここでは球面三角形(地球半径 R・中心視線距離 s・
+// ナディアからのチルト θ)からカメラ半径 r を解き、中央角 α を使って
+// 注視点の後方へ配置する。Live 経路だけに適用し、通常 WebView/URL 正典の
+// 変換挙動は変えない。
+export function camFromGroundTargetLive(ground, pitchDeg, headingDeg, slantHeight) {
+  const lat = Number(ground?.latitude), lon = Number(ground?.longitude);
+  const s = Math.max(1, Number(slantHeight) || 0);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+    return { latitude: lat, longitude: lon, height: s };
+  }
+  const th = Math.max(0, Math.min(89.9, (Number.isFinite(pitchDeg) ? pitchDeg : -90) + 90)) * Math.PI / 180;
+  if (th < 1e-6) return { latitude: lat, longitude: lon, height: s };
+  const R = 6371008.8;
+  const sinT = Math.sin(th), cosT = Math.cos(th);
+  const disc = Math.max(0, R * R - (s * sinT) * (s * sinT));
+  const radius = s * cosT + Math.sqrt(disc);
+  const height = Math.max(1, radius - R);
+  const cosA = Math.max(-1, Math.min(1,
+    (radius * radius + R * R - s * s) / (2 * radius * R)));
+  const delta = Math.acos(cosA);
+  const brng = ((Number.isFinite(headingDeg) ? headingDeg : 0) + 180) * Math.PI / 180;
+  const phi1 = lat * Math.PI / 180, lam1 = lon * Math.PI / 180;
+  const phi2 = Math.asin(Math.sin(phi1) * Math.cos(delta) + Math.cos(phi1) * Math.sin(delta) * Math.cos(brng));
+  const lam2 = lam1 + Math.atan2(
+    Math.sin(brng) * Math.sin(delta) * Math.cos(phi1),
+    Math.cos(delta) - Math.sin(phi1) * Math.sin(phi2));
+  return { latitude: phi2 * 180 / Math.PI, longitude: lam2 * 180 / Math.PI, height };
+}
+
+// /live/camera 送信用の正規化。
+// エンジン側 getView() の正典 latitude/longitude/height/pitch/heading は
+// 「カメラ空中位置」。一方 QGIS 2D キャンバスの中心は「画面中央の地表位置」
+// なので、傾斜時はここで地面注視点へ変換してから送る。
+// Cesium のように正確な画面中央ピック点を center_latitude/longitude で
+// 提供するエンジンはそちらを優先し、未提供エンジンは正典カメラから
+// 大圏近似で逆算する(2D/pitch=-90 ではカメラ位置=地表中心)。
+function cameraPayloadForQgis(view = {}) {
+  const out = { ...view };
+  const explicitCenterLat = Number(view.center_latitude ?? view.centerLatitude);
+  const explicitCenterLon = Number(view.center_longitude ?? view.centerLongitude);
+  let center = null;
+  if (Number.isFinite(explicitCenterLat) && Number.isFinite(explicitCenterLon)) {
+    center = { latitude: explicitCenterLat, longitude: explicitCenterLon };
+  } else if (Number.isFinite(Number(view.latitude)) && Number.isFinite(Number(view.longitude))) {
+    center = groundCenterFromCam({
+      latitude: Number(view.latitude),
+      longitude: Number(view.longitude),
+      height: Number(view.height),
+      pitch: Number(view.pitch),
+      heading: Number(view.heading),
+    });
+  }
+  if (center && Number.isFinite(center.latitude) && Number.isFinite(center.longitude)) {
+    if (Number.isFinite(Number(view.latitude)) && Number.isFinite(Number(view.longitude))) {
+      out.camera_latitude = Number(view.latitude);
+      out.camera_longitude = Number(view.longitude);
+    }
+    out.latitude = center.latitude;
+    out.longitude = center.longitude;
+    out.center_latitude = center.latitude;
+    out.center_longitude = center.longitude;
+  }
+  return out;
+}
+
 class LiveSession {
   constructor() {
     this.cfg = null;
@@ -531,8 +613,8 @@ class LiveSession {
     if (this.camTimer) return;
     this.camTimer = setTimeout(() => {
       this.camTimer = null;
-      const view = this.cfg?.getView?.() || {};
-      // 自分が送った view が /live/state 経由でエコーとして帰ってくるのを
+      const view = cameraPayloadForQgis(this.cfg?.getView?.() || {});
+      // 自分が送った地表中心が /live/state 経由でエコーとして帰ってくるのを
       // 識別するため記録(次の applyFollowCanvas で近似一致したら適用しない)
       this.pushedEcho = {
         lon: view.longitude ?? view.lon,

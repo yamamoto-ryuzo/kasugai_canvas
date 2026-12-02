@@ -13,7 +13,7 @@ import { loadVectorItem, probeQmlSidecar, compileEmbeddedStyle } from "../shared
 import { createAttrWidget, renderAttrContent, attrEntriesFromProps } from "../shared/attr-widget.js";
 import { initAiChat, hasBackendFeature } from "../shared/ai-chat.js";
 import { createPlayerApi } from "../shared/player-api.js";
-import { configureLive, configureFollow, liveUpdate, liveNotifyCamera, liveNotifySelection, liveWritebackEntries, liveQueryFeatures } from "../shared/live.js";
+import { configureLive, configureFollow, liveUpdate, liveNotifyCamera, liveNotifySelection, liveWritebackEntries, liveQueryFeatures, camFromGroundTargetLive } from "../shared/live.js";
 import { mountLivePanel, syncLivePanel } from "../shared/live-panel.js";
 import { mountEngineSwitcher } from "../shared/engine-switch.js";
 import { matchSessionState, bindSessionState, applySessionState, sessionBootView, sessionVisChanges, sessionInspectorFor, markSessionKascBase } from "../shared/session-state.js";
@@ -2571,13 +2571,25 @@ mountLivePanel(document.querySelector("#panel"));
 
 configureFollow({
   apply: (s, { topdown }) => {
-    const height = typeof s.zoom === "number"
-      ? viewZoomToHeight(s.lat, s.zoom, viewMetrics().vh)
-      : lastCam.height;
+    const pitch = topdown ? -90 : lastCam.pitch;
+    const heading = -(s.rotation || 0);
+    const metrics = viewMetrics();
+    // QGIS の lon/lat は地表中心。正典カメラ位置ではなく注視点として扱い、
+    // 現在 pitch を保ったままカメラ位置を逆算する(Cesium live と同じ規約)。
+    let slant = typeof s.zoom === "number"
+      ? zoomToCamHeightView(s.lat, s.zoom, metrics.vh, metrics.fov)
+      : undefined;
+    if (!Number.isFinite(slant)) {
+      const cosT = Math.cos(Math.max(0, Math.min(89.9, pitch + 90)) * Math.PI / 180);
+      if (Number.isFinite(lastCam.height) && cosT > 1e-6) slant = lastCam.height / cosT;
+    }
+    if (!Number.isFinite(slant)) return;
+    const cam = camFromGroundTargetLive(
+      { latitude: s.lat, longitude: s.lon }, pitch, heading, slant);
     setCamera({
-      longitude: s.lon, latitude: s.lat, height,
-      heading: -(s.rotation || 0),
-      pitch: topdown ? -90 : lastCam.pitch,
+      longitude: cam.longitude, latitude: cam.latitude, height: cam.height,
+      heading,
+      pitch,
     });
   },
 });

@@ -13,7 +13,7 @@
 <body>
   <div class="container">
     <header>
-      <h1>KASUGAI Canvas <span class="version-badge">v7.2.0</span></h1>
+      <h1>KASUGAI Canvas <span class="version-badge">v7.2.1</span></h1>
       <p>QGIS連携 — QGIS プロジェクトをそのまま再現する Canvas</p>
     </header>
     <main>
@@ -240,6 +240,7 @@ flowchart TB
       <li><strong>QGIS 側正の制御フラグ（geo_webview 4.33.0〜）</strong>：カメラ追従・QGIS 選択表示の ON/OFF は QGIS 側が正。<code>live.controls</code>（QSettings 永続化・<code>GET /live/state</code> 配信）を Canvas が 400ms ポーリングで適用し、更新は geo_webview パネル Live タブ・<code>POST /live/controls</code>・bridge <code>liveControls</code>/<code>liveSetControls</code>/<code>liveAddToCanvas</code> のいずれからも可能。Canvas 側の「QGIS Live」表示は接続バッジ（緑●=応答あり / 直近の追加結果）のみ</li>
       <li><strong>対応エンジン</strong>：cesium/maplibre は差分適用＋カメラ/選択逆通知、openlayers/leaflet/navara は全適用＋カメラ/選択逆通知、gsimaps は全適用＋カメラ/選択逆通知対応（調整中）。書き戻し・地物投入・QGIS選択ハイライトは cesium/maplibre/openlayers/leaflet/gsimaps/navara で対応</li>
       <li><strong>follow↔live 統合</strong>：<code>?follow</code> カメラ追従は live セッションへ統合され <code>/live/state</code> で取得。Cesium/Navara では <strong>pitch を保持</strong>した「2D QGIS ↔ 3D リンクビュー」として追従（<code>?follow=top</code> で従来の真俯瞰固定）</li>
+      <li><strong>3Dカメラ座標の正規化（geo_webview 4.36.1〜 / live 経路限定）</strong>：QGIS の <code>canvas.lon/lat</code> は常に「2D画面中央の地表点」、Canvas の正典 <code>latitude/longitude/height</code> は「カメラ空中位置」です。live follow では QGIS 中心をカメラ位置へ直接置かず、現在の pitch/heading/斜距離から地表注視点に一致するカメラ位置を逆算します（傾斜時に画面中央が前方へ跳ぶ問題の修正）。逆方向 <code>POST /live/camera</code> の <code>latitude/longitude</code> も画面中央地表点で、カメラ空中位置は <code>camera_latitude/camera_longitude</code> へ分離されます。縮尺は回転込みの実 m/px（<code>mpp3857</code>）を介し、回転は視線方位 <code>heading</code> と QGIS キャンバス回転の符号差を逆変換します。静的な <code>cam:</code> 行・URL ハッシュ・通常エクスポートのカメラ解釈は変更しません</li>
       </ul>
       <p>既存の保存時自動再エクスポート（<code>kasugai_auto_export</code>）はそのまま共存します。ライブ連携は保存を待たず編集操作をほぼ即時反映する上位経路で、<code>/present</code> の画面共有と併用すると「QGIS で編集中の画面を Canvas でライブ共有」が可能です。</p>
 
@@ -337,6 +338,8 @@ QGISベクター   → GeoJSON等 → GeoJsonDataSource → CLAMP_TO_GROUND → 
       <h4>カメラ・CRS</h4>
       <pre class="text"><code>KASUGAI cameraState（正本=Canvas）: longitude/latitude/zoom/bearing/pitch
   pitch = Cesium camera.pitch と同符号（水平0°・真上+90°・真下−90°）
+  通常の cam:/URL: longitude/latitude/height はカメラ空中位置
+  live 同期だけ: QGIS側中心は画面中央地表点として相互変換
   → 必要に応じて QGIS 処理層へ中心座標・範囲を通知
 CRS: Web表示は WGS84 経度緯度を基本、編集・解析時は元レイヤーの CRS を維持</code></pre>
       <h4>実装ロードマップ（方針としての工程表）</h4>

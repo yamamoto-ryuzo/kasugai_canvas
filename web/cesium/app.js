@@ -28,14 +28,14 @@ import { createMinimap } from "../shared/minimap.js";
 import { mountSunControls } from "../shared/sun-time.js";
 import { scaleNiceCeil } from "../shared/scale-nice.js";
 import { initGeoTools } from "./geo-tools.js";
-import { buildWmsTileTemplate, buildWmtsTileTemplate, rewriteKascLineVisibility, rewriteKascLineOpt, themeShowSet, kascTitleInTheme, normKascTitle, fillThemeSelect, resolveKascUrl, readKascSource, loadKascBookmarks, parseQgisBookmarksXml, qgisBookmarkToCam, downloadQgisBookmarksXml, downloadKascCamLines, parseKasc, zoomToCamHeightView, appendGroupedTitleOptions, syncBasemapList, fetchKascProjectTitle, projectsBaseUrl, projectsManifestUrl, applyPanelTitle, loadKascInfoContent, clearKascInfoContent, parseDefaultStyleSpec as parseKascDefaultStyleSpec, rememberedKascUrl, heightToViewZoom, parseKascViewValue, parseKascPortalValue, parseKascLinkValue, parseKascProjectValue, parseKascNewsValue, splitKascTail, geojsonExtent, parseUrlDeepLink, setAllLayerGroupsExpanded } from "../shared/kasc.js";
+import { buildWmsTileTemplate, buildWmtsTileTemplate, rewriteKascLineVisibility, rewriteKascLineOpt, themeShowSet, kascTitleInTheme, normKascTitle, fillThemeSelect, resolveKascUrl, readKascSource, loadKascBookmarks, parseQgisBookmarksXml, qgisBookmarkToCam, downloadQgisBookmarksXml, downloadKascCamLines, parseKasc, zoomToCamHeightView, camToZoomView, appendGroupedTitleOptions, syncBasemapList, fetchKascProjectTitle, projectsBaseUrl, projectsManifestUrl, applyPanelTitle, loadKascInfoContent, clearKascInfoContent, parseDefaultStyleSpec as parseKascDefaultStyleSpec, rememberedKascUrl, parseKascViewValue, parseKascPortalValue, parseKascLinkValue, parseKascProjectValue, parseKascNewsValue, splitKascTail, geojsonExtent, parseUrlDeepLink, setAllLayerGroupsExpanded } from "../shared/kasc.js";
 import { compileWhereExpression, filterGeoJsonByWhere } from "../shared/where-eval.js";
 import { executeOgrSelect } from "../shared/ogr-sql.js";
 import { createKascPortal } from "../shared/portal.js";
 import { createKascDashboard, featureCentroid } from "../shared/dashboard.js";
 import { parseKascDashValue, parseKascFormValue, parseKascStatValue, parseKascSearchValue, featurePopupMeta, togeojsonIconSpec, parseKascPluginSpec } from "../shared/kasc.js";
 import { createMvtImageryProvider } from "../shared/mvt.js";
-import { configureLive, configureFollow, liveUpdate, liveNotifyCamera, liveNotifySelection, liveStatus, liveWritebackEntries, liveSendFeatures, liveQueryFeatures, liveSetFollow, liveIsFollowing } from "../shared/live.js";
+import { configureLive, configureFollow, liveUpdate, liveNotifyCamera, liveNotifySelection, liveStatus, liveWritebackEntries, liveSendFeatures, liveQueryFeatures, liveSetFollow, liveIsFollowing, liveRefreshFollow, camFromGroundTargetLive } from "../shared/live.js";
 import { mountLivePanel, syncLivePanel } from "../shared/live-panel.js";
 import { mountEngineSwitcher } from "../shared/engine-switch.js";
 import { matchSessionState, bindSessionState, applySessionState, sessionInspectorFor, markSessionKascBase } from "../shared/session-state.js";
@@ -8836,8 +8836,9 @@ function liveConfigureFromSpec() {
     getView: () => {
       const c = Cesium.Cartographic.fromCartesian(viewer.camera.position);
       if (!c) return {};
-      // 送信座標は QGIS 側が「画面中心」として扱うため、カメラ空中位置ではなく
-      // 画面中央の地表ピック点を使う(傾斜時に数十kmずれるのを防ぐ)
+      // 正典 latitude/longitude/height はカメラ空中位置。QGIS へ送る
+      // 画面中央の地表位置は center_latitude/longitude として分け、
+      // 変換自体は shared/live.js 側で一元化する。
       const canvas = viewer.canvas;
       const cx = canvas ? canvas.clientWidth / 2 : 0;
       const cy = canvas ? canvas.clientHeight / 2 : 0;
@@ -8845,16 +8846,28 @@ function liveConfigureFromSpec() {
         ? viewer.camera.pickEllipsoid(new Cesium.Cartesian2(cx, cy), Cesium.Ellipsoid.WGS84)
         : null;
       const center = picked ? Cesium.Cartographic.fromCartesian(picked) : c;
-      const lat = center.latitude * 180 / Math.PI;
+      const centerLat = center.latitude * 180 / Math.PI;
+      const centerLon = center.longitude * 180 / Math.PI;
       const height = c.height;
+      const pitch = viewer.camera.pitch * 180 / Math.PI;
+      // 傾斜時の画面中央縮尺はカメラ垂直高ではなく中心視線距離で決まる。
+      // 実ビューポート高と実垂直FOVを使い、QGIS 側 mpp3857 ベースの
+      // ズームと同じ定義へ揃える。
+      const tiltRad = Math.max(0, Math.min(Math.PI / 2, viewer.camera.pitch + Math.PI / 2));
+      const range = picked
+        ? Cesium.Cartesian3.distance(viewer.camera.position, picked)
+        : (Number.isFinite(height) && Math.cos(tiltRad) > 1e-6 ? height / Math.cos(tiltRad) : height);
+      const fovy = Cesium.Math.toDegrees(viewer.camera.frustum.fovy || viewer.camera.frustum.fov || Math.PI / 3);
       return {
-        latitude: lat,
-        longitude: center.longitude * 180 / Math.PI,
+        latitude: c.latitude * 180 / Math.PI,
+        longitude: c.longitude * 180 / Math.PI,
         height,
-        pitch: viewer.camera.pitch * 180 / Math.PI,
+        pitch,
         heading: viewer.camera.heading * 180 / Math.PI,
-        zoom: Number.isFinite(height)
-          ? heightToViewZoom(lat, height, viewer.canvas.clientHeight || 0) : undefined,
+        center_latitude: centerLat,
+        center_longitude: centerLon,
+        zoom: Number.isFinite(range)
+          ? camToZoomView({ latitude: centerLat, height: range }, viewer.canvas.clientHeight || 512, fovy) : undefined,
       };
     },
     applySelection: sel => void applyQgisSelection(sel),
@@ -9772,8 +9785,15 @@ function setupEvents() {
   });
   viewer.camera.changed.addEventListener(minimap.scheduleUpdate);
   viewer.camera.moveEnd.addEventListener(minimap.scheduleUpdate);
-  // QGIS ライブ連携: カメラ停止で QGIS キャンバスへ逆通知(live: 行がある時のみ送る)
+  // QGIS ライブ連携: カメラ停止で QGIS キャンバスへ逆通知(live: 行がある時のみ送る)。
+  // Cesium の慣性移動では微小な移動が長引き moveEnd が発火しないことがあるため、
+  // changed のデバウンスも併用する(送信可否・重複抑制は shared/live.js 側)。
   viewer.camera.moveEnd.addEventListener(() => liveNotifyCamera());
+  let liveCameraNotifyTimer = null;
+  viewer.camera.changed.addEventListener(() => {
+    clearTimeout(liveCameraNotifyTimer);
+    liveCameraNotifyTimer = setTimeout(() => liveNotifyCamera(), 400);
+  });
 
   document.querySelector("#dem-source").addEventListener("change", event => {
     selectedDemSource = event.target.value;
@@ -16009,6 +16029,10 @@ window.addEventListener("pagehide", () => {
   // エンジン切替の引継ぎ状態より後に適用し、view= の cam=/feature= のズームと
   // フィルタが最終状態になるようにする
   try { await applyUrlDeepLink(); } catch (e) { console.error(e); }
+  // live follow ではプロジェクト読込中に処理済みとなった /live/state と
+  // 同じキーのまま初期カメラが後勝ちすることがある。初期化完了時点で
+  // 追従キーをリセットし、QGIS キャンバス状態を必ず最終適用させる。
+  liveRefreshFollow();
   renderPresets();
   window.kasugaiApi.isReady = true;
   window.kasugaiApi.emit("ready");
@@ -16025,23 +16049,62 @@ configureFollow({
     // follow 適用は「ユーザー/外部が視点を動かした」と同じ扱いにし、
     // 遅れて解決する初期カメラ(ipapi 等)で上書きされないようにする
     if (resolvingInitialCamera) cameraTouchedWhileResolving = true;
-    let height = typeof s.zoom === "number"
+    let pitchDeg = topdown ? -90 : viewer.camera.pitch * 180 / Math.PI;
+    // アプリ本体は 3D 操作時に pitch<-85° を moveEnd で -84.99° へ矯正する。
+    // live follow が矯正前の pitch で位置を逆算すると、直後の矯正でカメラ
+    // 位置だけ残り画面中央が前方へ跳ぶ。逆算時点で同じピッチへ揃え、
+    // 矯正による中心ずれが発生しないようにする(live follow 経路のみ)。
+    if (!topdown && viewer.scene.screenSpaceCameraController.enableTilt && pitchDeg < -85) {
+      pitchDeg = -84.99;
+    }
+    const headingDeg = -(s.rotation || 0);
+    // QGIS の lon/lat は2D画面中央の地表位置。傾斜ビューでカメラ空中位置へ
+    // そのまま置くと画面中央が前方へ跳ぶため、現在 pitch を保ったまま
+    // 地表注視点から heading 逆方向へ退いたカメラ位置へ逆算する。
+    // zoom から得る高さは中心視線距離として扱う(垂直高ではない)。
+    let slant = typeof s.zoom === "number"
       ? zoomToCamHeightView(s.lat, s.zoom, viewer.canvas.clientHeight, Cesium.Math.toDegrees(viewer.camera.frustum.fovy))
       : undefined;
     // canvas 未サイズ(clientHeight=0)等でズーム換算できない初期状態でも、
-    // 現在高度をフォールバックにして中心だけは追従させる
-    if (!Number.isFinite(height)) {
-      height = Cesium.Cartographic.fromCartesian(viewer.camera.position)?.height;
+    // 現在の中心視線距離をフォールバックにして中心だけは追従させる
+    if (!Number.isFinite(slant)) {
+      const h = Cesium.Cartographic.fromCartesian(viewer.camera.position)?.height;
+      const cosT = Math.cos(Math.max(0, Math.min(89.9, pitchDeg + 90)) * Math.PI / 180);
+      if (Number.isFinite(h) && cosT > 1e-6) slant = h / cosT;
     }
-    if (!Number.isFinite(height)) return;
-    viewer.camera.setView({
-      destination: Cesium.Cartesian3.fromDegrees(s.lon, s.lat, height),
-      orientation: {
-        heading: Cesium.Math.toRadians(-(s.rotation || 0)),
-        pitch: topdown ? -Cesium.Math.PI_OVER_TWO : viewer.camera.pitch,
-        roll: 0,
-      },
-    });
+    if (!Number.isFinite(slant)) return;
+    const applyCam = cam => {
+      viewer.camera.setView({
+        destination: Cesium.Cartesian3.fromDegrees(cam.longitude, cam.latitude, cam.height),
+        orientation: {
+          heading: Cesium.Math.toRadians(headingDeg),
+          pitch: Cesium.Math.toRadians(pitchDeg),
+          roll: 0,
+        },
+      });
+    };
+    // 球面近似の初期解を置いた後、Cesium の楕円体ピックで画面中央を実測し、
+    // 目標地表点との残差を仮想注視点へ戻す固定点反復で補正する。
+    // 同一タスク内で完了するため画面には最終位置だけが現れる。
+    let aimLat = s.lat, aimLon = s.lon;
+    for (let i = 0; i < 3; i++) {
+      const cam = camFromGroundTargetLive(
+        { latitude: aimLat, longitude: aimLon }, pitchDeg, headingDeg, slant);
+      applyCam(cam);
+      if (viewer.canvas.clientWidth < 2 || viewer.canvas.clientHeight < 2) break;
+      const pick = viewer.camera.pickEllipsoid(
+        new Cesium.Cartesian2(viewer.canvas.clientWidth / 2, viewer.canvas.clientHeight / 2),
+        Cesium.Ellipsoid.WGS84);
+      if (!pick) break;
+      const pc = Cesium.Cartographic.fromCartesian(pick);
+      const errLat = s.lat - pc.latitude * 180 / Math.PI;
+      let errLon = s.lon - pc.longitude * 180 / Math.PI;
+      errLon = ((errLon + 540) % 360) - 180;
+      if (Math.abs(errLat) < 1e-7 && Math.abs(errLon) < 1e-7) break;
+      if (i === 2) break;
+      aimLat += errLat;
+      aimLon += errLon;
+    }
     requestRender();
   },
 });

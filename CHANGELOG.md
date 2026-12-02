@@ -4,6 +4,15 @@
 
 形式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に準拠し、バージョン番号は [Semantic Versioning](https://semver.org/lang/ja/) を使用します。
 
+## [7.2.1] - 2026-12-03
+
+- **QGIS 4.4 の templated line（MarkerLine/HashLine）と分類/データ定義の新形式に対応** — QGIS 4.4 実機監査で確認した `trim_distance`/`extraItems`/Static DD/複数値カテゴリを Canvas 側へ反映。trim 二重適用・平均角 NaN・Cesium 座標オフセット倍率バグを修正し、templated line を画面ピクセル基準でズーム追随（Cesium はカメラ距離由来 m/px で再配置、Leaflet は zoomend に再生成）
+
+- **QGIS Live View の3Dカメラ位置セマンティクスを修正（live 経路限定）** — QGIS の `canvas.lon/lat` は「2D画面中央の地表点」、Canvas の正典 `latitude/longitude/height` は「カメラ空中位置」であり、傾斜表示で両者を同一視すると画面中央の地面が前方へ大きくずれブラウザ画面が急に跳んでいた。live follow では QGIS 中心を地表注視点として扱い、現在の pitch/heading/斜距離からカメラ位置を球面三角形で逆算（Cesium は楕円体ピック実測による固定点反復で微補正）するよう変更。通常の静的 WebView/Export の `cam:`・URL ハッシュ解釈（カメラ空中位置）は変更しない
+- **回転時の live ズーム跳びを修正** — geo_webview 側の `mpp3857` が回転で膨らむ axis-aligned bbox 由来だった問題へ対応し、QGIS 側は画面中央水平線の実幅を `mapToPixel` 経由で算出する方式へ変更（geo_webview 4.36.1）。Canvas 側の縮尺換算は中心視線距離と実ビューポート高・実 FOV を使うよう統一
+- **Canvas→QGIS 逆通知の座標分離と取りこぼし修正** — `POST /live/camera` の `latitude/longitude` を画面中央地表ピック点とし、カメラ空中位置は `camera_latitude/camera_longitude` へ分離。Cesium の慣性移動で `moveEnd` が遅延・不発になるケースへ備え `changed` デバウンスでも通知。回転は視線方位 `heading` と QGIS キャンバス回転の符号差を逆変換（`rotation=(-heading) mod 360`）
+- **live follow の起動時競合とピッチ矯正とのズレを修正** — プロジェクト読込中に処理済みとなった `/live/state` と同じキーのまま初期カメラが後勝ちする競合を `liveRefreshFollow()` で解消。本体の pitch `<-85°` 矯正(-84.99°)と follow 逆算ピッチを一致させ、矯正による中心ずれを防止
+
 ## [7.2.0] - 2026-11-23
 
 - **ベースマップ一覧 UI(「すべて展開」「すべて閉じる」+項目行)を全エンジンで統一** — `syncBasemapList` は optgroup が無い select を早期 return で素の select 表示にしていたため、フラットなベースマップ一覧では一覧 UI 自体が出なかった。optgroup 有無に関わらず常時一覧描画へ変更(フラット時も同じ外観)。gsimaps は `syncBasemapList` 未配線だったため import+`rebuildBasemapSelect` で `appendGroupedTitleOptions` による optgroup 化と一覧同期を追加し `.basemap-list` CSS を導入。疑似選択肢「ベースマップなし」「ベースマップ透明」は全エンジンで一覧行として表示される
