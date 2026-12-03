@@ -205,9 +205,10 @@ export function applySymbolAlpha(spec) {
 // 度単位データでは意味を持たないため、近似として px 相当に丸める。
 // QGIS4.2 の encodeUnit 実出力は "RenderMetersInMapUnits"(Render 接頭辞)で、
 // 4.0 系や自書 QML は "MetersInMapUnits"。両方受け付ける(Inch/Inches も同様)
-// 実機で QGIS より全体的に小さく見えるための確認用スケール。
-// 線幅(qml-render.js LINE_WIDTH_BOOST)と同じ係数で文字も拡大する
-const LABEL_FONT_BOOST = 1.7;
+// フォントの表示倍率。線幅と同じ理由(QGIS はモニタ物理dpiで mm/pt→px
+// 変換するが CSS px は 96dpi 固定)で、物理dpi/96 を掛けて QGIS と揃える。
+// qml-render.js の DISPLAY_SIZE_SCALE と同じ値にすること
+const LABEL_FONT_BOOST = 1.5;
 function boostFontPx(px) {
   const n = Number(px);
   if (!Number.isFinite(n) || n <= 0) return n;
