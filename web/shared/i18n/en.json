@@ -1015,5 +1015,7 @@
   "legend.viewVertical": "Vertical",
   "legend.viewTabs": "Tabs",
   "tab.layers.system": "System Layers",
-  "tab.systemPrefix": "System "
+  "tab.systemPrefix": "System ",
+  "effects.displaySizeScale": "Display scale (symbols & text)",
+  "effects.displaySizeScaleHint": "QGIS converts mm/points to px using the monitor physical DPI, but browsers cannot detect it. Set the scale factor to match QGIS sizing (guide: physical DPI / 96; about 1.5 for a 1920px/34cm panel). Applies to line widths and text."
 }

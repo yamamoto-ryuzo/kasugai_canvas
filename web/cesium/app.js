@@ -125,11 +125,23 @@ window.addEventListener("resize", applyResolutionScale);
     const el = scaleInput();
     if (!el) return;
     el.value = String(saved);
-    el.addEventListener("change", () => {
+    const onScaleInput = () => {
       applyDisplayScale(el.value);
-      // 既存シンボルへ再適用するためレイヤーを再構築
-      try { if (typeof refreshLayers === "function") refreshLayers(); } catch (_) {}
-    });
+      // 既存シンボルへ再適用するためレイヤーを再構築。
+      // requestRenderMode では再構築だけでは描画されないため、
+      // 完了後に明示的に描画を要求する(複数回: 非同期ロード対策)
+      try {
+        if (typeof refreshLayers === "function") {
+          Promise.resolve(refreshLayers()).then(() => {
+            viewer.scene.requestRender();
+            setTimeout(() => viewer.scene.requestRender(), 500);
+            setTimeout(() => viewer.scene.requestRender(), 1500);
+          });
+        }
+      } catch (_) {}
+    };
+    el.addEventListener("change", onScaleInput);
+    el.addEventListener("input", onScaleInput);
   };
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", bindScaleInput);

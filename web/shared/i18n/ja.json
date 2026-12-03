@@ -1015,5 +1015,7 @@
   "legend.viewVertical": "縦表示",
   "legend.viewTabs": "タブ表示",
   "tab.layers.system": "ｼｽﾃﾑﾚｲﾔ",
-  "tab.systemPrefix": "ｼｽﾃﾑ"
+  "tab.systemPrefix": "ｼｽﾃﾑ",
+  "effects.displaySizeScale": "表示倍率(シンボル・文字)",
+  "effects.displaySizeScaleHint": "QGIS はモニタの物理 dpi で mm/ポイントを px 化しますが、ブラウザは物理 dpi を取得できません。QGIS と同じ大きさに表示する倍率を指定します(目安: 物理dpi÷96。1920px/34cm パネルなら約1.5)。線幅・文字に適用されます。"
 }
