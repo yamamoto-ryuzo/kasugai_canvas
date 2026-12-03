@@ -255,6 +255,11 @@
                   <label><input id="underground-dive-toggle" type="checkbox" checked /><span data-i18n="effects.undergroundDive"> 地下移動</span></label>
                   <label><input id="effect-ground-atmosphere" type="checkbox" checked /><span data-i18n="effects.groundAtmosphere"> 地表大気</span></label>
                 </div>
+                <div class="terrain-options">
+                  <label class="field-label" for="display-size-scale" data-i18n="effects.displaySizeScale">表示倍率(シンボル・文字)</label>
+                  <input id="display-size-scale" type="number" min="0.5" max="3" step="0.05" value="1.5" style="width: 5em" />
+                </div>
+                <p class="hint" data-i18n="effects.displaySizeScaleHint">QGIS はモニタの物理 dpi で mm/ポイントを px 化しますが、ブラウザは物理 dpi を取得できません。QGIS と同じ大きさに表示する倍率を指定します(目安: 物理dpi÷96。1920px/34cm パネルなら約1.5)。線幅・文字・マーカーに適用されます。</p>
                 <p class="hint" data-i18n="effects.postProcess.hint">後処理(ポストプロセス)の効果です。ハードウェアにより未対応のものがあります。</p>
                 <div class="terrain-options">
                   <label><input id="effect-fxaa" type="checkbox" /><span data-i18n="effects.fxaa"> FXAA(エイリアス除去)</span></label>

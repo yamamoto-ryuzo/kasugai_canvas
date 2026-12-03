@@ -7,12 +7,12 @@ import { toCesiumColor, dashPattern, markerLayersToCanvas, fillPartsToTile, scal
 // (例: 1920px/34cm パネルで約143dpi)を使うが、ブラウザの CSS px は
 // 96dpi 固定で物理 dpi を取得できない。QGIS と同じ見た目にするには
 // 物理dpi/96 を掛ける必要がある。143dpi パネルで 1.49 ≒ 1.5。
-// TODO: モニタごとに異なるため設定UIで可変にする
+// 設定画面の「表示倍率」で可変(window.__displaySizeScale、既定1.5)
 const DISPLAY_SIZE_SCALE = 1.5;
 function lineDevPx(px) {
   const n = Number(px);
   if (!Number.isFinite(n) || n <= 0) return n;
-  return n * DISPLAY_SIZE_SCALE;
+  return n * (window.__displaySizeScale || DISPLAY_SIZE_SCALE);
 }
 import { trimCoordsPlanar, TRIM_PX_TO_M, arrowLinePolygonRings } from "../shared/qml-2d.js";
 

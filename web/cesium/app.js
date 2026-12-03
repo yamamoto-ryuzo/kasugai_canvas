@@ -108,6 +108,34 @@ const applyResolutionScale = () => {
 applyResolutionScale();
 window.addEventListener("resize", applyResolutionScale);
 
+// 表示倍率(シンボル・文字): QGIS はモニタ物理 dpi で mm/pt→px 化するが
+// ブラウザは物理 dpi を取得できないため、ユーザー設定の倍率で補正する。
+// qml-render.js の線幅・qml-style.js のフォント等から参照される
+{
+  const scaleInput = () => document.querySelector("#display-size-scale");
+  const applyDisplayScale = (v) => {
+    const n = Math.min(Math.max(Number(v) || 1.5, 0.5), 3);
+    window.__displaySizeScale = n;
+    try { localStorage.setItem("kasugai_display_size_scale", String(n)); } catch (_) {}
+  };
+  let saved = 1.5;
+  try { saved = Number(localStorage.getItem("kasugai_display_size_scale")) || 1.5; } catch (_) {}
+  window.__displaySizeScale = saved;
+  const bindScaleInput = () => {
+    const el = scaleInput();
+    if (!el) return;
+    el.value = String(saved);
+    el.addEventListener("change", () => {
+      applyDisplayScale(el.value);
+      // 既存シンボルへ再適用するためレイヤーを再構築
+      try { if (typeof refreshLayers === "function") refreshLayers(); } catch (_) {}
+    });
+  };
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", bindScaleInput);
+  } else bindScaleInput();
+}
+
 // 線・ポリゴンエッジのギザギザ(エイリアシング)を抑えるため MSAA を有効化。
 // Cesium のポリライン/ドレープ線はエッジのアンチエイリアスを持たず、
 // 特に細い黒線でジャギーが目立つ(QGIS はラスタライザの AA 済み)。

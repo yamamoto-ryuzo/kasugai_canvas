@@ -212,7 +212,7 @@ const LABEL_FONT_BOOST = 1.5;
 function boostFontPx(px) {
   const n = Number(px);
   if (!Number.isFinite(n) || n <= 0) return n;
-  return n * LABEL_FONT_BOOST;
+  return n * ((typeof window !== "undefined" && window.__displaySizeScale) || LABEL_FONT_BOOST);
 }
 
 export function sizeToPx(value, unit) {
