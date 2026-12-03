@@ -259,29 +259,36 @@ export async function readFlatGeobufMeta(url, opts = null) {
 // 手書き .kasc 向け
 const _fgbQmlSidecarCache = new Map();
 export async function probeQmlSidecar(item) {
-  if (!item || item._fgbQmlSidecarDone) return null;
-  item._fgbQmlSidecarDone = true;
+  if (!item) return null;
   if (!["flatgeobuf", "fgb", "geoparquet", "parquet"].includes(item.type)) return null;
   if (item.styleUrl || item.opts?.style) return null;
   const url = String(item.url || "");
-  let result = _fgbQmlSidecarCache.get(url);
-  if (result === undefined) {
-    result = null;
-    const m = url.replace(/[?#].*$/, "").match(/^(.*)\.(?:fgb|flatgeobuf|parquet|geoparquet)$/i);
-    if (m) {
-      const qmlUrl = `${m[1]}.qml`;
-      try {
-        const res = await fetch(qmlUrl);
-        if (res.ok) {
-          const text = await res.text();
-          // SPA fallback 等で index.html が返るケースを除外(QML は <qgis> または
-          // <maplayer> を必ず持つ)
-          if (/<\s*(qgis|maplayer)[\s>]/i.test(text.slice(0, 4096))) result = qmlUrl;
-        }
-      } catch { /* 探査失敗は未検出と同じ */ }
-    }
-    _fgbQmlSidecarCache.set(url, result);
+  // キャッシュは probe の Promise を保持する。結果値を直接保持すると、
+  // 先行の探査が飛行中に来た呼び出しが未確定の null を受け取り、
+  // サイドカーがあるのにスタイル無しで描画される競合が起きる
+  // (prefetch と描画ループの並走で実際に発生し得る)
+  let promise = _fgbQmlSidecarCache.get(url);
+  if (promise === undefined) {
+    promise = (async () => {
+      let result = null;
+      const m = url.replace(/[?#].*$/, "").match(/^(.*)\.(?:fgb|flatgeobuf|parquet|geoparquet)$/i);
+      if (m) {
+        const qmlUrl = `${m[1]}.qml`;
+        try {
+          const res = await fetch(qmlUrl);
+          if (res.ok) {
+            const text = await res.text();
+            // SPA fallback 等で index.html が返るケースを除外(QML は <qgis> または
+            // <maplayer> を必ず持つ)
+            if (/<\s*(qgis|maplayer)[\s>]/i.test(text.slice(0, 4096))) result = qmlUrl;
+          }
+        } catch { /* 探査失敗は未検出と同じ */ }
+      }
+      return result;
+    })();
+    _fgbQmlSidecarCache.set(url, promise);
   }
+  const result = await promise;
   if (result) {
     item.styleUrl = result;
     if (item.opts && typeof item.opts === "object") item.opts.style = result;

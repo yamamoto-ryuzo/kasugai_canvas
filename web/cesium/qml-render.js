@@ -140,8 +140,11 @@ function entityCentroid(entity, time) {
     const hierarchy = entity.polygon?.hierarchy?.getValue?.(time);
     const positions = hierarchy?.positions || entity.polyline?.positions?.getValue?.(time);
     if (!positions?.length) return null;
-    const sum = positions.reduce((acc, p) => Cesium.Cartesian3.add(acc, p, new Cesium.Cartesian3()), new Cesium.Cartesian3());
-    return Cesium.Cartesian3.divideByScalar(sum, positions.length, new Cesium.Cartesian3());
+    // 頂点ごとの Cartesian3 確保を避けて数値加算する(大きいポリゴンで効く)
+    let sx = 0, sy = 0, sz = 0;
+    for (const p of positions) { sx += p.x; sy += p.y; sz += p.z; }
+    const n = positions.length;
+    return new Cesium.Cartesian3(sx / n, sy / n, sz / n);
   } catch (e) {
     return null;
   }
@@ -208,22 +211,26 @@ function polylineMidpoint(entity, time) {
   try {
     const positions = entity.polyline?.positions?.getValue?.(time);
     if (!positions || positions.length < 2) return null;
-    // 全長の半分にある点を拾う
-    const carts = positions.map(p => Cesium.Cartographic.fromCartesian(p));
-    const lens = [];
+    // 全長の半分にある点を拾う。Cartographic 変換は中点セグメントの2点だけに
+    // 絞る(全頂点分の配列を確保すると長いラインで O(n) の確保が無駄になる)
     let total = 0;
     for (let i = 0; i + 1 < positions.length; i++) {
-      const d = Cesium.Cartesian3.distance(positions[i], positions[i + 1]);
-      lens.push(d); total += d;
+      total += Cesium.Cartesian3.distance(positions[i], positions[i + 1]);
     }
-    let acc = 0, seg = 0;
+    let acc = 0, seg = 0, segLen = 0;
     const half = total / 2;
-    for (; seg < lens.length; seg++) { if (acc + lens[seg] >= half) break; acc += lens[seg]; }
+    for (; seg + 1 < positions.length; seg++) {
+      segLen = Cesium.Cartesian3.distance(positions[seg], positions[seg + 1]);
+      if (acc + segLen >= half) break;
+      acc += segLen;
+    }
     const i = Math.min(seg, positions.length - 2);
+    const li = Cesium.Cartesian3.distance(positions[i], positions[i + 1]);
     const mid = Cesium.Cartesian3.lerp(positions[i], positions[i + 1],
-      lens[i] ? (half - acc) / lens[i] : 0.5, new Cesium.Cartesian3());
+      li ? (half - acc) / li : 0.5, new Cesium.Cartesian3());
     // セグメント方位: 度→画面回転角(北基準時計回り→東基準反時計へ)
-    const a = carts[i], b = carts[i + 1];
+    const a = Cesium.Cartographic.fromCartesian(positions[i]);
+    const b = Cesium.Cartographic.fromCartesian(positions[i + 1]);
     const bearing = Math.atan2(b.longitude - a.longitude, b.latitude - a.latitude);
     return { position: mid, bearing };
   } catch (e) { return null; }
@@ -232,13 +239,13 @@ function polylineMidpoint(entity, time) {
 
 // ポリゴン内部に収まる点を探す(centroidInside/fitInsidePolygon 用)。
 // 重心が内部なら重心、外なら最長辺の中点を内部側へ寄せた近似点を返す
-function pointInsidePolygon(entity, time) {
+function pointInsidePolygon(entity, time, centerOverride) {
   try {
     const hierarchy = entity.polygon?.hierarchy?.getValue?.(time);
     const positions = hierarchy?.positions;
     if (!positions?.length) return null;
     const ring = positions.map(p => Cesium.Cartographic.fromCartesian(p));
-    const center = entityCentroid(entity, time);
+    const center = centerOverride || entityCentroid(entity, time);
     if (!center) return null;
     const cc = Cesium.Cartographic.fromCartesian(center);
     // ray casting
@@ -288,6 +295,36 @@ export function applyQmlStyleToDataSource(ds, style, { clamp = false, clampRef =
 
 function _applyQmlStyleToDataSourceInner(ds, style, { clamp = false, clampRef = null, time = null, hiddenSymbols = null, opacity = 1 } = {}) {
   const t = time || Cesium.JulianDate.now();
+  // 1回の適用パス内で同一 entity のジオメトリ走査をメモ化する。
+  // ラベル位置決定はフォールバックチェインで最大4回の重心計算、
+  // line 配置は位置と回転で2回の中点計算を行うため、頂点数の多い地物で
+  // O(頂点) の走査が重複するのを防ぐ
+  const geomMemo = new Map();
+  const memoFor = entity => {
+    let m = geomMemo.get(entity);
+    if (!m) { m = {}; geomMemo.set(entity, m); }
+    return m;
+  };
+  const centroidOf = entity => {
+    const m = memoFor(entity);
+    if (!("c" in m)) m.c = entityCentroid(entity, t);
+    return m.c;
+  };
+  const midpointOf = entity => {
+    const m = memoFor(entity);
+    if (!("m" in m)) m.m = polylineMidpoint(entity, t);
+    return m.m;
+  };
+  const insidePointOf = entity => {
+    const m = memoFor(entity);
+    if (!("i" in m)) m.i = pointInsidePolygon(entity, t, centroidOf(entity));
+    return m.i;
+  };
+  const largestPartOf = entity => {
+    const m = memoFor(entity);
+    if (!("l" in m)) m.l = largestPartCentroid(entity, t);
+    return m.l;
+  };
   // ドレープ時の点・ラベル高さ基準。billboard/label/point は
   // classificationType を持たないため heightReference で地形/3D Tiles へ
   // クランプする。clampRef 未指定の呼び出しは従来通り CLAMP_TO_GROUND とみなす
@@ -421,8 +458,8 @@ function _applyQmlStyleToDataSourceInner(ds, style, { clamp = false, clampRef = 
         const cv = diagramCanvas(style.diagram, props);
         if (cv) {
           const dpos = entity.position?.getValue?.(t)
-            || (hasLine ? polylineMidpoint(entity, t) : null)
-            || entityCentroid(entity, t);
+            || (hasLine ? midpointOf(entity) : null)
+            || centroidOf(entity);
           if (dpos) addAux({ position: dpos, billboard: { image: cv, verticalOrigin: Cesium.VerticalOrigin.CENTER, horizontalOrigin: Cesium.HorizontalOrigin.CENTER } });
         }
       } catch (_) { /* ダイアグラム描画失敗は本体描画を止めない */ }
@@ -595,7 +632,7 @@ function _applyQmlStyleToDataSourceInner(ds, style, { clamp = false, clampRef = 
       }
       // 重心マーカー(CentroidFill)
       if (spec.centroid?.length) {
-        const center = entityCentroid(entity, t);
+        const center = centroidOf(entity);
         if (center) {
           entity.position = new Cesium.ConstantPositionProperty(center);
           if (!entity.billboard) entity.billboard = new Cesium.BillboardGraphics();
@@ -628,18 +665,18 @@ function _applyQmlStyleToDataSourceInner(ds, style, { clamp = false, clampRef = 
           if (labelSpec.position) {
             labelPos = Cesium.Cartesian3.fromDegrees(labelSpec.position.x, labelSpec.position.y);
           } else if (hasLine && ["line", "curved", "horizontal", "perimeter"].includes(pl.mode)) {
-            labelPos = polylineMidpoint(entity, t)?.position || entityCentroid(entity, t);
+            labelPos = midpointOf(entity)?.position || centroidOf(entity);
           } else if (hasFill && (pl.centroidInside || pl.fitInsidePolygon)) {
-            labelPos = pointInsidePolygon(entity, t) || entityCentroid(entity, t);
+            labelPos = insidePointOf(entity) || centroidOf(entity);
           } else if (hasFill && labelSpec.largestPartOnly) {
             // マルチパート最大パートのみ: 最大面積パートの重心を選ぶ
-            labelPos = largestPartCentroid(entity, t) || entityCentroid(entity, t);
+            labelPos = largestPartOf(entity) || centroidOf(entity);
           } else if (!entity.position && (hasLine || hasFill)) {
-            labelPos = entityCentroid(entity, t);
+            labelPos = centroidOf(entity);
           }
           if (labelPos) entity.position = new Cesium.ConstantPositionProperty(labelPos);
           // コールアウト: ラベル位置が地物から離れた場合に引き出し線を引く
-          const anchor = anchorPos || entityCentroid(entity, t);
+          const anchor = anchorPos || centroidOf(entity);
           if (labelSpec.callout && labelPos && anchor && !Cesium.Cartesian3.equals(anchor, labelPos)) {
             pendingCallouts.push({ from: anchor, to: labelPos, line: labelSpec.callout.line });
           }
@@ -653,7 +690,7 @@ function _applyQmlStyleToDataSourceInner(ds, style, { clamp = false, clampRef = 
           // ライン配置は中点セグメントの方向へ回転
           let labelRot = pl.rotationDeg || 0;
           if (hasLine && ["line", "curved", "perimeter"].includes(pl.mode)) {
-            const mid = polylineMidpoint(entity, t);
+            const mid = midpointOf(entity);
             if (mid) labelRot += -(mid.bearing - Math.PI / 2) * 180 / Math.PI;
           }
           // 点地物はマーカー分だけ上下へ逃がす(従来の -12px 相当)
@@ -1621,14 +1658,21 @@ export function declutterDataSourceLabels(scene, ds, placed = []) {
       // 除かないと fitInPolygonOnly/centroidInside 系ラベルは常に自ポリゴンと
       // 衝突して全滅する(QGIS PAL と同じく自己障害物は適用しない)
       const hitBy = placed.find(b => b.entity !== e && obstacleHit(b, box));
-      if (dbg) dbg.detail.push({ id: String(e.id).slice(0, 8), q: [q.h, q.v], box: [x1 | 0, y1 | 0, x2 | 0, y2 | 0], hit: hitBy ? (hitBy.entity ? String(hitBy.entity.id).slice(0, 8) : hitBy.poly ? "poly" : "box") : null });
+      if (dbg) dbg.detail.push({ id: String(e.id).slice(0, 8), q: [q.h, q.v], box: [x1 | 0, y1 | 0, (x1 + w) | 0, (y1 + h) | 0], hit: hitBy ? (hitBy.entity ? String(hitBy.entity.id).slice(0, 8) : hitBy.poly ? "poly" : "box") : null });
       if (!hitBy) {
         placed.push(box);
         // 合成ラベル(マーカー+中空ラベル)は基準オフセット分を加える
         const bOff = gfx._kascBaseOffset;
-        gfx.pixelOffset = new Cesium.ConstantProperty(
-          new Cesium.Cartesian2(dx + (bOff?.x || 0), dy + (bOff?.y || 0)));
-        changed = true;
+        const offX = dx + (bOff?.x || 0), offY = dy + (bOff?.y || 0);
+        // 値が変わらない限り pixelOffset を再代入しない。
+        // 無条件に新規 ConstantProperty を割り当てると entity 変更通知で
+        // ビジュアライザが再計算され、requestRender → postRender → 再 declutter
+        // の無限ループ(ラベルの絶え間ない書き直し)になる
+        const curOff = gfx.pixelOffset?.getValue?.();
+        if (!curOff || curOff.x !== offX || curOff.y !== offY) {
+          gfx.pixelOffset = new Cesium.ConstantProperty(new Cesium.Cartesian2(offX, offY));
+          changed = true;
+        }
         setShow(gfx, true);
         done = true;
         break;
@@ -1649,7 +1693,7 @@ export function declutterAllLabels(scene, sources) {
   }
   let changed = false;
   for (const ds of sources || []) {
-    try { changed = declutterDataSourceLabels(scene, ds, placed) || changed; } catch (e) { /* 1件失敗でも継続 */ }
+    try { changed = declutterDataSourceLabels(scene, ds, placed) || changed; } catch (e) { if (window.__kascQmlDbg) (window.__kascQmlDbg.errors ||= []).push(String(e?.stack || e)); /* 1件失敗でも継続 */ }
   }
   // requestRenderMode: show/pixelOffset を変えても描画要求しないと表示へ反映されない
   if (changed) scene.requestRender?.();
@@ -1660,11 +1704,24 @@ let _declutterTimer = null;
 let _declutterLastRun = 0;
 let _declutterScene = null;
 let _declutterGetSources = null;
+let _declutterCamKey = null;
+// カメラ位置・方向・画布サイズの簡易ハッシュ。postRender フックで
+// 「前回 declutter 時から視点が動いたか」を判定するために使う
+const _cameraKey = scene => {
+  try {
+    const c = scene.camera;
+    const p = c.positionWC, d = c.directionWC;
+    const cv = scene.canvas;
+    return [p.x, p.y, p.z, d.x, d.y, d.z, cv?.clientWidth || 0, cv?.clientHeight || 0]
+      .map(v => Number.isFinite(v) ? v.toFixed(3) : 0).join(",");
+  } catch (_) { return ""; }
+};
 const _scheduleDeclutter = () => {
   if (_declutterTimer) return;
   _declutterTimer = setTimeout(() => {
     _declutterTimer = null;
     _declutterLastRun = Date.now();
+    _declutterCamKey = _cameraKey(_declutterScene);
     declutterAllLabels(_declutterScene, _declutterGetSources?.() || []);
   }, 150);
 };
@@ -1685,10 +1742,15 @@ export function installLabelDeclutter(scene, getSources) {
   try { scene.camera.changed.addEventListener(() => {
     if (scene.camera.changed.percentageChanged > 0.5) _scheduleDeclutter();
   }); } catch (e) {}
-  // moveEnd が来ない経路や初回描画の取りこぼしに備え、postRender で
-  // 一定間隔(800ms)ごとの再判定も行う
+  // moveEnd が来ない経路や初回描画の取りこぼしに備え、postRender でも再判定する。
+  // ただし前回 declutter 時からカメラ(位置/方向)や画布サイズが変わった場合だけ
+  // 走らせる。無条件に時間間隔で再実行すると、描画 → postRender → declutter →
+  // requestRender の循環で、カメラ静止中も全ラベルの衝突判定と再描画が
+  // 約1秒ごとに永遠に繰り返される(ラベルの絶え間ない書き直しの原因になる)
   try { scene.postRender.addEventListener(() => {
-    if (Date.now() - _declutterLastRun > 800) _scheduleDeclutter();
+    if (Date.now() - _declutterLastRun <= 800) return;
+    if (_cameraKey(scene) === _declutterCamKey) return;
+    _scheduleDeclutter();
   }); } catch (e) {}
   // 初回は描画が安定してから
   setTimeout(_scheduleDeclutter, 800);

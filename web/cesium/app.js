@@ -219,6 +219,8 @@ const activeClippingPlanes = { planes: [] };
 const uiHooks = {};
 const activeDataSources = [];
 const vectorDataSources = [];
+// 地形プロバイダの再利用キャッシュ(refreshLayers ごとの再生成を防ぐ)
+let _terrainProviderCache = { key: null, provider: null };
 // 属性値一覧が未ロードレイヤーを選択された際のオンデマンド読み込み結果。
 // 使わないデータを起動時に読まないためのキャッシュで、refreshLayers() で破棄する
 const vectorAttrLoadCache = new Map();
@@ -3846,6 +3848,19 @@ function geoJsonFeatureDegrees(feature) {
   return count ? { lat: lat / count, lng: lng / count } : null;
 }
 
+// 検索索引の逐次再構築のデバウンス。レイヤー1件の読込ごとに全件再走査すると
+// レイヤー数×総地物数の二乗コストになるため、連続する要求は400msでまとめる。
+// 最終状態は refreshLayersImpl 末尾で必ず同期的に構築される
+let vectorSearchIndexTimer = null;
+function scheduleVectorSearchIndexUpdate() {
+  clearTimeout(vectorSearchIndexTimer);
+  vectorSearchIndexTimer = setTimeout(() => {
+    vectorSearchIndexTimer = null;
+    buildVectorSearchIndex();
+    updateVectorSearchUI();
+  }, 400);
+}
+
 function buildVectorSearchIndex() {
   vectorSearchData = { all: { attributes: [], valuesByAttr: {}, featureByAttr: {} }, layers: {}, layerOptions: [] };
   const time = viewer.clock && viewer.clock.currentTime;
@@ -5061,8 +5076,15 @@ async function refreshLayers() {
 }
 
 async function refreshLayersImpl() {
+
   viewer.imageryLayers.removeAll(false);
-  vectorDataSources.forEach(({ ds, plugin }) => { if (!plugin) try { viewer.dataSources.remove(ds, false); } catch (error) { /* ignore */ } });
+  // ベクター DataSource はここで除去せずスナップショットだけ取る。
+  // 先に全部消すと再構築が終わるまでレイヤーが消えた状態になり、
+  // ネットワーク待ちの間「描画→消去→再描画」のチラつきが出る。
+  // 各レイヤーは新しい ds の追加後に removeOtherLayerDataSources で
+  // 旧 ds が差し替え除去され、このパスで再登録されなかった残りは
+  // 末尾で一括スイープする(非表示化・削除・読込失敗分)
+  const staleVectorDs = vectorDataSources.filter(e => !e.plugin).map(e => e.ds);
   vectorDataSources.length = 0;
   timeLayers.clear();
   timePrevMs = null;
@@ -5079,35 +5101,51 @@ async function refreshLayersImpl() {
   const demSource = terrainEnabled ? demSources[selectedDemSource] : null;
   // terrain: url= の直接指定は demSources 選択より優先する
   const terrainSourceUrl = terrainEnabled && inspectorTerrainUrl ? inspectorTerrainUrl : demSource?.url;
-  if (terrainSourceUrl) {
-    const terrainUrl = proxyTileUrl(terrainSourceUrl);
-    try {
-      const metadataResponse = await fetch(terrainUrl.replace(/\/$/, "") + "/layer.json", { cache: "no-store" });
-      if (!metadataResponse.ok) throw new Error(`layer.json の取得に失敗しました (HTTP ${metadataResponse.status})`);
-      const terrainProvider = Cesium.CesiumTerrainProvider.fromUrl
-        ? await Cesium.CesiumTerrainProvider.fromUrl(terrainUrl)
-        : await new Promise((resolve, reject) => {
-            const provider = new Cesium.CesiumTerrainProvider({ url: terrainUrl });
-            if (!provider.readyPromise) {
-              reject(new Error("CesiumTerrainProvider.readyPromise is unavailable"));
-            } else {
-              provider.readyPromise.then(() => resolve(provider)).catch(reject);
-            }
-          });
-      viewer.terrainProvider = terrainProvider;
-    } catch (error) {
-      console.warn("DEM の読み込みに失敗しました:", error);
-      viewer.terrainProvider = new Cesium.EllipsoidTerrainProvider();
+  // 地形プロバイダはソースキー単位で再利用する。
+  // refreshLayers は凡例・透過度・表示設定の変更でも頻繁に走るため、
+  // 毎回 layer.json を fetch して新しいプロバイダへ差し替えると、
+  // 地形タイルが全破棄→再読込となり、ドレープ中の全ベクター/ラベルの
+  // 再クランプ(一斉書き直し)が繰り返し発生する
+  const terrainKey = terrainSourceUrl ? proxyTileUrl(terrainSourceUrl)
+    : demSource?.gsiLayers ? `gsi:${demSource.gsiLayers.join(",")}` : "ellipsoid";
+  if (_terrainProviderCache.key !== terrainKey) {
+    if (terrainSourceUrl) {
+      const terrainUrl = proxyTileUrl(terrainSourceUrl);
+      try {
+        const metadataResponse = await fetch(terrainUrl.replace(/\/$/, "") + "/layer.json", { cache: "no-store" });
+        if (!metadataResponse.ok) throw new Error(`layer.json の取得に失敗しました (HTTP ${metadataResponse.status})`);
+        const terrainProvider = Cesium.CesiumTerrainProvider.fromUrl
+          ? await Cesium.CesiumTerrainProvider.fromUrl(terrainUrl)
+          : await new Promise((resolve, reject) => {
+              const provider = new Cesium.CesiumTerrainProvider({ url: terrainUrl });
+              if (!provider.readyPromise) {
+                reject(new Error("CesiumTerrainProvider.readyPromise is unavailable"));
+              } else {
+                provider.readyPromise.then(() => resolve(provider)).catch(reject);
+              }
+            });
+        _terrainProviderCache = { key: terrainKey, provider: terrainProvider };
+      } catch (error) {
+        console.warn("DEM の読み込みに失敗しました:", error);
+        // 失敗はキャッシュしない(key=null)。一時的なネットワーク障害で
+        // 以後ずっと地形が無効になるのを防ぎ、次回 refreshLayers で再試行する
+        _terrainProviderCache = { key: null, provider: new Cesium.EllipsoidTerrainProvider() };
+      }
+    } else if (demSource?.gsiLayers) {
+      try {
+        _terrainProviderCache = { key: terrainKey, provider: new GsiDemTerrainProvider({ layers: demSource.gsiLayers }) };
+      } catch (error) {
+        console.warn("地理院 DEM の初期化に失敗しました:", error);
+        _terrainProviderCache = { key: null, provider: new Cesium.EllipsoidTerrainProvider() };
+      }
+    } else {
+      _terrainProviderCache = { key: terrainKey, provider: new Cesium.EllipsoidTerrainProvider() };
     }
-  } else if (demSource?.gsiLayers) {
-    try {
-      viewer.terrainProvider = new GsiDemTerrainProvider({ layers: demSource.gsiLayers });
-    } catch (error) {
-      console.warn("地理院 DEM の初期化に失敗しました:", error);
-      viewer.terrainProvider = new Cesium.EllipsoidTerrainProvider();
-    }
-  } else {
-    viewer.terrainProvider = new Cesium.EllipsoidTerrainProvider();
+  }
+  // 同一プロバイダの再代入でも Cesium は terrain tiles をリセットするため、
+  // インスタンスが変わった時だけ代入する
+  if (viewer.terrainProvider !== _terrainProviderCache.provider) {
+    viewer.terrainProvider = _terrainProviderCache.provider;
   }
 
   const orderedItems = getOrderedLayerItems();
@@ -5275,6 +5313,162 @@ async function refreshLayersImpl() {
   // 3D Tiles / GeoJSON
   // entity 描画するベクター地物の合計上限(フリーズ防止)。primitive 経路は消費しない
   let vectorEntityBudget = getVectorEntityLimit();
+  // ベクターレイヤーの並列 prep / 順序付き commit 基盤。
+  // prep(ネットワーク取得・デコード・QML コンパイル・ネイティブ/ヒートマップ/
+  // primitive のビルド)はループで即座に全件並列開始し、commit(バジェット割当・
+  // スライス・entity 構築・scene への挿入)はレイヤー順のチェインで直列に行う。
+  // entity 構築は単一スレッドの CPU 処理なので並列化しても速くならないが、
+  // ネットワーク/デコード待ちは完全に重なり、挿入順とバジェット消費順は
+  // 従来の直列ループと同一に保たれる
+  let vectorCommitChain = Promise.resolve();
+
+  // prep: 取得系の並列部分。scene・レジストリには一切触れない
+  async function prepareVectorLayer(item, decoder) {
+    // 表示範囲連動レイヤーは現在の表示範囲を絞り込み条件としてセットしてからクエリする
+    if (decoder && isViewportQueryLayer(item)) updateViewportFilter(item);
+    // style= 指定レイヤーは .qml を先に取得・コンパイルする(失敗時は null で通常描画)。
+    // flatgeobuf: は <base>.qml サイドカー(QGIS 既定スタイル規約)も探査する
+    if (item.styleUrl || await probeQmlSidecar(item)) await ensureQmlStyle(item);
+    // 対象地形ごとのベクタードレープ指定。両方 false なら null(クランプなし)
+    const vectorDrape = getVectorDrapeFlags();
+    const primDem = !!vectorDrape?.dem && drapeLayers.dem.primitive;
+    const prim3d = !!vectorDrape?.tiles3d && drapeLayers.tiles3d.primitive;
+    const out = { item, decoder, vectorDrape, primDem, prim3d, kind: "entity" };
+    // レイヤー行の render=primitive はグローバル設定より優先する明示指定で、
+    // HeightReference.NONE のバッチ描画にする(CLAMP系は scene.pick で拾えなくなるため)
+    if (item.renderPrimitive && Cesium.GeoJsonPrimitive) {
+      out.kind = "primitive-render";
+      out.source = await loadVectorSourceCached(item, decoder);
+      return out;
+    }
+    // エンジンが無変換で読める形式(KML/KMZ/GPX/CZML)はネイティブ DataSource で
+    // 表示し、GeoJSON 正規化で失われる KML スタイル・CZML 時系列を保持する
+    const nativeKind = cesiumNativeVectorKind(item, decoder);
+    if (nativeKind) {
+      out.nativeKind = nativeKind;
+      out.source = await loadVectorSourceCached(item, decoder);
+      try {
+        out.nds = await loadCesiumNativeVector(item, nativeKind);
+        out.kind = "native";
+        return out;
+      } catch (nativeError) {
+        console.warn(`${item.type.toUpperCase()} のネイティブ読み込みに失敗(GeoJSON 経路へフォールバック):`, item.url, nativeError);
+      }
+    }
+    const source = out.source || await loadVectorSourceCached(item, decoder);
+    out.source = source;
+    // GeoJsonPrimitive ドレープ(実験的グローバル設定): 全件読み込み系ベクターが対象。
+    // render= 明示指定のレイヤーとクエリ系(render= で個別指定する形式)は除外する
+    const primitiveDrape = (primDem || prim3d) && Cesium.GeoJsonPrimitive && !isQueryDecoder(decoder, item) && !item.renderSpecified;
+    if (primitiveDrape) {
+      out.kind = "primitive-drape";
+      out.primitive = await Cesium.GeoJsonPrimitive.fromGeoJson(source, { heightReference: drapeHeightReference(primDem, prim3d), scene: viewer.scene });
+      return out;
+    }
+    // heat=on: 点レイヤーをキャンバスヒートマップとして描画する
+    if (item.heat) {
+      out.kind = "heat";
+      out.heatDs = await buildHeatmapDataSource(item, applyClientWhere(item, source));
+      return out;
+    }
+    return out;
+  }
+
+  // commit: レイヤー順チェインから呼ばれ、バジェット割当・スライス・entity 構築・
+  // scene への挿入とレジストリ登録を行う。挿入順とバジェット消費順はループ順に保たれる
+  async function commitVectorLayer({ item, decoder, prep, loadTarget }) {
+    let p;
+    try {
+      p = await prep;
+    } catch (error) {
+      console.warn(`${decoder ? item.type.toUpperCase() : "GeoJSON"} の読み込みに失敗しました:`, item.url || item.query || "", error);
+      if (loadTarget) layerFail(item, await diagnoseHubLayerError(item, error));
+      return;
+    }
+    try {
+      if (p.kind === "primitive-render") {
+        await addGeoJsonPrimitiveLayer(item, p.source);
+        if (loadTarget) layerOk(item);
+        return;
+      }
+      if (p.kind === "native") {
+        const overBudget = Number.isFinite(vectorEntityBudget) && (p.source?.features?.length ?? 0) > vectorEntityBudget;
+        if (!overBudget) {
+          const nds = p.nds;
+          nds.show = effectiveLayerShow(item);
+          await viewer.dataSources.add(nds);
+          removeOtherLayerDataSources(item, nds);
+          vectorDataSources.push({ ds: nds, id: item.id, title: item.title });
+          layerRuntimeTargets.set(item.id, nds);
+          item.geojsonSource = p.source;
+          vectorEntityBudget -= p.source?.features?.length ?? 0;
+          scheduleVectorSearchIndexUpdate();
+          if (loadTarget) layerOk(item);
+          return;
+        }
+        // バジェット超過時はビルド済み nds を破棄し entity 経路(スライス)へ。
+        // (従来の heat/primitive フォールバックは native+over-budget という
+        // 極端な組合せでのみ差が出るため entity スライスに一本化する)
+      }
+      if (p.kind === "primitive-drape") {
+        applyPrimitiveVectorStyle(p.primitive, item);
+        registerPrimitiveLayer(item, p.primitive, p.source, drapeHeightReference(p.primDem, p.prim3d));
+        if (loadTarget) layerOk(item);
+        return;
+      }
+      if (p.kind === "heat") {
+        const heatDs = p.heatDs;
+        heatDs._kasugaiLayerId = item.id;
+        heatDs.show = effectiveLayerShow(item);
+        await viewer.dataSources.add(heatDs);
+        removeOtherLayerDataSources(item, heatDs);
+        vectorDataSources.push({ ds: heatDs, id: item.id, title: item.title });
+        layerRuntimeTargets.set(item.id, heatDs);
+        // entity は作らず検索索引・属性一覧はフルソース側に残る(描画は密度表示のみ)
+        item.geojsonSource = p.source;
+        scheduleVectorSearchIndexUpdate();
+        if (loadTarget) layerOk(item);
+        return;
+      }
+      // entity 経路。フルソースを保持し、件数上限で描画を切り捨てても
+      // 検索索引・getLayerGeoJson・属性一覧が全件を対象にできるようにする
+      const source = p.source;
+      item.geojsonSource = source;
+      // 非クエリ系でバジェットを超えるレイヤーは表示範囲内の地物を優先して描画する。
+      // moveEnd ごとの再スライスで見えている範囲に追従する(クライアント側 bbox=auto 相当)。
+      // バジェット内に収まるレイヤーは従来どおり全件描画のまま
+      let drawSource = source;
+      if (!isQueryDecoder(decoder, item) && Number.isFinite(vectorEntityBudget) && (source?.features?.length ?? 0) > vectorEntityBudget) {
+        drawSource = sliceSourceToView(item, source);
+        item.viewportSliced = true;
+      }
+      const limited = limitGeoJsonFeatures(drawSource, vectorEntityBudget, item);
+      vectorEntityBudget -= limited.used;
+      // 再スライスの同一判定用に今回描画した地物集合を記録する。
+      // スライス中のバッジは「描画数/フルソース全件数」で出す(範囲外で0件でも
+      // レイヤーにデータが残っていることが分かるようにする)
+      if (item.viewportSliced) {
+        item.entityLimited = limited.used < source.features.length
+          ? { shown: limited.used, total: source.features.length }
+          : null;
+        item._slicedFeatures = limited.source.features;
+        item._slicedUsed = limited.used;
+      }
+      const ds = await buildStyledGeoJsonDataSource(limited.source, p.vectorDrape, item);
+      try { ds.show = effectiveLayerShow(item); } catch (e) {}
+      await viewer.dataSources.add(ds);
+      removeOtherLayerDataSources(item, ds);
+      vectorDataSources.push({ ds, id: item.id, title: item.title });
+      layerRuntimeTargets.set(item.id, ds);
+      // ロード済みのレイヤーから順に検索索引・選択肢を更新する
+      // (連続する更新はデバウンスでまとめ、全件再走査の二乗コストを防ぐ)
+      scheduleVectorSearchIndexUpdate();
+      if (loadTarget) layerOk(item);
+    } catch (error) {
+      console.warn(`${decoder ? item.type.toUpperCase() : "GeoJSON"} の読み込みに失敗しました:`, item.url || item.query || "", error);
+      if (loadTarget) layerFail(item, await diagnoseHubLayerError(item, error));
+    }
+  }
   for (const item of orderedOtherLayers) {
     // 読込対象の行にスピナーを出す(非表示・entities は対象外)
     const loadTarget = loadTargets.has(item);
@@ -5325,8 +5519,7 @@ async function refreshLayersImpl() {
       vectorDataSources.push({ ds: item.dataSource, id: item.id, title: item.title, plugin: true });
       layerRuntimeTargets.set(item.id, item.dataSource);
       // ロード済みレイヤーから順に検索索引・選択肢を更新する
-      buildVectorSearchIndex();
-      updateVectorSearchUI();
+      scheduleVectorSearchIndexUpdate();
     } else if (item.type === "image" || item.type === "model" || isGeoTiffType(item.type)) {
       // 画像オーバーレイ / 単体3Dモデル / geotiff(mode=overlay)。
       // geotiff の mode=tiles は ImageryLayer として XYZ のループで載せ済み
@@ -5353,130 +5546,31 @@ async function refreshLayersImpl() {
     } else if (item.type === "geojson" || item.type === "layer" || vectorDecoders.has(item.type)) {
       // 登録済みデコーダー(GeoParquet/DuckDB等)は GeoJSON に変換してから同じ経路に流す
       const decoder = vectorDecoders.get(item.type);
-      try {
-        if (!item.url && !item.data && !item.query) continue;
-        // 対象地形ごとのベクタードレープ指定。両方 false なら null(クランプなし)
-        const vectorDrape = getVectorDrapeFlags();
-        const primDem = !!vectorDrape?.dem && drapeLayers.dem.primitive;
-        const prim3d = !!vectorDrape?.tiles3d && drapeLayers.tiles3d.primitive;
-        // 再描画のたびに描画ソース保持をリセットする(primitive/entity 経路で再セット。
-        // 非表示レイヤーに古い GeoJSON が残らないようにする)
-        item.geojsonSource = null;
-        // entity 描画上限の超過表示もリセット(上限適用は entity 経路のみ)
-        item.entityLimited = null;
-        item.viewportSliced = false;
-        // 非表示レイヤーはロードしない(ダウンロード・デコードとも表示ONの
-        // refreshLayers まで遅延する)。表示切替は refreshLayers の全再構築で反映
-        // されるため、非表示分を先読みしてもトグルは速くならない
-        if (!item.visible) continue;
-        // 表示範囲連動レイヤーは現在の表示範囲を絞り込み条件としてセットしてからクエリする
-        if (decoder && isViewportQueryLayer(item)) updateViewportFilter(item);
-        // style= 指定レイヤーは .qml を先に取得・コンパイルする(失敗時は null で通常描画)。
-        // flatgeobuf: は <base>.qml サイドカー(QGIS 既定スタイル規約)も探査する
-        if (item.styleUrl || await probeQmlSidecar(item)) await ensureQmlStyle(item);
-        // レイヤー行の render=primitive はグローバル設定より優先する明示指定で、
-        // HeightReference.NONE のバッチ描画にする(CLAMP系は scene.pick で拾えなくなるため)。
-        // クエリ系レイヤーはベクター検索パネルに登録しない(検索は全件対象の SQL フィルターに一本化)
-        if (item.renderPrimitive && Cesium.GeoJsonPrimitive) {
-          const source = await loadVectorSourceCached(item, decoder);
-          await addGeoJsonPrimitiveLayer(item, source);
-          if (loadTarget) layerOk(item);
-          continue;
-        }
-        // エンジンが無変換で読める形式(KML/KMZ/GPX/CZML)はネイティブ DataSource で
-        // 表示し、GeoJSON 正規化で失われる KML スタイル・CZML 時系列を保持する。
-        // 属性一覧・検索索引用の geojsonSource は shared 変換で併存させる
-        const nativeKind = cesiumNativeVectorKind(item, decoder);
-        if (nativeKind) {
-          const source = await loadVectorSourceCached(item, decoder);
-          item.geojsonSource = source;
-          const overBudget = Number.isFinite(vectorEntityBudget) && (source?.features?.length ?? 0) > vectorEntityBudget;
-          if (!overBudget) {
-            try {
-              const nds = await loadCesiumNativeVector(item, nativeKind);
-              nds.show = effectiveLayerShow(item);
-              await viewer.dataSources.add(nds);
-              removeOtherLayerDataSources(item, nds);
-              vectorDataSources.push({ ds: nds, id: item.id, title: item.title });
-              layerRuntimeTargets.set(item.id, nds);
-              vectorEntityBudget -= source?.features?.length ?? 0;
-              buildVectorSearchIndex();
-              updateVectorSearchUI();
-              if (loadTarget) layerOk(item);
-              continue;
-            } catch (nativeError) {
-              console.warn(`${item.type.toUpperCase()} のネイティブ読み込みに失敗(GeoJSON 経路へフォールバック):`, item.url, nativeError);
-            }
-          }
-        }
-        // GeoJsonPrimitive ドレープ(実験的グローバル設定): 全件読み込み系ベクターが対象。
-        // render= 明示指定のレイヤーとクエリ系(render= で個別指定する形式)は除外する
-        const primitiveDrape = (primDem || prim3d) && Cesium.GeoJsonPrimitive && !isQueryDecoder(decoder, item) && !item.renderSpecified;
-        const source = await loadVectorSourceCached(item, decoder);
-        // fromGeoJson 経路に統一する: ソースは vectorSourceCache の共有取得で二重
-        // ダウンロードにならず、保持した GeoJSON が getLayerGeoJson・検索索引に使える
-        if (primitiveDrape) {
-          const primitive = await Cesium.GeoJsonPrimitive.fromGeoJson(source, { heightReference: drapeHeightReference(primDem, prim3d), scene: viewer.scene });
-          applyPrimitiveVectorStyle(primitive, item);
-          registerPrimitiveLayer(item, primitive, source, drapeHeightReference(primDem, prim3d));
-          if (loadTarget) layerOk(item);
-          continue;
-        }
-        // entity 経路でもフルソースを保持する。件数上限で描画を切り捨てても
-        // 検索索引・getLayerGeoJson・属性一覧が全件を対象にできるようにする
-        item.geojsonSource = source;
-        // heat=on: 点レイヤーをキャンバスヒートマップとして描画する。
-        // entity は作らず検索索引・属性一覧はフルソース側に残る(描画は密度表示のみ)
-        if (item.heat) {
-          const heatDs = await buildHeatmapDataSource(item, applyClientWhere(item, source));
-          heatDs._kasugaiLayerId = item.id;
-          heatDs.show = effectiveLayerShow(item);
-          await viewer.dataSources.add(heatDs);
-          removeOtherLayerDataSources(item, heatDs);
-          vectorDataSources.push({ ds: heatDs, id: item.id, title: item.title });
-          layerRuntimeTargets.set(item.id, heatDs);
-          buildVectorSearchIndex();
-          updateVectorSearchUI();
-          if (loadTarget) layerOk(item);
-          continue;
-        }
-        // 非クエリ系でバジェットを超えるレイヤーは表示範囲内の地物を優先して描画する。
-        // moveEnd ごとの再スライスで見えている範囲に追従する(クライアント側 bbox=auto 相当)。
-        // バジェット内に収まるレイヤーは従来どおり全件描画のまま
-        let drawSource = source;
-        if (!isQueryDecoder(decoder, item) && Number.isFinite(vectorEntityBudget) && (source?.features?.length ?? 0) > vectorEntityBudget) {
-          drawSource = sliceSourceToView(item, source);
-          item.viewportSliced = true;
-        }
-        const limited = limitGeoJsonFeatures(drawSource, vectorEntityBudget, item);
-        vectorEntityBudget -= limited.used;
-        // 再スライスの同一判定用に今回描画した地物集合を記録する。
-        // スライス中のバッジは「描画数/フルソース全件数」で出す(範囲外で0件でも
-        // レイヤーにデータが残っていることが分かるようにする)
-        if (item.viewportSliced) {
-          item.entityLimited = limited.used < source.features.length
-            ? { shown: limited.used, total: source.features.length }
-            : null;
-          item._slicedFeatures = limited.source.features;
-          item._slicedUsed = limited.used;
-        }
-        const ds = await buildStyledGeoJsonDataSource(limited.source, vectorDrape, item);
-        try { ds.show = effectiveLayerShow(item); } catch (e) {}
-        await viewer.dataSources.add(ds);
-        removeOtherLayerDataSources(item, ds);
-        vectorDataSources.push({ ds, id: item.id, title: item.title });
-        layerRuntimeTargets.set(item.id, ds);
-        // ロード済みのレイヤーから順に検索索引・選択肢を更新する。
-        // 重いデコーダーの待機中でも先行レイヤーが検索・属性一覧に出るようにする
-        buildVectorSearchIndex();
-        updateVectorSearchUI();
-        if (loadTarget) layerOk(item);
-      } catch (error) {
-        console.warn(`${decoder ? item.type.toUpperCase() : "GeoJSON"} の読み込みに失敗しました:`, item.url || item.query || "", error);
-        if (loadTarget) layerFail(item, await diagnoseHubLayerError(item, error));
-      }
+      if (!item.url && !item.data && !item.query) continue;
+      // 再描画のたびに描画ソース保持をリセットする(primitive/entity 経路で再セット。
+      // 非表示レイヤーに古い GeoJSON が残らないようにする)
+      item.geojsonSource = null;
+      // entity 描画上限の超過表示もリセット(上限適用は entity 経路のみ)
+      item.entityLimited = null;
+      item.viewportSliced = false;
+      // 非表示レイヤーはロードしない(ダウンロード・デコードとも表示ONの
+      // refreshLayers まで遅延する)。表示切替は refreshLayers の全再構築で反映
+      // されるため、非表示分を先読みしてもトグルは速くならない
+      if (!item.visible) continue;
+      // prep を即座に並列開始し、commit はレイヤー順チェインへ繋ぐ。
+      // チェインの各リンクは例外を吸収するため、1レイヤーの失敗で
+      // 後続レイヤーの commit が止まることはない
+      const prep = prepareVectorLayer(item, decoder);
+      const task = { item, decoder, prep, loadTarget };
+      vectorCommitChain = vectorCommitChain.then(() => commitVectorLayer(task)).catch(() => {});
     }
   }
+
+  // ベクターレイヤーの順序付き commit をすべて待ってから確定処理へ進む
+  await vectorCommitChain;
+  // このパスで再登録されなかった旧ベクター DataSource をスイープする
+  // (非表示化・削除されたレイヤー。読込失敗時も従来通り最終的には消える)
+  for (const stale of staleVectorDs) { try { viewer.dataSources.remove(stale, false); } catch (_) {} }
 
   applyClippingPlanes(viewer.scene.globe);
   updateUndergroundView();
@@ -6594,6 +6688,17 @@ document.getElementById("time-config-apply")?.addEventListener("click", () => vo
 document.getElementById("time-config-clear")?.addEventListener("click", () => void clearTimeConfig());
 document.getElementById("tool-time-layer")?.addEventListener("change", ev => loadTimeConfigFields(layerState.get(ev.target.value) || null));
 
+// declutter 初回再評価(700ms/2500ms)の共有タイマー。
+// レイヤーごとに予約すると同一内容の全件衝突判定が 2N 回走るため、
+// 予約のたびに張り替えて最後の1組だけを残す
+let declutterRetryTimers = [];
+function scheduleDeclutterRetries(qmlSources) {
+  for (const tm of declutterRetryTimers) clearTimeout(tm);
+  declutterRetryTimers = [700, 2500].map(ms => setTimeout(() => {
+    try { declutterAllLabels(viewer.scene, qmlSources()); } catch (_) {}
+  }, ms));
+}
+
 // drape: getVectorDrapeFlags() の戻り値(null または {dem, tiles3d})
 async function buildStyledGeoJsonDataSource(source, drape, item = null) {
   const clamp = !!drape;
@@ -6639,17 +6744,11 @@ async function buildStyledGeoJsonDataSource(source, drape, item = null) {
         const pz = Number(pv.__kasc_z) || 0;
         entity.polygon.height = new Cesium.ConstantProperty(pz);
         entity.polygon.extrudedHeight = new Cesium.ConstantProperty(pz + Number(pv.__kasc_extrude));
-      } else if (clamp) {
-        entity.polygon.classificationType = new Cesium.ConstantProperty(classification);
       }
       if (polygonOutlineDefault) applyDefaultPolygonOutline(entity, polygonDflt, clamp, styleTime);
     }
     if (entity.polyline) {
       entity.polyline.arcType = geodesic;
-      if (clamp) {
-        entity.polyline.clampToGround = new Cesium.ConstantProperty(true);
-        entity.polyline.classificationType = new Cesium.ConstantProperty(classification);
-      }
     }
     // togeojson(KML) icon-* → billboard を icon URL 画像へ差し替える。
     // icon-color(aabbggrr→css済)は tint、icon-opacity は alpha へ乗算、
@@ -6665,14 +6764,6 @@ async function buildStyledGeoJsonDataSource(source, drape, item = null) {
           entity.billboard.color = new Cesium.ConstantProperty(c.withAlpha(c.alpha * tg.opacity));
         }
       }
-    }
-    // 点・ラベルのドレープ。Cesium の GeoJsonDataSource は座標が2要素の
-    // billboard にしか CLAMP_TO_GROUND を付けないため、z 付き座標(PointZ 等)
-    // のポイントや後付けの label/point もここで明示的にクランプ対象へする
-    if (drapeHeightRef != null) {
-      if (entity.billboard) entity.billboard.heightReference = new Cesium.ConstantProperty(drapeHeightRef);
-      if (entity.label) entity.label.heightReference = new Cesium.ConstantProperty(drapeHeightRef);
-      if (entity.point) entity.point.heightReference = new Cesium.ConstantProperty(drapeHeightRef);
     }
   }
   // style= の QML スタイルがあれば entity 単位で適用する(失敗しても通常描画は維持)
@@ -6695,8 +6786,12 @@ async function buildStyledGeoJsonDataSource(source, drape, item = null) {
         // QGIS の「重なったラベルを隠す」相当の衝突回避。カメラ停止時に再計算する
         if (ds._qmlLabels?.length) {
           installLabelDeclutter(viewer.scene, qmlSources);
-          setTimeout(() => { try { declutterAllLabels(viewer.scene, qmlSources()); } catch (_) {} }, 700);
-          setTimeout(() => { try { declutterAllLabels(viewer.scene, qmlSources()); } catch (_) {} }, 2500);
+          // 初回描画の投影行列が有効になる頃を狙った遅延再評価。
+          // declutter は全データソースを横断処理するため、レイヤーごとではなく
+          // 共有タイマーへ張り替える(直前の予約は破棄され最後の1発だけ残る)。
+          // これがないと QML ラベル付きレイヤー N 件の読み込みで
+          // 同一内容の全件衝突判定が 2N 回走る
+          scheduleDeclutterRetries(qmlSources);
         }
       }
     }
@@ -6722,7 +6817,48 @@ async function buildStyledGeoJsonDataSource(source, drape, item = null) {
   if (item?.timeField) registerTimeLayer(item, ds);
   // scaledist=/splitdir=/strot= 等のグラフィックスオプション(QML 適用後に上書き)
   applyEntityGraphicsOpts(item, ds);
+  // ドレープは全スタイル(QML・装飾 aux・クラスタ・グラフィックスオプション)が
+  // 完成した最後に1パスで適用する。途中段階で個別にクランプ指定すると
+  // 適用漏れと重複代入が混在するため、ここで全 entity(本体+aux)へ統一的に張る。
+  // scene へ add する前の適用のためジオメトリの再構築は発生しない
+  applyVectorLayerDrape(ds, clamp, classification, drapeHeightRef, item);
   return ds;
+}
+
+// ベクターレイヤーのドレープ最終パス。
+// - polygon: classificationType(地形/3D Tiles へのドレープ)。ただし高さを持つ
+//   ポリゴン(extrude=・JSON-FG Prism・inverted マスク等 height 設定済み)は
+//   クランプと両立しないため対象外
+// - polyline: clampToGround + classificationType
+// - billboard/label/point: heightReference(これらは classificationType を
+//   持たないため heightReference がクランプのスイッチ)
+function applyVectorLayerDrape(ds, clamp, classification, heightRef, item) {
+  if (!clamp && heightRef == null) return;
+  const styleTime = Cesium.JulianDate.now();
+  for (const entity of ds.entities.values) {
+    if (clamp) {
+      if (entity.polyline) {
+        entity.polyline.clampToGround = new Cesium.ConstantProperty(true);
+        entity.polyline.classificationType = new Cesium.ConstantProperty(classification);
+      }
+      if (entity.polygon) {
+        // height/extrudedHeight を持つポリゴンはクランプ不可(extrude 指定や
+        // invertedPolygonRenderer の穴あきマスクは高さ指定の通常プリミティブ)
+        const pg = entity.polygon;
+        const hasHeight = pg.height != null || pg.extrudedHeight != null
+          || Number((entity.properties?.getValue?.(styleTime) || {}).__kasc_extrude) > 0
+          || item?.extrude > 0;
+        if (!hasHeight) {
+          pg.classificationType = new Cesium.ConstantProperty(classification);
+        }
+      }
+    }
+    if (heightRef != null) {
+      if (entity.billboard) entity.billboard.heightReference = new Cesium.ConstantProperty(heightRef);
+      if (entity.label) entity.label.heightReference = new Cesium.ConstantProperty(heightRef);
+      if (entity.point) entity.point.heightReference = new Cesium.ConstantProperty(heightRef);
+    }
+  }
 }
 
 // opacity=0-1 : 非QML ベクター/オーバーレイレイヤーの実効透過度(#58)。
