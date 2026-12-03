@@ -2,6 +2,15 @@
 // パース・式評価・シンボルコンパイルは /shared/qml-style.js を参照。
 // 本ファイルは Cesium 固有の entity/primitive 適用部のみを持つ。
 import { toCesiumColor, dashPattern, markerLayersToCanvas, fillPartsToTile, scaleFillPartsAlpha, rgbaToCss, qmlLabelCanvas, evalGeomExpr, diagramCanvas, linRefFormatText, clampMapUnitsPerPixel, interpolatedColorAt, sizeToPx, blankCheckForPart } from "../shared/qml-style.js";
+
+// Cesium の polyline 幅は描画バッファ(デバイス px)基準で、QGIS/Canvas2D の
+// 論理 px 換算より devicePixelRatio 分だけ細く出る(125%/150% スケーリング環境)。
+// 論理 px 値へ dpr を掛けて実表示を QGIS に揃える
+function lineDevPx(px) {
+  const n = Number(px);
+  if (!Number.isFinite(n) || n <= 0) return n;
+  return n * Math.max(window.devicePixelRatio || 1, 1);
+}
 import { trimCoordsPlanar, TRIM_PX_TO_M, arrowLinePolygonRings } from "../shared/qml-2d.js";
 
 const Cesium = window.Cesium;
@@ -94,7 +103,7 @@ function applyGeometryGenerators(entity, ggList, t, ctx) {
         if (part.outline) {
           polyDesc.outline = true;
           polyDesc.outlineColor = toCesiumColor(mulAlpha(part.outline.color, opacity));
-          polyDesc.outlineWidth = part.outline.widthPx || 1;
+          polyDesc.outlineWidth = lineDevPx(part.outline.widthPx || 1);
         }
         if (addAux({ polygon: polyDesc })) (window.__qmlGg ||= { parts: 0 }).parts++;
       } else if (part.kind === "line" && (piece.kind === "line" || piece.kind === "polygon")) {
@@ -102,7 +111,7 @@ function applyGeometryGenerators(entity, ggList, t, ctx) {
         if (addAux({
           polyline: {
             positions,
-            width: new Cesium.ConstantProperty(part.line.widthPx || 1),
+            width: new Cesium.ConstantProperty(lineDevPx(part.line.widthPx || 1)),
             material: dashMaterialProperty(mulAlpha(part.line.color, opacity), part.line.dash),
             clampToGround: clamp,
             arcType: Cesium.ArcType.GEODESIC,
@@ -488,7 +497,7 @@ function _applyQmlStyleToDataSourceInner(ds, style, { clamp = false, clampRef = 
         } else {
           entity.polyline.material = dashMaterialProperty(mulAlpha(spec.line.color, opacity), spec.line.dash);
         }
-        entity.polyline.width = new Cesium.ConstantProperty(spec.line.widthPx);
+        entity.polyline.width = new Cesium.ConstantProperty(lineDevPx(spec.line.widthPx));
         // MapUnit/MetersInMapUnits の線幅: Cesium polyline は画面 px 幅しか
         // 持てないため CorridorGraphics(実幅 m の帯)へ置き換える
         // (QgsRenderContext の MapUnits 分岐相当。mus は実距離描画へ移るため不要)
@@ -545,7 +554,7 @@ function _applyQmlStyleToDataSourceInner(ds, style, { clamp = false, clampRef = 
                   polyline: {
                     positions: (ltsU > 0 || lteU > 0)
                       ? trimCartesianPositions(pos, ltsU, lteU) : pos,
-                    width: new Cesium.ConstantProperty(l.widthPx),
+                    width: new Cesium.ConstantProperty(lineDevPx(l.widthPx)),
                     material: dashMaterialProperty(mulAlpha(l.color, opacity), l.dash),
                     clampToGround: entity.polyline.clampToGround?.getValue?.(t) ?? clamp,
                     arcType: entity.polyline.arcType?.getValue?.(t) ?? Cesium.ArcType.GEODESIC,
@@ -615,7 +624,7 @@ function _applyQmlStyleToDataSourceInner(ds, style, { clamp = false, clampRef = 
           if (!entity.polyline) entity.polyline = new Cesium.PolylineGraphics();
           entity.polyline.show = new Cesium.ConstantProperty(true);
           entity.polyline.positions = new Cesium.ConstantProperty(ring.concat([ring[0]]));
-          entity.polyline.width = new Cesium.ConstantProperty(spec.outline.widthPx);
+          entity.polyline.width = new Cesium.ConstantProperty(lineDevPx(spec.outline.widthPx));
           entity.polyline.material = dashMaterialProperty(mulAlpha(spec.outline.color, opacity), spec.outline.dash);
           entity.polyline.clampToGround = new Cesium.ConstantProperty(clamp);
           entity.polyline.arcType = new Cesium.ConstantProperty(Cesium.ArcType.GEODESIC);
@@ -1304,7 +1313,7 @@ function renderInterpolatedLine(entity, decor, t, { addAux, clamp, opacity }) {
     addAux({
       polyline: {
         positions: [prev, pt],
-        width: new Cesium.ConstantProperty(w1 + (w2 - w1) * f0),
+        width: new Cesium.ConstantProperty(lineDevPx(w1 + (w2 - w1) * f0)),
         material: new Cesium.ColorMaterialProperty(toCesiumColor(mulAlpha(lerpC(f0), opacity))),
         clampToGround,
         arcType,
@@ -1354,7 +1363,7 @@ function renderLineDecor(entity, decor, t, { addAux, clamp, opacity, partIdx = 0
         addAux({
           polyline: {
             positions: edge,
-            width: new Cesium.ConstantProperty(decor.outline.widthPx || 1),
+            width: new Cesium.ConstantProperty(lineDevPx(decor.outline.widthPx || 1)),
             material: dashMaterialProperty(mulAlpha(decor.outline.color, opacity), decor.outline.dash),
             clampToGround: new Cesium.ConstantProperty(clamp),
             arcType: new Cesium.ConstantProperty(Cesium.ArcType.GEODESIC),
@@ -1457,7 +1466,7 @@ function renderLineDecor(entity, decor, t, { addAux, clamp, opacity, partIdx = 0
       addAux({
         polyline: {
           positions: [offsetPos(s.position, a, -half), offsetPos(s.position, a, half)],
-          width: new Cesium.ConstantProperty(Math.max(tick.widthPx || 1, 0.5)),
+          width: new Cesium.ConstantProperty(lineDevPx(Math.max(tick.widthPx || 1, 0.5))),
           material: new Cesium.ColorMaterialProperty(toCesiumColor(mulAlpha(tick.color, opacity))),
           clampToGround: new Cesium.ConstantProperty(clamp),
         },

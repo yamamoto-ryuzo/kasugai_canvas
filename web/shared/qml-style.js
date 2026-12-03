@@ -222,6 +222,14 @@ export function sizeToPx(value, unit) {
   }
 }
 
+// 線幅の px 近似は整数へ切り上げる。小数 px のまま WebGL/Canvas で描くと
+// アンチエイリアスで実幅より細くかすれて見えるため(QGIS はデバイス px へ
+// 丸めて描画する)。0 以下は呼び出し側の最小値フォールバック判定を残すためそのまま返す
+export function ceilWidthPx(px) {
+  const n = Number(px);
+  return Number.isFinite(n) && n > 0 ? Math.ceil(n) : n;
+}
+
 // MapUnit/MetersInMapUnits は px 近似とは別にメートル値も保持し、
 // 対応エンジン(Cesium)が距離連動スケーリングで再現する
 export function isMapUnitString(u) {
@@ -2718,7 +2726,7 @@ function resolveLineLayerBase(layer, props, warnings, images = null) {
         ? (musOf(p, "line_width") || musOf(p, "outline_width") || musOf(p, "width"))
         : null;
       return {
-        color, widthPx: Math.max(widthPx, 1), dash,
+        color, widthPx: Math.max(ceilWidthPx(widthPx), 1), dash,
         // 結合部・端部・オフセット(2D エンジンで反映)
         join: qgisJoin(p.joinstyle),
         cap: qgisCap(p.capstyle),
@@ -2811,7 +2819,7 @@ function resolveLineLayerBase(layer, props, warnings, images = null) {
       // decor {kind:"interpolated"} は対応エンジン(Cesium)が弧長分割で
       // 幅・色補間を再現する契約。非対応エンジンは color/widthPx の単色線
       return {
-        color: colorStart, widthPx: Math.max(widthStartPx, widthEndPx, 1), dash: null,
+        color: colorStart, widthPx: Math.max(ceilWidthPx(Math.max(widthStartPx, widthEndPx)), 1), dash: null,
         decor: { kind: "interpolated", c1: colorStart, c2: colorEnd, w1: widthStartPx, w2: widthEndPx, varying,
           ramp: rampSpec },
       };
@@ -2821,8 +2829,8 @@ function resolveLineLayerBase(layer, props, warnings, images = null) {
       // fill サブシンボルで塗る。全エンジンで「太線」として成立するよう
       // 塗り色→color・line_width→widthPx へ畳み、Cesium は
       // decor.filledline で CorridorGraphics によるネイティブ塗りへ振り分ける
-      const widthPx = Math.max(sizeToPx(ddValue(dd, ["outlineWidth", "width", "lineWidth", "line_width", "outline_width"], props,
-        p.line_width ?? 1), widthUnit), 1);
+      const widthPx = Math.max(ceilWidthPx(sizeToPx(ddValue(dd, ["outlineWidth", "width", "lineWidth", "line_width", "outline_width"], props,
+        p.line_width ?? 1), widthUnit)), 1);
       let fillParts = null, flOutline = null;
       if (layer.subSymbol) {
         const sub = resolveSymbolLayers(layer.subSymbol, props, images, warnings);
@@ -2922,7 +2930,7 @@ function resolveLineLayerBase(layer, props, warnings, images = null) {
       // 反映するエンジン(MapLibre 等)用に、従来 SimpleLine と同じ px 近似値も保持する
       const trimStartPx = decor ? sizeToPx(decor.trimStartNum || 0, decor.trimStartUnit || "MM") || 0 : 0;
       const trimEndPx = decor ? sizeToPx(decor.trimEndNum || 0, decor.trimEndUnit || "MM") || 0 : 0;
-      return { color: color || [0, 0, 0, 1], widthPx: Math.max(widthPx || sizeToPx(0.26, "MM"), 1), dash: null, decor,
+      return { color: color || [0, 0, 0, 1], widthPx: Math.max(ceilWidthPx(widthPx || sizeToPx(0.26, "MM")), 1), dash: null, decor,
         ...(trimStartPx || trimEndPx ? { trimStartPx, trimEndPx } : {}) };
     }
     case "GeometryGenerator": {
@@ -3024,7 +3032,7 @@ function buildLineDecor(layer, p, props, images, color, widthUnit, warnings) {
     return { kind: "hashline", intervalPx: intervalPx || sizeToPx(2, "MM"),
       // rotate(実機名): 刻みを線方向へ回転させるか(既定1)
       rotate: String(p.rotate ?? "1") !== "0",
-      tick: { color: tickColor, widthPx: Math.max(tickWidthPx, 0.5), lengthPx: tickLenPx, angleDeg: hashAngle },
+      tick: { color: tickColor, widthPx: Math.max(ceilWidthPx(tickWidthPx), 1), lengthPx: tickLenPx, angleDeg: hashAngle },
       ...decorCommon };
   }
   if (cls === "InterpolatedLine") {
@@ -3157,8 +3165,8 @@ function resolveFillLayerBase(layer, props, images, warnings) {
       // C++: lineangle→angle(角度) / linewidth→outline_width→line_width(幅)
       const angle = Number(ddValue(dd, ["lineAngle"], props, p.lineangle ?? p.angle ?? 45));
       const distPx = sizeToPx(ddValue(dd, ["lineDistance"], props, p.distance ?? 2), p.distance_unit || "MM") || 4;
-      const widthPx = Math.max(sizeToPx(p.linewidth ?? p.outline_width ?? p.line_width ?? 0.3,
-        p.line_width_unit || p.outline_width_unit || "MM"), 0.8);
+      const widthPx = Math.max(ceilWidthPx(sizeToPx(p.linewidth ?? p.outline_width ?? p.line_width ?? 0.3,
+        p.line_width_unit || p.outline_width_unit || "MM")), 1);
       let lineColor = color, lineWidth = widthPx;
       if (layer.subSymbol) {
         for (const l of layer.subSymbol.layers || []) {
@@ -3359,7 +3367,7 @@ function resolveOutline(layer, props, warnings) {
   const widthMus = widthMeters
     ? (musOf(p, "outline_width") || musOf(p, "line_width") || musOf(p, "width") || musOf(p, "width_border"))
     : null;
-  return { color, widthPx: Math.max(widthPx, 1), dash: dash === "none" ? null : dash,
+  return { color, widthPx: Math.max(ceilWidthPx(widthPx), 1), dash: dash === "none" ? null : dash,
     join: qgisJoin(p.joinstyle),
     ...(widthMeters ? { widthMeters, widthMus } : {}) };
 }
@@ -3668,7 +3676,7 @@ function parseLabelCallout(coEl) {
   dig(props.lineSymbol ?? props.symbol ?? props);
   return {
     type: coEl.getAttribute("type") || "simple",
-    line: { color: color || [0, 0, 0, 1], widthPx: Math.max(widthPx || 1, 0.5) },
+    line: { color: color || [0, 0, 0, 1], widthPx: Math.max(ceilWidthPx(widthPx || 1), 1) },
   };
 }
 
