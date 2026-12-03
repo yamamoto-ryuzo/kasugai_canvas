@@ -221,6 +221,8 @@ const activeDataSources = [];
 const vectorDataSources = [];
 // 地形プロバイダの再利用キャッシュ(refreshLayers ごとの再生成を防ぐ)
 let _terrainProviderCache = { key: null, provider: null };
+// ベースマップ/XYZ imagery の構成シグネチャ(refreshLayers ごとの全タイル再構築を防ぐ)
+let _lastImageryRebuildKey = null;
 // 属性値一覧が未ロードレイヤーを選択された際のオンデマンド読み込み結果。
 // 使わないデータを起動時に読まないためのキャッシュで、refreshLayers() で破棄する
 const vectorAttrLoadCache = new Map();
@@ -5077,7 +5079,6 @@ async function refreshLayers() {
 
 async function refreshLayersImpl() {
 
-  viewer.imageryLayers.removeAll(false);
   // ベクター DataSource はここで除去せずスナップショットだけ取る。
   // 先に全部消すと再構築が終わるまでレイヤーが消えた状態になり、
   // ネットワーク待ちの間「描画→消去→再描画」のチラつきが出る。
@@ -5201,9 +5202,34 @@ async function refreshLayersImpl() {
     void gpkgWorkerCall("warm").catch(() => {});
   }
 
+  // Globe 表面の imagery(ベースマップ+XYZ)の構成シグネチャ。
+  // refreshLayers は凡例・透過度・ベクター操作でも頻繁に走るため、
+  // 構成が同じなのに removeAll→全タイル再構築するとベースマップの
+  // 地名・道路テキストがすべて消えて描き直される(チラつきの主因)。
+  // 構成が同じなら既存 imagery を再利用し alpha/show だけ更新する
+  const orderedImageryItems = orderedItems
+    .filter(layer => layer.type === "tile" || layer.type === "mvt" || layer.type === "pmtiles" || (isGeoTiffType(layer.type) && layer._gt?.mode === "tiles"))
+    .slice().reverse();
+  const imageryRebuildKey = JSON.stringify([
+    globeHidden, basemapDrapeDem, drapeLayers.dem.xyz,
+    selectedBasemap ? [selectedBasemap.url, selectedBasemap.attribution, selectedBasemap.maximumLevel, selectedBasemap.minimumLevel, selectedBasemap.bbox, selectedBasemap.tileSize] : null,
+    orderedImageryItems.filter(it => it.visible).map(it => [it.id, it.type, it.url, it.tileSize, it.maximumLevel, it.minimumLevel, it.bbox, it.attribution, it._gt?.mode, it.mvtOpts]),
+  ]);
+  const imageryUnchanged = imageryRebuildKey === _lastImageryRebuildKey;
+  if (!imageryUnchanged) {
+    _lastImageryRebuildKey = imageryRebuildKey;
+    viewer.imageryLayers.removeAll(false);
+    basemapImageryLayer = null;
+  }
+
   // Globe 表面のベースマップ(ベースマップ→DEM の ON/OFF で制御)
   if (!globeHidden && basemapDrapeDem && selectedBasemap?.url) {
-    try {
+    if (imageryUnchanged && basemapImageryLayer) {
+      // 再利用: alpha/show の動的プロパティだけ更新する(タイル再読込は発生しない)
+      basemapImageryLayer.alpha = (selectedBasemap.opacity ?? 1.0) * basemapOpacityFactor;
+      basemapImageryLayer._baseAlpha = selectedBasemap.opacity ?? 1.0;
+      basemapImageryLayer.show = effectiveLayerShow(selectedBasemap);
+    } else try {
       const provider = createUrlTemplateProvider({
         url: selectedBasemap.url,
         attribution: selectedBasemap.attribution,
@@ -5236,11 +5262,28 @@ async function refreshLayersImpl() {
   }
 
   // Globe 表面の XYZ（geotiff の mode=tiles は ImageryLayer として同じスタックに混ぜ、
-  // .kasc の記述順を再現する）
-  const orderedImageryLayers = orderedItems
-    .filter(layer => layer.type === "tile" || layer.type === "mvt" || layer.type === "pmtiles" || (isGeoTiffType(layer.type) && layer._gt?.mode === "tiles"))
-    .slice().reverse();
-  for (const item of orderedImageryLayers) {
+  // .kasc の記述順を再現する）。構成が変わっていないときは再構築せず、
+  // alpha/show の動的プロパティだけ既存レイヤーへ反映する(タイル再読込を防ぐ)
+  const orderedImageryLayers = orderedImageryItems;
+  if (imageryUnchanged) {
+    for (const item of orderedImageryLayers) {
+      if (!item.visible || !drapeLayers.dem.xyz) continue;
+      let layer = null;
+      for (let i = 0; i < viewer.imageryLayers.length; i++) {
+        const cand = viewer.imageryLayers.get(i);
+        if (cand._kasugaiLayerId === item.id) { layer = cand; break; }
+      }
+      if (!layer) { _lastImageryRebuildKey = null; break; }
+      const baseAlpha = isGeoTiffType(item.type) ? (item.opacity ?? 1) : (item.opacity ?? 0.8);
+      layer.alpha = baseAlpha * layerOpacityFactor;
+      layer._baseAlpha = baseAlpha;
+      layer.show = effectiveLayerShow(item);
+      layerRuntimeTargets.set(item.id, layer);
+      item._loaded = true;
+      if (loadTargets.has(item)) layerOk(item);
+    }
+  }
+  for (const item of imageryUnchanged ? [] : orderedImageryLayers) {
     if (!item.visible) continue;
     // XYZ→DEM が OFF なら globe の imagery には載せない(3D Tiles へのドレープだけ残る)
     if (!drapeLayers.dem.xyz) continue;
