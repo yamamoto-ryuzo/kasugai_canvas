@@ -5379,6 +5379,13 @@ async function refreshLayersImpl() {
   async function prepareVectorLayer(item, decoder) {
     // 表示範囲連動レイヤーは現在の表示範囲を絞り込み条件としてセットしてからクエリする
     if (decoder && isViewportQueryLayer(item)) updateViewportFilter(item);
+    // 起動直後はカメラが初期位置へ移動中のため、ビューポートクエリレイヤーの
+    // ロードを保留する(到着後の再クエリで全件捨てられる往復を防ぐ)。
+    // 実ロードはカメラ停止時の refreshViewportLayers(moveEnd)か、
+    // カメラが動かない開始状態では起動完了時のフォールバックが行う
+    if (decoder && initialCameraSettling && isViewportQueryLayer(item)) {
+      return { item, decoder, kind: "viewport-deferred" };
+    }
     // style= 指定レイヤーは .qml を先に取得・コンパイルする(失敗時は null で通常描画)。
     // flatgeobuf: は <base>.qml サイドカー(QGIS 既定スタイル規約)も探査する
     if (item.styleUrl || await probeQmlSidecar(item)) await ensureQmlStyle(item);
@@ -5439,6 +5446,13 @@ async function refreshLayersImpl() {
       return;
     }
     try {
+      if (p.kind === "viewport-deferred") {
+        // DataSource は登録しない。ロード自体は refreshViewportLayers が
+        // reloadFailedVectorLayer 経路で行う(_vpDeferred が残る限り
+        // キー一致スキップをバイパスして毎回試行される=失敗時も自己修復)
+        item._vpDeferred = true;
+        return;
+      }
       if (p.kind === "primitive-render") {
         await addGeoJsonPrimitiveLayer(item, p.source);
         if (isViewportQueryLayer(item)) item._vpKey = viewportQueryKey(item);
@@ -7079,6 +7093,13 @@ async function reloadFailedVectorLayer(item) {
 // カメラ停止後に表示範囲連動レイヤーを再クエリする(camera.moveEnd / camera.changed から
 // デバウンスして呼ばれる)。非クエリ系で件数上限を超えたレイヤー(viewportSliced)は
 // メモリ上のフルソースから表示範囲内の地物を選び直して再描画する(再ダウンロード・再デコードは無し)
+// 起動直後(初期カメラ未確定)は viewport クエリレイヤーの初回ロードを保留する。
+// 既定/中途の表示範囲で全件に近いクエリを投げてもカメラ到着後の再クエリで
+// 全て捨てられるため純粋な無駄になる。起動完了時点で false にする
+let initialCameraSettling = true;
+// live follow が QGIS キャンバス位置を初めてカメラへ適用したか。
+// 起動直後の viewport クエリ保留を追従位置の到着まで維持する判定に使う
+let liveFollowCameraApplied = false;
 let viewportQueryRefreshRunning = false;
 let viewportQueryRefreshQueued = false;
 async function refreshViewportLayers() {
@@ -7094,6 +7115,9 @@ async function refreshViewportLayers() {
         try {
           if (item.liveSource) await reloadLiveLayer(item);
           else {
+            // 初期カメラ未確定の間は保留レイヤーをロードしない。
+            // 中途の表示範囲でクエリしてもカメラ到着後に全て捨てられるため
+            if (item._vpDeferred && initialCameraSettling) continue;
             updateViewportFilter(item);
             // 前回クエリと同じ表示範囲・同じレイヤー状態なら結果は同一のため
             // 再クエリも再構築もスキップする。moveEnd/changed の二重起動や
@@ -7102,9 +7126,23 @@ async function refreshViewportLayers() {
             // クエリ成否に関わらず走る explicit reload(where/time 変更等)は
             // キーに状態が含まれるため自然に再実行される
             const vpKey = viewportQueryKey(item);
-            if (item._vpKey === vpKey) continue;
-            await reloadVectorLayer(item);
-            item._vpKey = vpKey;
+            if (item._vpKey === vpKey && !item._vpDeferred) continue;
+            if (item._vpDeferred) {
+              // 起動時に保留した初回ロード: DataSource 未登録のため
+              // reloadVectorLayer は使えず、登録込みの reloadFailedVectorLayer で行う
+              await reloadFailedVectorLayer(item);
+              item._vpDeferred = false;
+              item._vpKey = vpKey;
+              item._loaded = true;
+              item._loadStatus = "";
+              item._loadError = "";
+              syncLayerStatusDom(item);
+              buildVectorSearchIndex();
+              updateVectorSearchUI();
+            } else {
+              await reloadVectorLayer(item);
+              item._vpKey = vpKey;
+            }
           }
         } catch (error) {
           console.warn(`${item.type.toUpperCase()} レイヤーの再読み込みに失敗しました:`, item.url || item.query || "", error);
@@ -14801,9 +14839,20 @@ viewer.camera.moveEnd.addEventListener(() => {
 // カメラ停止ごとに範囲絞り込みで再クエリ・再構築する
 let viewportQueryTimer = null;
 const scheduleViewportRefresh = () => {
-  if (!layers.some(item => isViewportQueryLayer(item) || item.viewportSliced || item.liveSource)) return;
+  // settling 中はレイヤー未登録でもタイマーを回す(起動直後のカメラ停止で
+  // フラグを倒せずフォールバック待ちになるのを防ぐ)
+  if (!initialCameraSettling && !layers.some(item => isViewportQueryLayer(item) || item.viewportSliced || item.liveSource)) return;
   clearTimeout(viewportQueryTimer);
-  viewportQueryTimer = setTimeout(() => { void refreshViewportLayers(); }, 400);
+  viewportQueryTimer = setTimeout(() => {
+    if (initialCameraSettling) {
+      // live follow 中に QGIS の初回位置がまだ適用されていない場合は、
+      // 追従位置到着前の中途ビューポートでロードしないよう確定を遅らせる
+      // (最終的には起動完了時のフォールバックタイマーが確定させる)
+      if (liveIsFollowing() && !liveFollowCameraApplied) return;
+      initialCameraSettling = false;
+    }
+    void refreshViewportLayers();
+  }, 400);
 };
 viewer.camera.moveEnd.addEventListener(scheduleViewportRefresh);
 // setView 等の即時ジャンプは moveEnd が発火しないことがあるため changed も併用する
@@ -16237,6 +16286,19 @@ window.addEventListener("pagehide", () => {
   // 同じキーのまま初期カメラが後勝ちすることがある。初期化完了時点で
   // 追従キーをリセットし、QGIS キャンバス状態を必ず最終適用させる。
   liveRefreshFollow();
+  // 起動時にロードを保留した viewport クエリレイヤーのフォールバック。
+  // カメラが一度も動かない開始状態では moveEnd が発火しないためここで促す。
+  // アニメーション飛行中なら到着時の moveEnd に任せ、中途の表示範囲での
+  // 無駄なクエリを避ける
+  // 起動時にロードを保留した viewport クエリレイヤーの最終フォールバック。
+  // 通常は最初のカメラ停止(scheduleViewportRefresh)で確定・ロードされるが、
+  // カメラが一度も動かない開始状態や live follow の初回位置が届かない
+  // 場合は停止イベントが来ないため、遅延タイマーで強制的に確定させる
+  setTimeout(() => {
+    if (!initialCameraSettling) return;
+    initialCameraSettling = false;
+    void refreshViewportLayers();
+  }, 6000);
   renderPresets();
   window.kasugaiApi.isReady = true;
   window.kasugaiApi.emit("ready");
@@ -16250,6 +16312,7 @@ window.addEventListener("pagehide", () => {
 //  ?follow=top で従来の真俯瞰固定)
 configureFollow({
   apply: (s, { topdown }) => {
+    liveFollowCameraApplied = true;
     // follow 適用は「ユーザー/外部が視点を動かした」と同じ扱いにし、
     // 遅れて解決する初期カメラ(ipapi 等)で上書きされないようにする
     if (resolvingInitialCamera) cameraTouchedWhileResolving = true;
