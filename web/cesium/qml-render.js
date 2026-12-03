@@ -3,13 +3,11 @@
 // 本ファイルは Cesium 固有の entity/primitive 適用部のみを持つ。
 import { toCesiumColor, dashPattern, markerLayersToCanvas, fillPartsToTile, scaleFillPartsAlpha, rgbaToCss, qmlLabelCanvas, evalGeomExpr, diagramCanvas, linRefFormatText, clampMapUnitsPerPixel, interpolatedColorAt, sizeToPx, blankCheckForPart } from "../shared/qml-style.js";
 
-// Cesium の polyline 幅は描画バッファ(デバイス px)基準で、QGIS/Canvas2D の
-// 論理 px 換算より devicePixelRatio 分だけ細く出る(125%/150% スケーリング環境)。
-// 論理 px 値へ dpr を掛けて実表示を QGIS に揃える
+// Cesium の polyline 幅は CSS px 基準(実測確認: resolutionScale=1.5 で
+// 幅2/4/6の線がバッファ上3/6/9px=Cesium内部で自動スケールされる)。
+// QGIS の論理 px と同じ単位なので変換は不要。切り上げは qml-style.js 側で済み
 function lineDevPx(px) {
-  const n = Number(px);
-  if (!Number.isFinite(n) || n <= 0) return n;
-  return n * Math.max(window.devicePixelRatio || 1, 1);
+  return px;
 }
 import { trimCoordsPlanar, TRIM_PX_TO_M, arrowLinePolygonRings } from "../shared/qml-2d.js";
 
