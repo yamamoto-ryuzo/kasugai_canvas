@@ -7,7 +7,7 @@ import { toCesiumColor, dashPattern, markerLayersToCanvas, fillPartsToTile, scal
 // 幅2/4/6の線がバッファ上3/6/9px=Cesium内部で自動スケールされる)。
 // QGIS の論理 px と同じ単位系だが、実機では QGIS 側の方が太く見えるため
 // 確認用に一律 1.5 倍する(要検証パラメータ)
-const LINE_WIDTH_BOOST = 2.0;
+const LINE_WIDTH_BOOST = 1.5;
 function lineDevPx(px) {
   const n = Number(px);
   if (!Number.isFinite(n) || n <= 0) return n;
