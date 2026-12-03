@@ -4409,6 +4409,16 @@ function updateViewportFilter(item) {
   item.bboxBounds = getViewRanges();
 }
 
+// viewport クエリの同一判定キー。表示範囲(1e-5 度≈1m 単位に丸め)と
+// クエリに影響するレイヤー状態(where/query/time 系)から作る。
+// キーが同じ再クエリは結果も同じため再構築する意味がない
+function viewportQueryKey(item) {
+  const b = item.bboxBounds;
+  const round = n => Math.round(n * 1e5) / 1e5;
+  const bb = b ? [round(b.south), round(b.north), ...(b.ranges || []).flatMap(r => [round(r.west), round(r.east)])].join(",") : "";
+  return [bb, item.where, item.query, item.timeField, item.timeEndField, item.timeSpan].join("|");
+}
+
 // covering bbox 列への範囲述語を組み立てる(row group の min/max 統計による読み飛ばしが効く)
 function duckDbCoveringPredicate(refs, bounds) {
   if (!bounds) return null;
@@ -5431,6 +5441,7 @@ async function refreshLayersImpl() {
     try {
       if (p.kind === "primitive-render") {
         await addGeoJsonPrimitiveLayer(item, p.source);
+        if (isViewportQueryLayer(item)) item._vpKey = viewportQueryKey(item);
         if (loadTarget) layerOk(item);
         return;
       }
@@ -5446,7 +5457,8 @@ async function refreshLayersImpl() {
           item.geojsonSource = p.source;
           vectorEntityBudget -= p.source?.features?.length ?? 0;
           scheduleVectorSearchIndexUpdate();
-          if (loadTarget) layerOk(item);
+          if (isViewportQueryLayer(item)) item._vpKey = viewportQueryKey(item);
+        if (loadTarget) layerOk(item);
           return;
         }
         // バジェット超過時はビルド済み nds を破棄し entity 経路(スライス)へ。
@@ -5456,6 +5468,7 @@ async function refreshLayersImpl() {
       if (p.kind === "primitive-drape") {
         applyPrimitiveVectorStyle(p.primitive, item);
         registerPrimitiveLayer(item, p.primitive, p.source, drapeHeightReference(p.primDem, p.prim3d));
+        if (isViewportQueryLayer(item)) item._vpKey = viewportQueryKey(item);
         if (loadTarget) layerOk(item);
         return;
       }
@@ -5470,6 +5483,7 @@ async function refreshLayersImpl() {
         // entity は作らず検索索引・属性一覧はフルソース側に残る(描画は密度表示のみ)
         item.geojsonSource = p.source;
         scheduleVectorSearchIndexUpdate();
+        if (isViewportQueryLayer(item)) item._vpKey = viewportQueryKey(item);
         if (loadTarget) layerOk(item);
         return;
       }
@@ -5549,6 +5563,7 @@ async function refreshLayersImpl() {
         viewer.scene.primitives.add(tileset);
         activePrimitives.push(tileset);
         layerRuntimeTargets.set(item.id, tileset);
+        if (isViewportQueryLayer(item)) item._vpKey = viewportQueryKey(item);
         if (loadTarget) layerOk(item);
       } catch (error) {
         console.warn("3D Tiles の読み込みに失敗しました:", item.url, error);
@@ -5581,6 +5596,7 @@ async function refreshLayersImpl() {
         await viewer.dataSources.add(ds);
         vectorDataSources.push({ ds, id: item.id, title: item.title });
         layerRuntimeTargets.set(item.id, ds);
+        if (isViewportQueryLayer(item)) item._vpKey = viewportQueryKey(item);
         if (loadTarget) layerOk(item);
       } catch (error) {
         console.warn(`${item.type.toUpperCase()} の読み込みに失敗しました:`, item.url, error);
@@ -7079,7 +7095,16 @@ async function refreshViewportLayers() {
           if (item.liveSource) await reloadLiveLayer(item);
           else {
             updateViewportFilter(item);
+            // 前回クエリと同じ表示範囲・同じレイヤー状態なら結果は同一のため
+            // 再クエリも再構築もスキップする。moveEnd/changed の二重起動や
+            // ピッチ矯正 setView の追発火・微小なカメラ移動のたびに
+            // ラベルレイヤーが全再構築(テキストの描き直し)されるのを防ぐ。
+            // クエリ成否に関わらず走る explicit reload(where/time 変更等)は
+            // キーに状態が含まれるため自然に再実行される
+            const vpKey = viewportQueryKey(item);
+            if (item._vpKey === vpKey) continue;
             await reloadVectorLayer(item);
+            item._vpKey = vpKey;
           }
         } catch (error) {
           console.warn(`${item.type.toUpperCase()} レイヤーの再読み込みに失敗しました:`, item.url || item.query || "", error);
