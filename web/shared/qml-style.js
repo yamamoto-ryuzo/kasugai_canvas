@@ -205,6 +205,15 @@ export function applySymbolAlpha(spec) {
 // 度単位データでは意味を持たないため、近似として px 相当に丸める。
 // QGIS4.2 の encodeUnit 実出力は "RenderMetersInMapUnits"(Render 接頭辞)で、
 // 4.0 系や自書 QML は "MetersInMapUnits"。両方受け付ける(Inch/Inches も同様)
+// 実機で QGIS より全体的に小さく見えるための確認用スケール。
+// 線幅(qml-render.js LINE_WIDTH_BOOST)と同じ係数で文字も拡大する
+const LABEL_FONT_BOOST = 1.7;
+function boostFontPx(px) {
+  const n = Number(px);
+  if (!Number.isFinite(n) || n <= 0) return n;
+  return n * LABEL_FONT_BOOST;
+}
+
 export function sizeToPx(value, unit) {
   const n = Number(value);
   if (!Number.isFinite(n)) return 0;
@@ -2583,7 +2592,7 @@ function parseLinRefTextFormat(xmlStr) {
   return {
     fill: withAlpha(parseQgisColor(a("textColor"), [0, 0, 0, 1]), Number(a("textOpacity") ?? 1)),
     sizePx, halo, family, bold, italic,
-    fontCss: `${italic ? "italic " : ""}${bold ? "bold " : ""}${Math.round(sizePx)}px ${family}`,
+    fontCss: `${italic ? "italic " : ""}${bold ? "bold " : ""}${Math.round(boostFontPx(sizePx))}px ${family}`,
   };
 }
 
@@ -3818,7 +3827,7 @@ function applyLabelDD(spec, dd, props) {
     const fam = family || spec.family;
     spec1.family = fam;
     spec1.bold = effBold; spec1.italic = effItalic;
-    spec1.fontCss = `${effItalic ? "italic " : ""}${effBold ? "bold " : ""}${Math.max(Math.round(spec1.sizePx), 6)}px ${fam}`;
+    spec1.fontCss = `${effItalic ? "italic " : ""}${effBold ? "bold " : ""}${Math.max(Math.round(boostFontPx(spec1.sizePx)), 6)}px ${fam}`;
   }
   const color = parseQgisColor(get(["Color"]), null);
   if (color) spec1.fill = color;
@@ -4040,7 +4049,7 @@ function parseTextStyle(textStyleEl, settingsEl = null, warnings = new Set(), ca
     sizeMeters: mapUnitMeters(fontSize, sizeUnit),
     family,
     bold, italic,
-    fontCss: `${italic ? "italic " : ""}${bold ? "bold " : ""}${Math.max(Math.round(sizePx), 6)}px ${family}`,
+    fontCss: `${italic ? "italic " : ""}${bold ? "bold " : ""}${Math.max(Math.round(boostFontPx(sizePx)), 6)}px ${family}`,
     fill: withAlpha(textColor, Number.isFinite(textOpacity) ? textOpacity : 1),
     halo: bufferDraw ? { color: bufferColor, widthPx: Math.max(bufferSize, 1), noFill: qgisBool(b("bufferNoFill")) } : null,
     underline, strikeout,
