@@ -108,6 +108,14 @@ const applyResolutionScale = () => {
 applyResolutionScale();
 window.addEventListener("resize", applyResolutionScale);
 
+// 線・ポリゴンエッジのギザギザ(エイリアシング)を抑えるため MSAA を有効化。
+// Cesium のポリライン/ドレープ線はエッジのアンチエイリアスを持たず、
+// 特に細い黒線でジャギーが目立つ(QGIS はラスタライザの AA 済み)。
+// requestRenderMode で描画は必要時のみのためコスト増は限定される
+try {
+  if (viewer.scene.msaaSamples !== undefined) viewer.scene.msaaSamples = 4;
+} catch (_) {}
+
 viewer.scene.globe.depthTestAgainstTerrain = true;
 viewer.scene.globe.enableLighting = false;
 viewer.imageryLayers.removeAll();
