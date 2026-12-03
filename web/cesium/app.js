@@ -94,6 +94,20 @@ const viewer = new Cesium.Viewer("cesium-container", {
   selectionIndicator: false,
 });
 
+// HiDPI ネイティブ解像度で描画する。既定(1)だと描画バッファが CSS px サイズに
+// なり、ブラウザの引き伸ばしで線・テキスト・タイルがぼやけて淡く見える
+// (QGIS はデバイスネイティブ描画)。モニタ間移動で dpr が変わる場合に備え
+// resize で追従する。requestRenderMode のため必要時のみの描画でコストは限定される
+const applyResolutionScale = () => {
+  const scale = Math.max(window.devicePixelRatio || 1, 1);
+  if (viewer.resolutionScale !== scale) {
+    viewer.resolutionScale = scale;
+    viewer.scene.requestRender();
+  }
+};
+applyResolutionScale();
+window.addEventListener("resize", applyResolutionScale);
+
 viewer.scene.globe.depthTestAgainstTerrain = true;
 viewer.scene.globe.enableLighting = false;
 viewer.imageryLayers.removeAll();
