@@ -60,7 +60,7 @@ const near = (a, b, eps = 1e-5) => Math.abs(a - b) <= eps;
   report("compile marker extraItems", Array.isArray(md.extraItems) && md.extraItems.length === 3 && near(md.extraItems[1].x, 139.65) && near(md.extraItems[1].angle, 45), JSON.stringify(md.extraItems));
   const hd = r.hash.decor || {};
   report("compile hash trim+extraItems", hd.trimStartUnit === "Percentage" && hd.trimEndUnit === "Percentage" && hd.extraItems?.length === 3, JSON.stringify({ trim: [hd.trimStartNum, hd.trimEndNum], extra: hd.extraItems?.length }));
-  report("compile static DD(type=1 val)", near(r.staticDD.widthPx || 0, 3 * 96 / 25.4, 0.05), `widthPx=${r.staticDD.widthPx}`);
+  report("compile static DD(type=1 val)", near(r.staticDD.widthPx || 0, Math.ceil(3 * 96 / 25.4), 0.05), `widthPx=${r.staticDD.widthPx}`);
   const catCols = r.cat.map(x => JSON.stringify(x.color));
   report("compile categorized multi-val", catCols[0] === catCols[1] && catCols[0] !== catCols[2], JSON.stringify(r.cat));
 

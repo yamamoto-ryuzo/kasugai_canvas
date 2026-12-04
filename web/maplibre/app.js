@@ -180,6 +180,12 @@ setMapScaleGetter(() => {
   const lat = map.getCenter().lat;
   return (156543.03392 * Math.cos(lat * Math.PI / 180)) / Math.pow(2, map.getZoom() + 1) / 0.00028;
 });
+// 現在表示の地面 m/px。pointDisplacement は画面 mm 指定なので、
+// 変位量・グルーピング距離を現在縮尺で度換算するために使う
+function currentMetersPerPx() {
+  const lat = map.getCenter().lat;
+  return (156543.03392 * Math.cos(lat * Math.PI / 180)) / Math.pow(2, map.getZoom() + 1);
+}
 
 // markerCanvas/fill tile の画像を map.addImage で登録する。
 // MapLibre 系は HTMLCanvasElement 非対応の版があるため
@@ -266,7 +272,7 @@ async function registerTgIcons(geojson) {
 // データが _geojson を置き換えた後に必ず通す共通経路
 function bakeEntryQml(item, geojson) {
   if (!item?._qml || !geojson) return;
-  try { registerQmlImages(maplibreApplyQml(geojson, item._qml)); }
+  try { registerQmlImages(maplibreApplyQml(geojson, item._qml, { metersPerPx: currentMetersPerPx() })); }
   catch (e) { console.warn("QML 再適用に失敗:", item.title, e); }
 }
 // QML <labeling> は is_layer_visible で他レイヤーの表示状態を参照し得るため、
@@ -289,14 +295,15 @@ function refreshQmlLabels() {
 function rebakeQmlScaleStyles() {
   for (const entry of layerEntries) {
     const item = entry.item;
-    if (!item?._qml?.scaleDependent || !item._geojson || !entry.sid) continue;
+    const needsRebake = item?._qml?.scaleDependent || item?._qml?.screenUnitTemplated || item?._qml?.cluster?.kind === "displacement";
+    if (!needsRebake || !item._geojson || !entry.sid) continue;
     const gj = item._geojson;
     for (const f of gj.features || []) {
       const p = f.properties || (f.properties = {});
       for (const k of Object.keys(p)) if (k.startsWith("__kasc_")) delete p[k];
     }
     let applied;
-    try { applied = maplibreApplyQml(gj, item._qml); }
+    try { applied = maplibreApplyQml(gj, item._qml, { metersPerPx: currentMetersPerPx() }); }
     catch (e) { console.warn("@map_scale 再評価に失敗しました:", e); continue; }
     registerQmlImages(applied);
     map.getSource(entry.sid)?.setData?.(applyClientWhere(item, gj));
@@ -1036,7 +1043,7 @@ async function addKascLayer(item, baseUrl, preloaded, beforeIdFn) {
             ? await compileEmbeddedStyle(embStyle, baseUrl, "maplibre")
             : await loadCompiledQml(item.styleUrl, baseUrl, "maplibre");
         item._qml = compiled;
-        const applied = maplibreApplyQml(geojson, compiled);
+        const applied = maplibreApplyQml(geojson, compiled, { metersPerPx: currentMetersPerPx() });
         kinds = applied.kinds;
         qmlExtra = applied;
         // markerCanvas/fill tile の画像を map.addImage で登録してからレイヤ追加
@@ -1066,7 +1073,7 @@ async function addKascLayer(item, baseUrl, preloaded, beforeIdFn) {
     item._geojson = geojson;
     const before = beforeId();
     const hasPoints = geojson.features?.some(f => /point/i.test(f?.geometry?.type || ""));
-    const wantCluster = hasPoints && (kascOptOn(item.opts?.cluster) || item._qml?.cluster?.kind === "cluster");
+    const wantCluster = hasPoints && (item._qml?.cluster ? item._qml.cluster.kind === "cluster" : kascOptOn(item.opts?.cluster));
     const wantHeat = hasPoints && (kascOptOn(item.opts?.heat ?? item.opts?.heatmap) || !!item._qml?.heatmap);
     // circle 種はクラスタ/ヒートマップ指定時に専用レイヤへ差し替える
     const circleKind = kinds.find(k => k[0] === "circle");

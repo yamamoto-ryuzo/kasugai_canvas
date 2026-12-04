@@ -11,21 +11,31 @@ import { fileURLToPath } from "node:url";
 
 const ENGINE = process.argv[2] || "cesium";
 const BBOX = (process.argv[3] || "139.70,35.68,139.99,35.73").split(",").map(Number);
-const PROJECT = process.argv[4] || "ProjectFiles";
+const PROJECT = process.argv[4] || "_qml_verify";
 const WAIT_LAYER = process.argv[5] || "qmltest_RandomMarkerFill";
 const SOLO_LIST = (process.argv[6] || "").split(",").map(s => s.trim()).filter(Boolean);
 // NOBASE=1: solo 撮影中はベースマップ(index 0 とタグ無し imagery)を隠し、
 // QGIS と同じ白背景条件でレンダリング比較する(heatmap 等の淡い描画用)
 const NOBASE = process.env.NOBASE === "1";
+// SKIPQGIS=1: QGIS 側の表示切替/撮影を省略し、済みの cesium 用 QGIS 画像を
+// エンジン別名へ複製する。QGIS 画像はエンジン非依存なので複数エンジンを
+// 並行検証するときの競合を避けられる
+const SKIPQGIS = process.env.SKIPQGIS === "1";
 const OUT = dirname(fileURLToPath(import.meta.url));
-const CANVAS = "http://127.0.0.1:8510";
+const CANVAS = `http://127.0.0.1:${process.env.CANVAS_PORT || 8510}`;
 
 // --- 1) QGIS 側: ドライバ接続 + 範囲設定 ---
-const liveDir = join("C:/devin/qgis_live_harness/test-results/live");
+// SKIPQGIS=1 は既存 QGIS 画像を再利用するだけなので live ドライバへは接続しない。
+// 死んだセッションのスキャンで長時間止まるのを避け、既定 viewport(過去の
+// QGIS キャンバス実測 1556x888)と指定 bbox をそのまま使う
+let page = null, st = { pid: "skip" };
+let BBOX_ACT = BBOX, vw = 1556, vh = 888;
+if (!SKIPQGIS) {
+const liveDir = process.env.QGIS_LIVE_DIR || join("C:/devin/qgis_live_harness/test-results/live");
 const liveDirs = await resolveLiveDirs(liveDir);
 // 死んだセッションの live dir が残ることがあるため、status が応答する
 // geo_driver を探す(先頭=最新とは限らない)
-let page = null, st = null, bestScore = -1;
+let bestScore = -1;
 // 複数 QGIS が同時起動している場合、目的レイヤ(qmltest_* 等)を持つ
 // プロジェクト側を選ぶ。SOLO_LIST 先頭名でスコアリングする
 const wantName = SOLO_LIST[0] || WAIT_LAYER;
@@ -70,17 +80,41 @@ result = f"{r4326.xMinimum()},{r4326.yMinimum()},{r4326.xMaximum()},{r4326.yMaxi
 const extStr = await page.pyeval(setExtent, { timeoutMs: 60000 });
 console.log("qgis extent(4326):", extStr);
 const extNums = /(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/.exec(String(extStr));
-const BBOX_ACT = extNums ? extNums.slice(1).map(Number) : BBOX;
+BBOX_ACT = extNums ? extNums.slice(1).map(Number) : BBOX;
 
 const qgisSize = await page.pyeval(`
 from qgis.utils import iface
 s = iface.mapCanvas().size()
 result = f"{s.width()}x{s.height()}"
 `).catch(() => null);
-const [vw, vh] = /(\d+)x(\d+)/.exec(String(qgisSize))?.slice(1).map(Number) || [1400, 900];
+[vw, vh] = /(\d+)x(\d+)/.exec(String(qgisSize))?.slice(1).map(Number) || [1400, 900];
 console.log("qgis canvas size:", vw, "x", vh);
+} else {
+  // SKIPQGIS では live QGIS に聞けないため、QGIS の setExtent 後の
+  // 「キャンバス縦横比へ拡張された範囲」をこちらで再現する。生の指定 bbox
+  // (東西に細長い)を fitBounds すると 2D エンジンでは横幅いっぱいに
+  // ならず、QGIS より地物が小さく写る。Web 地図の投影は EPSG:3857 なので
+  // メートル換算の幅/高さが viewport 比になるよう短辺方向へ中心拡張する
+  const midLat0 = (BBOX_ACT[1] + BBOX_ACT[3]) / 2;
+  const wm0 = Math.abs(BBOX_ACT[2] - BBOX_ACT[0]) * 111320 * Math.cos(midLat0 * Math.PI / 180);
+  const hm0 = Math.abs(BBOX_ACT[3] - BBOX_ACT[1]) * 111320;
+  const asp0 = vw / vh;
+  if (wm0 / Math.max(hm0, 1e-9) > asp0) {
+    const needM = wm0 / asp0;
+    const needDeg = needM / 111320;
+    const cy = (BBOX_ACT[1] + BBOX_ACT[3]) / 2;
+    BBOX_ACT = [BBOX_ACT[0], cy - needDeg / 2, BBOX_ACT[2], cy + needDeg / 2];
+  } else {
+    const needM = hm0 * asp0;
+    const needDeg = needM / (111320 * Math.cos(midLat0 * Math.PI / 180));
+    const cx = (BBOX_ACT[0] + BBOX_ACT[2]) / 2;
+    BBOX_ACT = [cx - needDeg / 2, BBOX_ACT[1], cx + needDeg / 2, BBOX_ACT[3]];
+  }
+  console.log("qgis: SKIPQGIS — live driver 接続を省略", `${vw}x${vh}`, "extent", BBOX_ACT.map(n => n.toFixed(8)).join(","));
+}
 
 async function qgisSolo(name) {
+  if (SKIPQGIS) return name;
   return page.pyeval(`
 from qgis.core import QgsProject
 root = QgsProject.instance().layerTreeRoot()
@@ -90,13 +124,22 @@ for n in root.findLayers():
     want = nm == ${JSON.stringify(name)}
     if "qmltest" in nm:
         n.setItemVisibilityChecked(want)
-        if want: hit = nm
+        if want:
+            hit = nm
+            # メモリ検証層が未表示グループ配下に追加されていた場合でも
+            # 実キャンバスへ出るよう祖先グループを表示する
+            par = n.parent()
+            while par:
+                try: par.setItemVisibilityChecked(True)
+                except Exception: pass
+                par = par.parent()
     elif not want:
         n.setItemVisibilityChecked(False)
 result = hit or "NOTFOUND"
 `, { timeoutMs: 30000 });
 }
 async function qgisAll() {
+  if (SKIPQGIS) return "skip";
   return page.pyeval(`
 from qgis.core import QgsProject
 root = QgsProject.instance().layerTreeRoot()
@@ -107,6 +150,14 @@ result = str(n)
 `, { timeoutMs: 30000 });
 }
 async function qgisShot(tag) {
+  if (SKIPQGIS) {
+    const dst = join(OUT, `${tag}.png`);
+    const src = join(OUT, `${tag}.png`.replace(`qgis-${ENGINE}`, "qgis-cesium"));
+    const { copyFileSync } = await import("node:fs");
+    copyFileSync(src, dst);
+    console.log("qgis:", `${tag}.png`, "(reused)");
+    return;
+  }
   await new Promise(r => setTimeout(r, 2500));
   await page.screenshot(join(OUT, `${tag}.png`), { target: "canvas" });
   console.log("qgis:", `${tag}.png`);
@@ -167,11 +218,15 @@ await pg.addInitScript(() => {
 // 届くと applyInspector→refreshLayers の全 rebuild + item.visible リセットで
 // solo が崩れる。リモートコマンド経路は空応答で遮断する
 await pg.route("**/api/command**", r => r.fulfill({ status: 200, contentType: "application/json", body: '{"commands":[],"latest":0,"ok":true,"results":[]}' }));
-await pg.goto(`${CANVAS}/${ENGINE}/?project=${PROJECT}`, { waitUntil: "domcontentloaded", timeout: 45000 });
-await pg.waitForFunction(() => window.kasugaiApi?.listLayers?.().length > 0, undefined, { timeout: 60000 });
+// Leaflet は既定 zoomSnap=1 で整数ズームへ丸められるため、細長い検証 bbox を
+// fitBounds すると必要ズームの1段下(幅約1/2)へ落ちる。QGIS の連続縮尺と
+// 比較するため検証時だけ小数ズームを有効化する(アプリ既定は変えない)
+const engineQuery = ENGINE === "leaflet" ? "&zoomsnap=0&zoomdelta=0.25" : "";
+await pg.goto(`${CANVAS}/${ENGINE}/?project=${PROJECT}${engineQuery}`, { waitUntil: "domcontentloaded", timeout: 45000 });
+await pg.waitForFunction(() => window.kasugaiApi?.listLayers?.().length > 0, undefined, { timeout: 180000 });
 // 起動時の初期カメラ flyTo(cam: 行)・deep link・プロジェクト適用が全て終わるまで待つ。
 // isReady 前に触ると解決中の flyTo が後から視点を上書きする
-await pg.waitForFunction(() => window.kasugaiApi.isReady === true, undefined, { timeout: 120000, polling: 1000 }).catch(() => console.log("WARN: isReady timeout"));
+await pg.waitForFunction(() => window.kasugaiApi.isReady === true, undefined, { timeout: 20000, polling: 1000 }).catch(() => console.log("WARN: isReady timeout"));
 // #load-progress は初期 hidden なので「hidden を見た」だけでは未ロードと区別が
 // 付かない。hidden が続いた時刻を記録して「4s 以上 hidden 安定」を待機条件に使う
 await pg.evaluate(() => {
@@ -203,8 +258,9 @@ await pg.evaluate(() => {
   const lp = document.querySelector("#load-progress");
   const txt = () => `${lp?.hidden ? "H" : "V"}:${lp?.textContent || ""}`;
   let last = txt();
-  new MutationObserver(() => { const t = txt(); if (t !== last) { last = t; window.__dsLog.push([Date.now(), "prog", t]); } })
-    .observe(document.body, { attributes: true, childList: true, subtree: true, characterData: true });
+  const mo = new MutationObserver(() => { const t = txt(); if (t !== last) { last = t; window.__dsLog.push([Date.now(), "prog", t]); } });
+  const startMo = () => { if (document.body) mo.observe(document.body, { attributes: true, childList: true, subtree: true, characterData: true }); };
+  if (document.body) startMo(); else document.addEventListener("DOMContentLoaded", startMo, { once: true });
   const hook = () => {
     const v = window._viewer;
     if (!v) return setTimeout(hook, 500);
@@ -334,17 +390,24 @@ async function canvasVisible(only /* ""=all */) {
     // QGIS 側は非対象レイヤを全て隠すため、Canvas 側も全レイヤを対象に solo する。
     // (qmltest 限定だと DM_C 等が残って白背景条件にならない)
     const origN = window.__origVisN || (window.__origVisN = new Map());
-    for (const l of window.kasugaiApi.listLayers()) {
-      if (!origN.has(l.id)) origN.set(l.id, l.visible !== false);
-      wantMap.set(l, only ? String(l.title || l.id) === only : origN.get(l.id) !== false);
+    const items = window.kasugaiApi.listLayers();
+    const titleHasVector = new Set(items.filter(x => x.type !== "xyz").map(x => String(x.title || x.id)));
+    for (const l of items) {
+      const ref = Number.isInteger(l.index) ? `@${l.index}` : l.id;
+      if (!origN.has(ref)) origN.set(ref, l.visible !== false);
+      const title = String(l.title || l.id);
+      const duplicateXyz = l.type === "xyz" && titleHasVector.has(title)
+        && items.some(x => x !== l && String(x.title || x.id) === title);
+      wantMap.set(l, only ? (title === only && !duplicateXyz) : origN.get(ref) !== false);
     }
     if (viaApi) {
       for (const [l, want] of wantMap) {
         // 稀に特定層(遅延ロード競合)でトグルが解決しないケースがあるため
         // 層ごとに打ち切って全体ハングを防ぐ(検証ハーネスのみの保険)
         try {
+          const ref = Number.isInteger(l.index) ? `@${l.index}` : l.id;
           const ok = await Promise.race([
-            Promise.resolve(window.kasugaiApi.setLayerVisible(l.id, want)),
+            Promise.resolve(window.kasugaiApi.setLayerVisible(ref, want)),
             new Promise(res => setTimeout(() => res("TIMEOUT"), 10000)),
           ]);
           if (want && ok !== "TIMEOUT") out.push(l.title);
@@ -366,10 +429,11 @@ async function canvasVisible(only /* ""=all */) {
   }, { only, nobase: NOBASE });
 }
 
-// カメラ合わせ — cesium: flyTo 即時 / 他: fitBounds([w,s,e,n])
-// pitch はアプリ側が -85 未満を矯正するため -84 固定 → 真俯瞰前提の
-// 高さ公式では画面が狭まるので、4隅を worldToWindowCoordinates で投影して
-// 全角が画面内に収まるまで高さを反復増加させる(実ピッチで厳密に一致)
+// カメラ合わせ — cesium: 真俯瞰 setView / 他: fitBounds([w,s,e,n])
+// pitch<-85 の矯正は moveEnd ハンドラでのみ走る。setView 直接指定では
+// moveEnd が発火しないため -90 を維持でき、QGIS と同じ真俯瞰にできる。
+// 中央緯線の東西投影幅が viewport 幅と一致するまで高さを反復補正する
+// (四隅含有だけでは -85 矯正時の縦横比歪みで広すぎるカメラへ収束する)。
 const setCam = `(async ({ bbox, vw, vh }) => {
   const midLat = (bbox[1] + bbox[3]) / 2;
   const midLng = (bbox[0] + bbox[2]) / 2;
@@ -381,39 +445,44 @@ const setCam = `(async ({ bbox, vw, vh }) => {
   let height = Math.max(hM / (2 * tan30), wM / (2 * tan30 * aspect)) * 1.05;
   const v = window._viewer, C = window.Cesium;
   if (window.kasugaiApi.engine === "cesium" && v && C) {
-    const corners = [
-      C.Cartesian3.fromDegrees(bbox[0], bbox[1]), C.Cartesian3.fromDegrees(bbox[2], bbox[1]),
-      C.Cartesian3.fromDegrees(bbox[0], bbox[3]), C.Cartesian3.fromDegrees(bbox[2], bbox[3])];
-    const MARGIN = 8;
-    for (let i = 0; i < 20; i++) {
+    const project = (lng, lat) => C.SceneTransforms.worldToWindowCoordinates(v.scene, C.Cartesian3.fromDegrees(lng, lat));
+    // 検証ページでは tilt を無効化し、遅れて届く moveEnd が pitch<-85 を
+    // -84.99 へ矯正して中心ずれを起こすのを防ぐ(実アプリ操作には影響しない)
+    try { v.scene.screenSpaceCameraController.enableTilt = false; } catch (_) {}
+    const apply = async (h) => {
       try { v.camera.cancelFlight?.(); } catch (_) {}
-      v.camera.setView({ destination: C.Cartesian3.fromDegrees(midLng, midLat, height), orientation: { heading: 0, pitch: C.Math.toRadians(-84), roll: 0 } });
+      v.camera.setView({ destination: C.Cartesian3.fromDegrees(midLng, midLat, h), orientation: { heading: 0, pitch: C.Math.toRadians(-90), roll: 0 } });
       v.scene.requestRender();
-      await new Promise(r => setTimeout(r, 150));
-      let ok = true;
-      for (const c of corners) {
-        const sp = C.SceneTransforms.worldToWindowCoordinates(v.scene, c);
-        if (!sp || sp.x < MARGIN || sp.x > vw - MARGIN || sp.y < MARGIN || sp.y > vh - MARGIN) { ok = false; break; }
-      }
-      if (ok) break;
-      height *= 1.12;
+      await new Promise(r => setTimeout(r, 90));
+      const west = project(bbox[0], midLat), east = project(bbox[2], midLat);
+      return west && east ? east.x - west.x : NaN;
+    };
+    // Cesium の frustum.fov=60° は水平画角。垂直画角は aspect から求める。
+    const tanH = Math.tan(Math.PI / 6);
+    const tanV = Math.tan(Math.atan(tanH / aspect));
+    height = Math.max(wM / (2 * tanH), hM / (2 * tanV)) * 1.05;
+    for (let i = 0; i < 16; i++) {
+      const width = await apply(height);
+      if (!Number.isFinite(width) || width <= 0) break;
+      const ratio = width / vw;
+      if (Math.abs(1 - ratio) < 0.005) break;
+      height *= ratio;
     }
+    await apply(height);
     v.scene.requestRender();
     return height;
   }
-  // navara: fitBounds 未実装の3D地球。ThreeView.setCamera の height は
-  // 注視点の標高で、カメラは distance(注視点までの距離m)で配置する。
-  // FOV60 は Cesium と同じなので distance=height で同じ地面範囲になる。
-  // setCamera は即時適用(アニメ無し)で、kasugaiApi.setView 経由だと
-  // distance を渡せないため kascView 直叩き
+  // navara: fitBounds 未実装の3D地球。ThreeView.setCamera は Cesium 同様
+  // height をカメラ高度として受け取る(distance は未対応)。適用は次フレームで
+  // 非同期なので、呼出し側の安定化ループで再適用・確認する。
   if (window.kasugaiApi.engine === "navara") {
     try {
       if (window.kascView?.setCamera) {
-        window.kascView.setCamera({ lng: midLng, lat: midLat, height: 0, distance: height, heading: 0, pitch: -90, roll: 0 });
-        return "navara-dist:" + Math.round(height);
+        window.kascView.setCamera({ lng: midLng, lat: midLat, height, heading: 0, pitch: -90, roll: 0 });
+        return height;
       }
       window.kasugaiApi.setView?.({ lng: midLng, lat: midLat, longitude: midLng, latitude: midLat, height, heading: 0, pitch: -85 });
-      return "navara-height:" + Math.round(height);
+      return height;
     } catch (_) {}
   }
   // kasugaiApi.fitBounds の公開シグネチャは (w,s,e,n) の4引数(配列ではない)
@@ -473,10 +542,13 @@ const layerRendered = async (name) => pg.waitForFunction(async (want) => {
 const loaded = await layerRendered(WAIT_LAYER);
 console.log("layer loaded:", loaded, `(${WAIT_LAYER})`);
 
-// カメラ安定化（cesium: setView は進行中 flyTo を殺せないのでループ）
-const isCesium = await pg.evaluate(() => window.kasugaiApi.engine === "cesium");
+// カメラ安定化（cesium: setView は進行中 flyTo を殺せない。navara:
+// setCamera の適用が次フレームで非同期なので、両者とも収束まで再適用する）
+const engineName = await pg.evaluate(() => window.kasugaiApi.engine);
+const isCesium = engineName === "cesium";
+const needsCameraLoop = engineName === "cesium" || engineName === "navara";
 await pg.evaluate(setCam);
-for (let i = 0; i < (isCesium ? 30 : 0); i++) {
+for (let i = 0; i < (needsCameraLoop ? 30 : 0); i++) {
   await pg.waitForTimeout(1500);
   const h = await pg.evaluate(setCam);
   await pg.waitForTimeout(800);
@@ -594,3 +666,6 @@ const rebuilds = await pg.evaluate(() => (window.__rebuildLog || []).map(([t, s]
 if (rebuilds.length) console.log("rebuilds:" + rebuilds.join("\n"));
 await browser.close();
 console.log("DONE");
+// live-drive のファイル監視ハンドルが残り DONE 出力後もプロセスが
+// 終了しないことがあるため、連続検証では明示終了する
+process.exit(0);

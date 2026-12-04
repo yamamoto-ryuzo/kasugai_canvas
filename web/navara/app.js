@@ -381,6 +381,18 @@ const SCALE_VIS_DIST_K = 0.00028 * 900 / (2 * Math.tan(Math.PI / 6));
 // QML 式変数 @map_scale → 上記と同じ換算の逆(カメラ高→縮尺分母)。
 // Navara の QML 評価はレイヤ読込時の一回のため現縮尺が供給値になる
 setMapScaleGetter(() => lastCam.height / SCALE_VIS_DIST_K);
+// 現在の直下視に対応する地面 m/px。pointDisplacement の mm 指定を
+// 度換算するための近似(高さ→等価 2D ズーム→Web メルカトル分解能)
+function currentMetersPerPx() {
+  // setCamera を kascView 直叩きする検証経路では lastCam が更新されない
+  // ため、実カメラを先に同期する(初期広域カメラの m/px で生成地物が
+  // 過密/過疎に焼き込まれるのを防ぐ)
+  syncCamFromView();
+  if (!(lastCam.height > 0) || !Number.isFinite(lastCam.lat)) return undefined;
+  const vw = Math.max(1, document.querySelector("#map")?.clientWidth || 512);
+  return 156543.03392 * Math.max(Math.cos(lastCam.lat * Math.PI / 180), 0.01)
+    / Math.pow(2, heightToViewZoom(lastCam.lat, lastCam.height, vw));
+}
 function scaleVisOk(item) {
   const lo = Number(item?.opts?.minscale), hi = Number(item?.opts?.maxscale);
   if (!(lo > 0) && !(hi > 0)) return true;
@@ -1319,6 +1331,15 @@ async function addKascLayer(item, baseUrl) {
             ? await compileEmbeddedStyle(embStyle, baseUrl, "navara")
             : await loadCompiledQml(item.styleUrl, baseUrl, "navara");
         item._qml = compiled;
+        // 画面 px 間隔を実ジオメトリへ焼く生成地物(point pattern/displacement/
+        // templated line/arrow)はズームで再配置が必要。compiled.scaleDependent
+        // は @map_scale 式専用なので、生成物の有無を別フラグで保持する
+        try {
+          const classes = [...(compiled.symbols?.values?.() || [])]
+            .flatMap(sym => (sym?.layers || []).map(l => l.cls));
+          item._qmlScreenGen = compiled.cluster?.kind === "displacement"
+            || classes.some(c => /^(PointPatternFill|MarkerLine|HashLine|HashedLine|ArrowLine)$/.test(c || ""));
+        } catch (_) { item._qmlScreenGen = false; }
         const spec = compiled.evaluate?.(item._geojson?.features?.[0]?.properties || {});
         const s = specToStyle(spec);
         if (s) { qmlS = s; fillCss ||= s.fill; strokeCss ||= s.stroke; markerCss ||= s.markerColor; lineDash = s.dash; lineCap = s.cap; }
@@ -1342,7 +1363,10 @@ async function addKascLayer(item, baseUrl) {
     const polyLineO = qmlNoStroke ? 0 : (oNum(item.opts?.stroke_opacity) ?? oNum(item.opts?.opacity) ?? aOf(strokeCss) ?? gd?.strokeOpacity ?? ld?.opacity ?? 1);
     const pointO = oNum(item.opts?.opacity) ?? aOf(markerCss) ?? pd?.opacity ?? 1;
     // extrude=<m>(#60)・QML 2.5D レンダラ → PolygonMaterial.extrudedHeight(m)。
-    // 地物別の上書きは FeatureEvaluator の extrudedHeight で同値を返す
+    // 25dRenderer では GeometryGenerator 生成の壁(縁カーテン)・屋根ジオメトリ
+    // 自体を押出すと3D建物として組み立つ(Navara は clampToGround がタイル
+    // 焼き込みのため平面 fill が出にくく、非クランプ押出し経路の方が忠実)。
+    // ベース塗りは evaluate 側で抑制済みなので青い素地は出ない
     const extrudeH = Math.max(Number(item.opts?.extrude) || 0, item._qml?.d25?.heightM ?? item._qml?.d25?.height ?? 0);
     // QML マーカー: 形状・画像を含むため markerLayersToCanvas で canvas 化し、
     // billboard の地物別 image(URL/dataURL、atlas 収容)で差し替える
@@ -1355,7 +1379,7 @@ async function addKascLayer(item, baseUrl) {
       try {
         for (const sym of item._qml?.symbols?.values?.() || []) {
           for (const l of sym?.layers || []) {
-            if (l.cls === "CentroidFill") return true;
+            if (l.cls === "CentroidFill" || l.cls === "RandomMarkerFill" || l.cls === "PointPatternFill") return true;
             if (l.cls === "GeometryGenerator" &&
                 /marker|point/i.test(String(l.props?.SymbolType ?? l.props?.symbolType ?? l.props?.symbol_type ?? l.props?.type ?? ""))) return true;
           }
@@ -1367,7 +1391,10 @@ async function addKascLayer(item, baseUrl) {
       const cache = new Map();
       markerImageFor = props => {
         let spec = null;
-        try { spec = item._qmlGenSpecs?.get(props?.__kasc_gspec) || item._qml.evaluate?.(props || {}); } catch (_) { return null; }
+        try {
+          const gid = props?.__kasc_gspec;
+          spec = item._qmlGenSpecs?.get(gid) || item._qmlGenSpecs?.get(Number(gid)) || item._qml.evaluate?.(props || {});
+        } catch (_) { return null; }
         if (!spec?.markers?.length) return null;
         const key = JSON.stringify(spec.markers.map(m =>
           [m.kind, m.shape, m.sizePx, m.widthPx, m.heightPx, m.fill, m.stroke,
@@ -1382,7 +1409,7 @@ async function addKascLayer(item, baseUrl) {
         }
         return e;
       };
-      const hasMarkers = (item._geojson.features || []).slice(0, 50)
+      const hasMarkers = hasQmlPointGen || (item._geojson.features || []).slice(0, 50)
         .some(f => markerImageFor(f.properties || {}));
       // 1x1 透過 PNG を既定 url にし、実画像は FeatureEvaluator.image で供給
       // (マーカー無し地物は透過プレースホルダ＝非表示)
@@ -1391,6 +1418,9 @@ async function addKascLayer(item, baseUrl) {
         sizeInMeters: false, size: 1,
         geometryTypes: ["point"], transparent: true, opacity: pointO,
         clampToGround: true, billboardFacing: "upright", rotateWithCamera: true,
+        // pointDisplacement/MarkerLine では隣接が仕様どおりの密配置なので、
+        // Navara の自動デクラッターで間引かない
+        declutter: false,
       };
     }
     // simplestyle marker-symbol → billboard 地物別 canvas バッジ(QML 無し時)。
@@ -1426,6 +1456,7 @@ async function addKascLayer(item, baseUrl) {
           sizeInMeters: false, size: 1,
           geometryTypes: ["point"], transparent: true, opacity: pointO,
           clampToGround: true, billboardFacing: "upright", rotateWithCamera: true,
+          declutter: false,
         };
       }
     }
@@ -1489,13 +1520,17 @@ async function addKascLayer(item, baseUrl) {
     // item._qmlGenSpecs 経由で FeatureEvaluator/markerImageFor が引く
     if (item._qml && geoData?.features?.length) {
       try {
+        const mpp = currentMetersPerPx();
+        const beforeGen = geoData.features.length;
         item._qmlGenSpecs = qmlExpandGeneratedFeatures(geoData, item._qml, {
           useIds: true,
           decor: { markerline: true, hashline: true, arrow: true },
-          displacement: true });
-      } catch (_) {}
+          displacement: true, metersPerPx: mpp, pointPattern: true, triangulateArrow: true, arrowCenterline: true, arrowPolygons: false, gradientMosaic: true });
+        item._qmlGenStats = { mpp, before: beforeGen, after: geoData.features.length,
+          specs: item._qmlGenSpecs?.size || 0 };
+      } catch (e) { item._qmlGenStats = { error: String(e?.message || e) }; }
     }
-    const src = view.addSource({ type: "geojson", data: geoData, tiled: true });
+    const src = view.addSource({ type: "geojson", data: geoData, tiled: (geoData?.features?.length || 0) > 500 });
     // 破線は Navara 0.3.x の PolylineMaterial.dashArray（線幅倍率）で実現。
     // QML の dash は px 長なので線幅で割って倍率へ換算する
     const polyWidth = Number(item.opts?.width) || gd?.strokeWidth || ld?.width || 3;
@@ -1654,15 +1689,32 @@ async function addKascLayer(item, baseUrl) {
                 if (fox || foy) v.offset = { x: fox, y: foy };
               }
             }
-            const spec = item._qmlGenSpecs?.get(props.__kasc_gspec) || compiled.evaluate?.(props);
+            const gid0 = props.__kasc_gspec;
+            const spec = item._qmlGenSpecs?.get(gid0) || item._qmlGenSpecs?.get(Number(gid0)) || compiled.evaluate?.(props);
             if (!spec) { if (gt !== "text") v.show = false; return v; }
             if (gt === "polygon") {
-              const solid = spec.fillParts?.find(pt => pt.solid)?.solid || spec.fillParts?.[0]?.hatch?.color || null;
+              const fp0 = spec.fillParts?.[0];
+              // PointPattern/RandomMarkerFill は格子・乱数点の生成 billboard が
+              // 本体表現。マーカー代表色で面を塗ると生成点が埋もれるため塗らない
+              let solid = spec.fillParts?.find(pt => pt.solid)?.solid || fp0?.hatch?.color
+                || fp0?.linePattern?.color || fp0?.gradient?.color1 || null;
+              // グラデーションを単色へ落とす場合、始端色そのままだと
+              // 全面が端部色へ偏る。Navara は面内テクスチャを持たないため
+              // 両端の中間色を代表色にする(明暗差の少ない近似)
+              if (!spec.fillParts?.find(pt => pt.solid) && fp0?.gradient?.color1 && fp0?.gradient?.color2) {
+                const g1 = fp0.gradient.color1, g2 = fp0.gradient.color2;
+                solid = [0, 1, 2, 3].map(i => ((g1[i] ?? 1) + (g2[i] ?? 1)) / 2);
+              }
               if (solid) {
                 v.color = new Color().setStyle(rgbaToCss(solid));
                 // α 未指定(不透明)でもレイヤ既定 0.4 が残らないよう
                 // solid ありでは必ず α を明示する
                 v.opacity = (solid.length > 3) ? solid[3] : 1;
+              } else if (!spec.outline) {
+                // 塗りも輪郭も無い地物(25dRenderer の抑制されたベース等)は
+                // 完全に隠す。opacity 0 の押出しボリュームは深度だけ書き込み
+                // 内部の壁/屋根ジオメトリを遮蔽してしまう
+                v.show = false;
               } else {
                 // QML で塗り無し(brush=none 等)はレイヤ既定の塗りで
                 // 埋めない(QGIS 準拠)
@@ -2627,19 +2679,20 @@ configureFollow({
     let qmlScaleTimer = null;
     let lastQmlScaleDenom = null;
     view.camera.on("moveend", () => {
-      // scaleDependent(@map_scale/ルール縮尺)に加え、ラベル縮尺のみ持つ
-      // レイヤ(_qmlScaleLabel)も再マウント対象
-      if (!layerEntries.some(e => e.item?._qml?.scaleDependent || e.item?._qmlScaleLabel)) return;
+      // scaleDependent(@map_scale/ルール縮尺)に加え、ラベル縮尺・
+      // 画面単位生成地物を持つレイヤも再マウント対象
+      if (!layerEntries.some(e => e.item?._qml?.scaleDependent || e.item?._qmlScaleLabel || e.item?._qmlScreenGen)) return;
       clearTimeout(qmlScaleTimer);
       qmlScaleTimer = setTimeout(() => {
         const denom = lastCam.height / SCALE_VIS_DIST_K;
         if (!(denom > 0)) return;
         if (lastQmlScaleDenom && Math.abs(denom / lastQmlScaleDenom - 1) < 0.01) return;
-        const first = lastQmlScaleDenom == null;
         lastQmlScaleDenom = denom;
-        if (first) return; // 初回はレイヤ読込時に現縮尺で評価済み
+        // 初回 moveend でも再評価する。レイヤ読込は初期広域カメラの間に
+        // 走ることがあり、その場合は画面単位生成地物(ArrowLine 等)が
+        // 検証カメラ確定前の m/px で焼かれて極小/過密になる
         for (const e of layerEntries) {
-          if (!(e.item?._qml?.scaleDependent || e.item?._qmlScaleLabel) || !e.layer) continue;
+          if (!(e.item?._qml?.scaleDependent || e.item?._qmlScaleLabel || e.item?._qmlScreenGen) || !e.layer) continue;
           try { e.layer.delete(); } catch (_) {}
           try { e.src?.delete(); } catch (_) {}
           e.layer = e.src = e.desc = null;

@@ -30,7 +30,7 @@ import { initUiConfig } from "../shared/ui-config.js";
 import { mvtStyle, loadMvtDecoder, loadPmtiles } from "../shared/mvt.js";
 import { groundDeckTileset } from "../shared/deck-ground.js";
 import { buildDeckDrapeLayers, invalidateDeckTerrainCovers, isGoogle3dTilesUrl, withGoogleTileKey, ensureGoogleTileKeyFetch, parseDeckTile3dOpts, ensureI3sLoader, deckWantsI3s } from "../shared/deck-drape.js";
-import { qmlLegendSwatchDataUrl, defaultVectorLegendSpec, specToStyle, loadCompiledQml, compiledScaleToResRange, resToZoom, installLayerVisibilityResolver, installExprFeatureResolver, qmlLabelElement, setMapScaleGetter, trimGeoJsonLine, TRIM_PX_TO_M, linRefSamplesGeojson, splitInterpolatedGeojson, interpolatedSegmentStyle, qmlExpandGeneratedFeatures } from "../shared/qml-2d.js";
+import { qmlLegendSwatchDataUrl, defaultVectorLegendSpec, specToStyle, loadCompiledQml, compiledScaleToResRange, resToZoom, installLayerVisibilityResolver, installExprFeatureResolver, qmlLabelElement, setMapScaleGetter, trimGeoJsonLine, TRIM_PX_TO_M, linRefSamplesGeojson, splitInterpolatedGeojson, interpolatedSegmentStyle, qmlExpandGeneratedFeatures, qmlSpecHasVisual } from "../shared/qml-2d.js";
 import { markerLayersToCanvas, fillPartsToTile, rgbaToCss, linRefFormatText } from "../shared/qml-style.js";
 import { applyInvertedMaskGeojson } from "../shared/qml-2d.js";
 import { renderLayerLegendPicker } from "../shared/legend-tab.js";
@@ -455,6 +455,9 @@ function makeVectorStyleFn(item) {
       const names = item._qml.namesFor?.(props);
       if (names?.length && item._legendHidden?.has(names[0])) return HIDDEN_STYLE;
       const spec = feature.__qmlSpec || item._qml.evaluate(props);
+      // QML が評価できたのに可視シンボル無し(null)なら、既定色へ
+      // フォールバックせず非表示にする(MaskMarker/embeddedSymbol/無一致ルール)
+      if (!qmlSpecHasVisual(spec)) return HIDDEN_STYLE;
       if (spec) {
         // 装飾レイヤ(MarkerLine/HashLine/ArrowLine/RasterLine/linref/
         // interpolated/lineburst)は QGIS では装飾のみを描き実線は引かない。
@@ -500,7 +503,7 @@ function makeVectorStyleFn(item) {
             // ポリゴンのみ fill を適用。QML で塗り無し(brush=none・fill 無し)
             // の場合は青フォールバックせず fill:false(QGIS 準拠)。
             // fillColor は α 込み rgba() のため fillOpacity は o のみ掛ける
-            ...(isPoly && s.fill
+            ...(isPoly && s.fill && !(effSpec.fillParts?.some(pt => pt.pointPattern?.random) && !effSpec.fillParts?.some(pt => pt.solid))
               ? { fillColor: s.fill, fillOpacity: o, fill: true }
               : { fill: false }),
             opacity: o, interactive: true, ...pathExtra,
@@ -1106,7 +1109,7 @@ async function addKascLayer(item, baseUrl, preloaded, paneName) {
     const cOpts = item.opts || {};
     const pointFeatures = geojson.features?.filter(f => /point/i.test(f?.geometry?.type || "")) || [];
     const otherFeatures = (geojson.features || []).filter(f => !/point/i.test(f?.geometry?.type || ""));
-    const wantCluster = pointFeatures.length && (kascOptOn(cOpts.cluster) || item._qml?.cluster?.kind === "cluster");
+    const wantCluster = pointFeatures.length && (item._qml?.cluster ? item._qml.cluster.kind === "cluster" : kascOptOn(cOpts.cluster));
     const wantHeat = pointFeatures.length && (kascOptOn(cOpts.heat ?? cOpts.heatmap) || !!item._qml?.heatmap);
     if (wantCluster || wantHeat) {
       const sub = [];
@@ -1327,6 +1330,10 @@ async function addKascLayer(item, baseUrl, preloaded, paneName) {
           if (ic) return L.marker(latlng, { icon: L.icon({ iconUrl: ic.url, iconSize: ic.size, iconAnchor: [ic.size[0] / 2, ic.size[1] / 2] }), pane, interactive: false });
           return L.circleMarker(latlng, { radius: 0, pane, interactive: false, opacity: 0, fillOpacity: 0 });
         }
+        if (item._qml) {
+          const _sp = f.__qmlSpec || item._qml.evaluate(f.properties || {});
+          if (!qmlSpecHasVisual(_sp)) return L.circleMarker(latlng, { radius: 0, pane, opacity: 0, fillOpacity: 0, interactive: false });
+        }
         const ic0 = item._qml ? pointIcon(f) : (tgIcon(f) || ssIcon(f));
         const ic = ic0?.icon || ic0;
         return ic ? L.marker(latlng, { icon: ic, pane, ...(ic0?.opacity != null ? { opacity: ic0.opacity } : {}), ...mkExtra }) : L.circleMarker(latlng, { radius: 5, pane });
@@ -1396,6 +1403,14 @@ async function addKascLayer(item, baseUrl, preloaded, paneName) {
     // Leaflet は fillColor のみ対応のため、path の fill 属性を
     // url(#id) へ直接書き換える(setStyle で消えたら再適用)
     const patUrls = new WeakMap();
+    // defs は pane 単位の SVG root で共有されることがあるため、id は
+    // レイヤー一意 prefix+連番にする。WeakMap.size は存在せず、
+    // `kp_${patUrls.size}` だと全タイルが kp_undefined へ衝突して
+    // 先頭レイヤーのパターンが他レイヤーへ流用される
+    const patPrefix = `kp_${(item.id || item.title || "layer").replace(/[^A-Za-z0-9_-]/g, "_")}_${Math.random().toString(36).slice(2, 8)}`;
+    let patSeq = 0;
+    const gradIds = new Map();
+    const shapePatIds = new Map();
     const applyPatternFills = () => {
       if (!item._qml) return;
       const renderer = map.getRenderer(layer);
@@ -1408,11 +1423,105 @@ async function addKascLayer(item, baseUrl, preloaded, paneName) {
           if (!f || !/Polygon/.test(f.geometry?.type || "")) return;
           const spec = f.__qmlSpec || item._qml.evaluate(f.properties || {});
           if (!spec?.fillParts?.length) return;
-          const { tile } = fillPartsToTile(spec.fillParts);
+          const gp = spec.fillParts.length === 1 ? spec.fillParts[0]?.gradient : null;
+          if (gp?.shapeburst) {
+            // Shapeburst は bbox 全体へ伸ばす1枚絵。objectBoundingBox の
+            // 入れ子 image はブラウザ間で拡縮解釈が不安定なため、現在ズームの
+            // 画面 bbox と同寸の userSpaceOnUse pattern を作り、translate で
+            // 地物左上へ正確に合わせる(zoomend の再適用で追随)
+            const env = geojsonExtent({ type: "FeatureCollection", features: [f] });
+            const midLat = env ? (env.north + env.south) / 2 : 0;
+            const aspect = env && env.east > env.west && env.north > env.south
+              ? ((env.east - env.west) * Math.cos(midLat * Math.PI / 180)) / (env.north - env.south)
+              : 1;
+            const { tile } = fillPartsToTile(spec.fillParts, { includeRandom: false, aspect });
+            if (!tile) return;
+            let x = 0, y = 0, w = 1, h = 1;
+            try {
+              const b = sub.getBounds?.();
+              if (b) {
+                const nw = map.latLngToLayerPoint(b.getNorthWest());
+                const se = map.latLngToLayerPoint(b.getSouthEast());
+                x = nw.x; y = nw.y;
+                w = Math.max(se.x - nw.x, 1); h = Math.max(se.y - nw.y, 1);
+              }
+            } catch (_) {}
+            const pkey = `${tile.width}x${tile.height}:${x.toFixed(1)},${y.toFixed(1)},${w.toFixed(1)},${h.toFixed(1)}`;
+            let pid = shapePatIds.get(pkey);
+            if (!pid) {
+              pid = `${patPrefix}_${patSeq++}`;
+              if (!defs) { defs = document.createElementNS("http://www.w3.org/2000/svg", "defs"); svgRoot.prepend(defs); }
+              const pat = document.createElementNS("http://www.w3.org/2000/svg", "pattern");
+              pat.setAttribute("id", pid);
+              pat.setAttribute("patternUnits", "userSpaceOnUse");
+              pat.setAttribute("x", "0"); pat.setAttribute("y", "0");
+              pat.setAttribute("width", String(w)); pat.setAttribute("height", String(h));
+              pat.setAttribute("patternTransform", `translate(${x} ${y})`);
+              const im = document.createElementNS("http://www.w3.org/2000/svg", "image");
+              im.setAttribute("href", tile.toDataURL());
+              im.setAttribute("x", "0"); im.setAttribute("y", "0");
+              im.setAttribute("width", String(w)); im.setAttribute("height", String(h));
+              im.setAttribute("preserveAspectRatio", "none");
+              pat.append(im); defs.append(pat);
+              shapePatIds.set(pkey, pid);
+            }
+            const path = sub._path || sub.getElement?.();
+            if (path) path.setAttribute("fill", `url(#${pid})`);
+            sub._kascPat = pid;
+            return;
+          }
+          if (gp && gp.coordinateMode !== 1 && gp.type !== "conical") {
+            const gkey = JSON.stringify([gp.type, gp.color1, gp.color2, gp.ref1, gp.ref2, gp.angleDeg, gp.discrete, gp.steps]);
+            let gid = gradIds.get(gkey);
+            if (!gid) {
+              gid = `${patPrefix}_g${gradIds.size}`;
+              if (!defs) { defs = document.createElementNS("http://www.w3.org/2000/svg", "defs"); svgRoot.prepend(defs); }
+              const parseRef = (v, def) => {
+                const m = String(v ?? "").split(",").map(Number);
+                return (m.length >= 2 && m.every(Number.isFinite)) ? m : def;
+              };
+              const r1 = parseRef(gp.ref1, [0.5, 0]);
+              const r2 = parseRef(gp.ref2, [0.5, 1]);
+              const grad = document.createElementNS("http://www.w3.org/2000/svg", gp.type === "radial" ? "radialGradient" : "linearGradient");
+              grad.setAttribute("id", gid);
+              grad.setAttribute("gradientUnits", "objectBoundingBox");
+              if (gp.type === "radial") {
+                grad.setAttribute("cx", r1[0]); grad.setAttribute("cy", r1[1]);
+                grad.setAttribute("r", Math.max(Math.hypot(r2[0] - r1[0], r2[1] - r1[1]), 0.01));
+              } else {
+                grad.setAttribute("x1", r1[0]); grad.setAttribute("y1", r1[1]);
+                grad.setAttribute("x2", r2[0]); grad.setAttribute("y2", r2[1]);
+                if (gp.angleDeg) grad.setAttribute("gradientTransform", `rotate(${gp.angleDeg} 0.5 0.5)`);
+              }
+              const c1 = gp.color1, c2 = gp.color2;
+              const steps = gp.discrete && gp.steps > 1 ? Math.min(gp.steps, 32) : 0;
+              const lerp = t => rgbaToCss([c1[0] + (c2[0] - c1[0]) * t, c1[1] + (c2[1] - c1[1]) * t, c1[2] + (c2[2] - c1[2]) * t, c1[3] + (c2[3] - c1[3]) * t]);
+              const addStop = (off, col) => {
+                const st = document.createElementNS("http://www.w3.org/2000/svg", "stop");
+                st.setAttribute("offset", off); st.setAttribute("stop-color", col);
+                grad.append(st);
+              };
+              if (steps) {
+                for (let i = 0; i <= steps; i++) {
+                  const t = i / steps;
+                  addStop(t, lerp(Math.floor(t * steps) / steps));
+                }
+              } else {
+                addStop(0, rgbaToCss(c1)); addStop(1, rgbaToCss(c2));
+              }
+              defs.append(grad);
+              gradIds.set(gkey, gid);
+            }
+            const path = sub._path || sub.getElement?.();
+            if (path) path.setAttribute("fill", `url(#${gid})`);
+            sub._kascPat = gid;
+            return;
+          }
+          const { tile } = fillPartsToTile(spec.fillParts, { includeRandom: false });
           if (!tile) return;
           let pid = patUrls.get(tile);
           if (!pid) {
-            pid = `kp_${patUrls.size}`;
+            pid = `${patPrefix}_${patSeq++}`;
             if (!defs) { defs = document.createElementNS("http://www.w3.org/2000/svg", "defs"); svgRoot.prepend(defs); }
             const pat = document.createElementNS("http://www.w3.org/2000/svg", "pattern");
             pat.setAttribute("id", pid);
@@ -1451,7 +1560,7 @@ async function addKascLayer(item, baseUrl, preloaded, paneName) {
     // パスは setStyle、QML アイコンマーカーは setIcon で再生成し、
     // パターン塗りも再適用する
     item._qmlRestyle = () => {
-      if (item._qml?.screenUnitTemplated && qmlSourceGeojson) {
+      if ((item._qml?.screenUnitTemplated || item._qml?.cluster?.kind === "displacement") && qmlSourceGeojson) {
         try {
           const regen = JSON.parse(JSON.stringify(qmlSourceGeojson));
           expandQmlGenerated(regen);
@@ -1472,6 +1581,10 @@ async function addKascLayer(item, baseUrl, preloaded, paneName) {
       });
       applyPatternFills();
     };
+    // データ読込が初期カメラ確定後に終わると、zoomend 済みのため screen-unit
+    // 依存地物(変位/templated line)が初期縮尺のまま残る。読込直後に現縮尺で
+    // 一度だけ再生成する(冪等)
+    setTimeout(() => { try { item._qmlRestyle?.(); } catch (_) {} }, 0);
     syncDeckLayers(); // 読込完了でドレープコピー対象(_geojson)が増えた場合に反映
     return { layer, styleFn, viewportQuery, zoomRange: mergeVisZoom(zoomRange) };
   }

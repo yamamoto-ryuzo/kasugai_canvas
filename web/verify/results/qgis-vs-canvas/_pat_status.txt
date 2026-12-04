@@ -1,0 +1,6 @@
+leaflet:1
+openlayers:1
+maplibre:1
+navara:1
+cesium:1
+gsimaps:1

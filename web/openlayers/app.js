@@ -601,16 +601,19 @@ async function buildLayer(item, baseUrl, preloaded) {
         // __kasc_gspec(合成 spec)は properties 経由で olQmlStyleFunction が拾う。
         // centroid は olQmlStyleFunction 内で OL ジオメトリ経路があるため展開しない
         try {
-          const _nGen = drawGeojson.features?.length || 0;
-          qmlExpandGeneratedFeatures(drawGeojson, compiled, { centroid: false, displacement: true, decor: { extraItems: true } });
-          const _gen = (drawGeojson.features || []).slice(_nGen);
-          if (_gen.length) {
-            vectorSource.addFeatures(new GeoJSON().readFeatures(
-              { type: "FeatureCollection", features: _gen },
-              { featureProjection: "EPSG:3857", dataProjection: "EPSG:4326" }));
-          }
+          const _olRes = map.getView().getResolution() || 0;
+          const _olLat = map.getView().getCenter() ? toLonLat(map.getView().getCenter())[1] : 0;
+          const _olMpp = _olRes * Math.max(Math.cos(_olLat * Math.PI / 180), 0.01);
+          qmlExpandGeneratedFeatures(drawGeojson, compiled, { centroid: false, displacement: true, metersPerPx: _olMpp, decor: { extraItems: true } });
+          // pointDisplacement は既存地物の座標そのものを変位させる。初期 features は
+          // 変位前に readFeatures 済みなので、展開後は全地物を読み直して反映する
+          vectorSource.clear();
+          vectorSource.addFeatures(new GeoJSON().readFeatures(drawGeojson, {
+            featureProjection: "EPSG:3857", dataProjection: "EPSG:4326" }));
+
         } catch (_) { /* GG 展開失敗は元地物のみ */ }
-        const base = olQmlStyleFunction(compiled, { Style, Fill, Stroke, Circle: CircleStyle, Icon, Text, Point, MultiPoint, MultiLineString, LineString, Polygon });
+        const base = olQmlStyleFunction(compiled, { Style, Fill, Stroke, Circle: CircleStyle, Icon, Text, Point, MultiPoint, MultiLineString, LineString, Polygon },
+          () => ({ center: map.getView().getCenter(), resolution: map.getView().getResolution(), size: map.getSize() }));
         // 凡例シンボル単位の表示切替: 先頭シンボル名が hidden 集合にある地物は描画しない
         qmlStyleFn = (f, res) => {
           const names = compiled.namesFor?.(f.getProperties() || {});
@@ -619,7 +622,7 @@ async function buildLayer(item, baseUrl, preloaded) {
         };
       } catch (e) { console.warn("QML 適用失敗:", item.opts.style, e); }
     }
-    const wantCluster = hasPoints && (kascOptOn(item.opts?.cluster) || compiled?.cluster?.kind === "cluster");
+    const wantCluster = hasPoints && (compiled?.cluster ? compiled.cluster.kind === "cluster" : kascOptOn(item.opts?.cluster));
     const wantHeat = hasPoints && (kascOptOn(item.opts?.heat ?? item.opts?.heatmap) || !!compiled?.heatmap);
     const layer = wantHeat
       ? new HeatmapLayer({

@@ -1,0 +1,37 @@
+wrote C:/devin/kasugai_canvas/web/verify/results/qgis-vs-canvas\_analysis_cesium.json
+layer	qcount	ccount	ratio	centﾎ能tbboxIoU	qcolors	ccolors
+qmltest_AnimatedMarker	424	3122	7.35	3.0,-2.9	0.97	#9090c0/#b03020/#602040	#3060e0/#4070e0/#d0d0e0
+qmltest_ArrowLine	23094	172148	7.45	13.2,-17.7	0.91	#0050d0/#0040b0/#204070	#0050d0/#0040d0/#90b0f0
+qmltest_CentroidFill	328	391	1.19	-12.4,33.2	0.00	#c00050/#202020/#e0e0e0	#c00050/#e0d0d0/#e080a0
+qmltest_FilledLine	68787	9782	0.14	-17.2,6.1	0.96	#90d090/#307030/#408040	#105010/#a0b0a0/#408040
+qmltest_FilledMarker	329	206	0.63	78.3,-46.1	0.99	#c0c0e0/#504090/#302090	#e0c0a0/#e0e0d0/#e0d0c0
+qmltest_GeomGen_fill	9362	1974	0.21	711.0,-118.7	0.01	#e0c0a0/#d0a050/#e0a050	#f0d080/#e0c080/#e0d080
+qmltest_GeomGen_line	20470	23334	1.14	-13.6,1.0	0.99	#0090c0/#c0e0f0/#20a0d0	#30a0d0/#40b0d0/#50b0d0
+qmltest_GeomGen_marker	952	1192	1.25	10.3,-1.7	0.99	#00b050/#e0e0e0/#203030	#00b050/#10b060/#20b070
+qmltest_GradientFill	257606	233315	0.91	-12.1,-7.8	0.78	#70b0e0/#80c0e0/#b0d0f0	#b0d0f0/#a0d0f0/#c0e0f0
+qmltest_InterpolatedLine	28466	38493	1.35	-9.5,1.3	0.97	#c03030/#c04040/#f0d0d0	#c03030/#e0b0b0/#b03030
+qmltest_LinearReferencing	3330	10574	3.17	-29.1,1.2	0.95	#d0d0d0/#303030/#b0b0b0	#000000/#e0e0e0/#d0d0d0
+qmltest_Lineburst	14225	25740	1.81	-11.7,2.3	0.98	#505050/#707070/#606060	#b0a060/#4040b0/#d0c050
+qmltest_LinePatternFill	48327	51061	1.06	-20.9,-10.7	1.00	#6080c0/#5080c0/#0030a0	#0040a0/#1040a0/#3060b0
+qmltest_MarkerLine	2371	3104	1.31	13.7,0.9	0.99	#9000c0/#202020/#302030	#9000c0/#b040d0/#a030d0
+qmltest_MaskMarker	0	5454	5455.00		-		#d0d0d0/#e0e0e0/#d0e0e0
+qmltest_PointPatternFill	47803	47658	1.00	-4.1,5.0	1.00	#5020a0/#303040/#c0c0c0	#7050b0/#7050a0/#705090
+qmltest_RandomMarkerFill	1163	99112	85.15	34.8,-28.1	0.90	#007030/#304030/#a0a0a0	#007030/#007040/#309060
+qmltest_RasterFill	42306	159008	3.76	-1.1,-0.9	0.97	#606060/#707070/#b0b0b0	#f06020/#e06030/#d0c0d0
+qmltest_RasterLine	10486	128927	12.29	-12.4,-6.6	0.94	#d0d0d0/#e0e0e0/#606060	#000000/#909090/#404040
+qmltest_RasterMarker	354	1016	2.86	-0.1,1.1	0.95	#303030/#d0d0d0/#404040	#e04000/#f04000/#d04010
+qmltest_ren_25d	440961	6968	0.02	183.6,-4.1	0.84	#c07030/#b07030/#604020	#202020/#0000f0/#0000e0
+qmltest_ren_embedded	0	0	1.00		-		
+qmltest_ren_graduated	849	1146	1.35	16.5,-2.3	0.98	#f03080/#7030c0/#202020	#f03080/#7030c0/#f05090
+qmltest_ren_heatmap	0	0	1.00		-		
+qmltest_ren_inverted	1027852	958576	0.93	-12.7,-5.9	1.00	#80b0a0/#80a090/#306050	#80c0a0/#80b0a0/#c0e0d0
+qmltest_ren_merged	0	0	1.00		-		
+qmltest_ren_pointcluster	430	503	1.17	24.3,-6.4	0.99	#1070d0/#f04050/#203040	#1070d0/#f04050/#f06060
+qmltest_ren_pointdisp	669	9	0.01	143.7,-108.1	0.00	#d07000/#b06000/#404030	#f08080/#f05050/#e09090
+qmltest_ShapeburstFill	343772	268874	0.78	-26.6,1.6	1.00	#d05040/#e09070/#e0a080	#f0b090/#e09070/#d05040
+qmltest_SVGFill	65838	83912	1.27	-4.8,-1.3	0.99	#e09000/#d0d0d0/#c08000	#000000/#101010/#d0d0d0
+qmltest_VectorField	335	1002	2.99	58.5,-23.7	0.94	#c00000/#e0a0a0/#f0c0c0	#c00000/#c01010/#d05050
+contact C:/devin/kasugai_canvas/web/verify/results/qgis-vs-canvas\_contact_cesium_1.jpg
+contact C:/devin/kasugai_canvas/web/verify/results/qgis-vs-canvas\_contact_cesium_2.jpg
+contact C:/devin/kasugai_canvas/web/verify/results/qgis-vs-canvas\_contact_cesium_3.jpg
+contact C:/devin/kasugai_canvas/web/verify/results/qgis-vs-canvas\_contact_cesium_4.jpg

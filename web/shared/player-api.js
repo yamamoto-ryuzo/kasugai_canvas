@@ -258,6 +258,8 @@ export function createPlayerApi(hooks) {
   const findEntry = name => {
     const key = String(name ?? "").trim();
     if (!key) return null;
+    const im = /^@(\d+)$/.exec(key);
+    if (im) return hooks.getEntries()[Number(im[1])] || null;
     return hooks.getEntries().find(e =>
       e.item.title === key || splitKascTitle(e.item.title).title === key ||
       e.item.url === key || e.item.id === key || e.sid === key) || null;
@@ -430,10 +432,11 @@ export function createPlayerApi(hooks) {
     async sampleGroundHeight() { return 0; },
 
     listLayers() {
-      return hooks.getEntries().map(e => {
+      return hooks.getEntries().map((e, index) => {
         const item = e.item;
         const entry = {
           id: item.id ?? e.sid ?? item.title,
+          index,
           title: item.title || item.url,
           group: splitKascTitle(item.title).group || "",
           visible: item.visible !== false,

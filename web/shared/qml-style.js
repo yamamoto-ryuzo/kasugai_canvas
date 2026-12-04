@@ -114,6 +114,15 @@ function warnEngineUnsupported(renderer, engine, warnings) {
     warnOnce(warnings, `線装飾(${[...badDecor].join("/")})はこのエンジンでは未対応です(単色線で近似)`);
 }
 
+// QGIS4 は fontWeight に CSS 系 100..900(400=normal/700=bold)を使い、
+// 旧 Qt 系 0..99(50 以上=bold)も残る。400 を Qt 50 相当と誤認して
+// 全ラベルを太字化しないよう、両系統を判別する
+function qgisFontWeightBold(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return false;
+  return n >= 600 || (n < 100 && n >= 50);
+}
+
 // "r,g,b,a[,spec:...]" / "#rrggbb[aa]" / "r,g,b" → [r,g,b,a] (0-1 float)
 function parseQgisColor(value, fallback = null) {
   if (value == null) return fallback;
@@ -1914,12 +1923,11 @@ function compileRenderer(rendererEl, warnings) {
       return { evaluate: () => [], ...ctx };
     case "embeddedSymbol": {
       // 実機 QGIS4 出力: <symbols> の既定シンボルのみを持つ(内側 renderer 無し)。
-      // 地物ごとの埋め込みシンボル上書きは QML に保持されず再現不能のため、
-      // 既定シンボルで全地物を描画する(singleSymbol 相当)
-      const name = [...symbols.keys()][0];
-      if (name) legend.push({ label: "", symbolName: name });
-      warnOnce(warnings, "embeddedSymbol は地物別の埋め込みシンボル上書きを再現しません(既定シンボルで描画)");
-      return { evaluate: () => (name ? [name] : []), ...ctx };
+      // ただし embeddedSymbolRenderer が参照する地物ごとの埋め込みシンボル本体は
+      // QML に保持されない。既定シンボルで代替描画すると QGIS では無描画の
+      // レイヤに赤枠等が出てしまうため、復元不可能な場合は無描画へ倒す
+      warnOnce(warnings, "embeddedSymbol の地物別埋め込みシンボルは QML に保持されないため描画しません");
+      return { evaluate: () => [], ...ctx };
     }
     case "mergedFeatureRenderer": {
       // 実機 QGIS4 出力: 内側 <renderer-v2> を持つラッパー。QGIS はポリゴン
@@ -2255,6 +2263,18 @@ async function loadSvgRecolored(url, fillColor, strokeColor, fetchText, params =
   }
 }
 
+// 正規化 spec に地図上へ可視描画される要素が残っているか。
+// compileQmlStyle の evaluate(null 判定)と、GeometryGenerator/LinearReferencing
+// 等で作る合成 spec({markers:[]} 等)の両方に使う共通判定。fillParts の
+// solid:null 単体は brush=none の透明塗りなので可視要素に数えない
+export function qmlSpecHasVisual(spec) {
+  if (!spec) return false;
+  const hasVisibleFill = (spec.fillParts || []).some(pt =>
+    pt && (pt.solid || pt.hatch || pt.linePattern || pt.pointPattern || pt.imagePattern || pt.gradient));
+  return !!(spec.markers?.length || spec.line || spec.lines?.length || spec.outline
+    || hasVisibleFill || spec.centroid?.length || spec.gg?.length);
+}
+
 export function rgbaToCss(rgba) {
   const [r, g, b, a] = rgba.map(v => Math.round(v * 255));
   return a >= 255 ? `rgb(${r},${g},${b})` : `rgba(${r},${g},${b},${(rgba[3]).toFixed(3)})`;
@@ -2586,14 +2606,14 @@ function parseLinRefTextFormat(xmlStr) {
     : null;
   const namedStyle = String(a("namedStyle") || "").toLowerCase();
   const bold = qgisBool(a("fontBold")) || qgisBool(a("forcedBold"))
-    || Number(a("fontWeight")) >= 50 || namedStyle.includes("bold") || namedStyle.includes("太");
+    || qgisFontWeightBold(a("fontWeight")) || namedStyle.includes("bold") || namedStyle.includes("太");
   const italic = qgisBool(a("fontItalic")) || qgisBool(a("forcedItalic"))
     || namedStyle.includes("italic") || namedStyle.includes("oblique");
   const family = a("fontFamily") || "sans-serif";
   return {
     fill: withAlpha(parseQgisColor(a("textColor"), [0, 0, 0, 1]), Number(a("textOpacity") ?? 1)),
     sizePx, halo, family, bold, italic,
-    fontCss: `${italic ? "italic " : ""}${bold ? "bold " : ""}${Math.round(boostFontPx(sizePx))}px ${family}`,
+    fontCss: `${italic ? "italic " : ""}${bold ? "bold " : ""}${Math.round(sizePx)}px ${family}`,
   };
 }
 
@@ -3278,9 +3298,14 @@ function resolveFillLayerBase(layer, props, images, warnings) {
       //   discrete+spec(段数)/direction(ccw)/reference_point1/2(+_iscentroid)。
       //   Shapeburst 固有: use_whole_shape/max_distance(+distance_unit)/
       //   blur_radius/ignore_rings
+      // QML の type は Qgis::GradientType の数値 enum(0=Linear/1=Radial/2=Conical)
+      // で保存される。従来は "1" を文字列のまま保持して radial 判定へ落ちず、
+      // 全て線形グラデーションへ倒れていた
+      const gradTypeRaw = String(p.type ?? "linear");
+      const gradType = gradTypeRaw === "0" ? "linear" : gradTypeRaw === "1" ? "radial" : gradTypeRaw === "2" ? "conical" : gradTypeRaw;
       return { gradient: {
         color1: c1, color2: c2 || [c1[0], c1[1], c1[2], 0], angleDeg: Number(p.angle ?? 0),
-        type: String(p.type ?? "linear"), colorType: String(p.color_type ?? "simple"),
+        type: gradType, colorType: String(p.color_type ?? "simple"),
         rampType: String(p.rampType ?? ""),
         coordinateMode: Number(p.coordinate_mode ?? 0) || 0,
         spread: Number(p.gradient_spread ?? p.spread ?? 0) || 0,
@@ -3294,7 +3319,7 @@ function resolveFillLayerBase(layer, props, images, warnings) {
         shapeburst: layer.cls === "ShapeburstFill",
         useWholeShape: String(p.use_whole_shape ?? "0") === "1" || String(p.use_whole_shape).toLowerCase() === "true",
         maxDistancePx: sizeToPx(p.max_distance ?? 0, p.distance_unit || "MM") || 0,
-        blurRadiusPx: sizeToPx(p.blur_radius ?? 0, "MM") || 0,
+        blurRadiusPx: Math.max(Number(p.blur_radius) || 0, 0), // QGIS Shapeburst の blur_radius は無単位の画面 px
         ignoreRings: String(p.ignore_rings ?? "0") === "1" || String(p.ignore_rings).toLowerCase() === "true",
       } };
     }
@@ -3450,9 +3475,122 @@ function boundaryGeom(geom) {
   return null;
 }
 
+
+// 25dRenderer の geometryModifier に出る簡易数値式を安全に評価する。
+// 対象は + - * /・括弧・cos/sin/radians・eval(@layer_var)程度の subset。
+function evalNumExpr(src, vars = {}) {
+  const s = String(src ?? "").trim();
+  let i = 0;
+  const skip = () => { while (/\s/.test(s[i] || "")) i++; };
+  const ident = () => {
+    skip();
+    const m = /^[A-Za-z_][\w]*/.exec(s.slice(i));
+    if (m) i += m[0].length;
+    return m?.[0] || null;
+  };
+  const variable = () => {
+    skip();
+    if (s[i] !== "@") return null;
+    i++;
+    const n = ident();
+    return n == null ? NaN : numValue(vars[n] ?? vars[n.toLowerCase()]);
+  };
+  const numValue = v => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : NaN;
+  };
+  function prim() {
+    skip();
+    if (s[i] === "(") { i++; const v = add(); skip(); if (s[i] === ")") i++; return v; }
+    if (s[i] === "@") return variable();
+    if (/[0-9.]/.test(s[i] || "")) {
+      const m = /^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?/i.exec(s.slice(i));
+      if (!m) return NaN;
+      i += m[0].length;
+      return Number(m[0]);
+    }
+    const n = ident();
+    if (!n) return NaN;
+    const ln = n.toLowerCase();
+    skip();
+    if (s[i] === "(") {
+      i++;
+      const a = add();
+      skip();
+      if (s[i] === ")") i++;
+      if (ln === "eval") return a;
+      if (ln === "radians") return a * Math.PI / 180;
+      if (ln === "degrees") return a * 180 / Math.PI;
+      if (ln === "cos") return Math.cos(a);
+      if (ln === "sin") return Math.sin(a);
+      if (ln === "tan") return Math.tan(a);
+      if (ln === "abs") return Math.abs(a);
+      if (ln === "sqrt") return Math.sqrt(a);
+      if (ln === "floor") return Math.floor(a);
+      if (ln === "ceil") return Math.ceil(a);
+      return NaN;
+    }
+    if (ln === "pi") return Math.PI;
+    return numValue(vars[n] ?? vars[ln]);
+  }
+  function unary() {
+    skip();
+    if (s[i] === "+") { i++; return unary(); }
+    if (s[i] === "-") { i++; return -unary(); }
+    return prim();
+  }
+  function mul() {
+    let v = unary();
+    for (;;) {
+      skip();
+      if (s[i] === "*") { i++; v *= unary(); }
+      else if (s[i] === "/") { i++; v /= unary(); }
+      else return v;
+    }
+  }
+  function add() {
+    let v = mul();
+    for (;;) {
+      skip();
+      if (s[i] === "+") { i++; v += mul(); }
+      else if (s[i] === "-") { i++; v -= mul(); }
+      else return v;
+    }
+  }
+  return add();
+}
+
+function shiftGeomDegrees(geom, dx, dy) {
+  return mapGeomCoords(geom, c => [c[0] + dx, c[1] + dy]);
+}
+function segmentsToLinesGeom(geom) {
+  const lines = [];
+  const addLineString = c => {
+    for (let i = 0; i < (c?.length || 0) - 1; i++) lines.push([c[i], c[i + 1]]);
+  };
+  if (geom?.type === "LineString") addLineString(geom.coordinates);
+  else if (geom?.type === "MultiLineString") for (const c of geom.coordinates) addLineString(c);
+  else if (geom?.type === "Polygon") for (const r of geom.coordinates) addLineString(r);
+  else if (geom?.type === "MultiPolygon") for (const p of geom.coordinates) for (const r of p) addLineString(r);
+  return lines.length ? { type: "MultiLineString", coordinates: lines } : null;
+}
+function extrudeLinesGeom(geom, dx, dy) {
+  const lines = geom?.type === "LineString" ? [geom.coordinates]
+    : geom?.type === "MultiLineString" ? geom.coordinates : [];
+  const polys = [];
+  for (const c of lines) {
+    for (let i = 0; i < (c?.length || 0) - 1; i++) {
+      const a = c[i], b = c[i + 1];
+      polys.push([[a, b, [b[0] + dx, b[1] + dy], [a[0] + dx, a[1] + dy], a]]);
+    }
+  }
+  if (!polys.length) return null;
+  return polys.length === 1 ? { type: "Polygon", coordinates: polys[0] } : { type: "MultiPolygon", coordinates: polys };
+}
+
 // QGIS ジオメトリ生成式を GeoJSON(4326) 上で評価する。未対応式は null。
 // 再帰的に fn(g,数値..) 形を処理する
-export function evalGeomExpr(expr, geom) {
+export function evalGeomExpr(expr, geom, opts = {}) {
   if (!geom) return null;
   const s = String(expr || "").trim();
   // QGIS4 の既定 geometryModifier は "@geometry"。$geometry は旧名
@@ -3461,18 +3599,23 @@ export function evalGeomExpr(expr, geom) {
   if (!m) return null;
   const fn = m[1].toLowerCase();
   const args = splitExprArgs(m[2]);
-  const g = i => evalGeomExpr(args[i] ?? "", geom);
-  const num = i => Number(String(args[i] ?? "").trim());
+  const g = i => evalGeomExpr(args[i] ?? "", geom, opts);
+  const num = i => evalNumExpr(args[i] ?? "", opts.vars || {});
   const T = turfSync();
   switch (fn) {
     case "buffer": {
       const d = num(1); const sub = g(0);
       if (!T?.buffer || !sub || !Number.isFinite(d)) return null;
-      return T.buffer({ type: "Feature", properties: {}, geometry: sub }, d / 1000, { units: "kilometers" })?.geometry ?? null;
+      // QGIS の MapUnit はレイヤCRS単位。Canvas 内部 GeoJSON は EPSG:4326
+      // なので 1単位=1度。turf.buffer は km 指定のため度→km へ換算する。
+      // units 未指定の旧呼び出しは従来互換でメートル扱いにする
+      const km = String(opts.units || "").toLowerCase() === "mapunit" ? d * 111.3199 : d / 1000;
+      return T.buffer({ type: "Feature", properties: {}, geometry: sub }, km, { units: "kilometers" })?.geometry ?? null;
     }
     case "translate": {
       const dx = num(1), dy = num(2), sub = g(0);
-      return sub && Number.isFinite(dx) && Number.isFinite(dy) ? translateGeom(sub, dx, dy) : null;
+      if (!sub || !Number.isFinite(dx) || !Number.isFinite(dy)) return null;
+      return String(opts.units || "").toLowerCase() === "mapunit" ? shiftGeomDegrees(sub, dx, dy) : translateGeom(sub, dx, dy);
     }
     case "centroid": case "point_on_surface": case "pointonsurface": case "pole_of_inaccessibility": {
       const c = geomCentroid(g(0));
@@ -3498,6 +3641,15 @@ export function evalGeomExpr(expr, geom) {
         ? (T.simplify({ type: "Feature", properties: {}, geometry: sub }, { tolerance: num(1) || 0.0001 })?.geometry ?? sub)
         : sub;
     }
+    case "segments_to_lines": return segmentsToLinesGeom(g(0));
+    case "extrude": {
+      const sub = g(0), dx = num(1), dy = num(2);
+      return sub && Number.isFinite(dx) && Number.isFinite(dy) ? extrudeLinesGeom(sub, dx, dy) : null;
+    }
+    case "order_parts":
+      // 並び順式 eval は未対応だが、2.5D 壁面ではパート順が重なり順のみに
+      // 効く。生成順を保持したまま返せば主要形状は描ける
+      return g(0);
     case "reverse": {
       // 頂点順序の反転(パート構造は維持)。リングの巻き方向も逆になる
       const sub = g(0);
@@ -3550,7 +3702,10 @@ function resolveSymbolLayers(symbol, props, images, warnings) {
         if (!r) break;
         if (r.centroid) { centroid = r.centroid; break; }
         if (r.gg) { (out.gg ||= []).push({ kind: "fill", ...r.gg }); break; }
-        const o = resolveOutline(layer, props, warnings);
+        // SVGFill/RasterFill の outline_color/outline_width はポリゴン外周ではなく
+        // 画像・SVG 内部ストロークのパラメータ。ここで地物外枠へ流用すると
+        // QGIS に無い黒い矩形枠が出るため除外する
+        const o = /^(SVGFill|RasterFill)$/.test(layer.cls) ? null : resolveOutline(layer, props, warnings);
         if (o) outline = o;
         const part = { ...r, blend: r.blend ?? layer.blend, effects: r.effects ?? layer.effects, pass: layer.pass };
         if (r.solid !== undefined && r.solid !== null) fillParts.push(part);
@@ -3966,7 +4121,7 @@ function parseTextStyle(textStyleEl, settingsEl = null, warnings = new Set(), ca
   // QFont weight(0-99, >=50 が太字相当)・namedStyle も太字/斜体の決定に使う
   const namedStyle = String(a("namedStyle") || "").toLowerCase();
   const fontWeight = Number(a("fontWeight"));
-  const bold = qgisBool(a("fontBold")) || qgisBool(a("forcedBold")) || fontWeight >= 50
+  const bold = qgisBool(a("fontBold")) || qgisBool(a("forcedBold")) || qgisFontWeightBold(fontWeight)
     || (namedStyle.includes("bold") || namedStyle.includes("太"));
   const italic = qgisBool(a("fontItalic")) || qgisBool(a("forcedItalic"))
     || (namedStyle.includes("italic") || namedStyle.includes("oblique") || namedStyle.includes("斜"));
@@ -4327,7 +4482,18 @@ export function compileQmlStyle(xmlText, baseUrl, preloadedImages = new Map(), e
       if (resolved.centroid && !out.centroid) out.centroid = resolved.centroid;
       if (resolved.gg) (out.gg ||= []).push(...resolved.gg);
     }
-    return out;
+    if (renderer.d25 && out.gg?.length) {
+      // 25dRenderer のベース SimpleFill(locked)は QGIS でも描かれるが壁+屋根で
+      // 完全に覆われ不可視。Canvas では描画順依存ではみ出すため、生成ジオメトリ
+      // の下敷きとして屋根色(translate 生成の塗り)へ差し替える。
+      // 2D では生成壁/屋根に覆われ QGIS と同じ見た目になり、押出し経路
+      // (Navara 等)では屋根色の建物ボリュームとして機能する
+      const roof = [...out.gg].reverse().find(g2 => g2.kind === "fill" && g2.fillParts?.some(fp => fp?.solid));
+      const roofSolid = roof?.fillParts?.find(fp => fp?.solid)?.solid;
+      out.fillParts = roofSolid ? [{ solid: roofSolid }] : null;
+      out.outline = null;
+    }
+    return qmlSpecHasVisual(out) ? out : null;
   });
 
   // 地物プロパティからシンボル名の配列を返す(凡例の条件別表示/非表示切替用)
@@ -4410,6 +4576,22 @@ export function compileQmlStyle(xmlText, baseUrl, preloadedImages = new Map(), e
         return spec.markers?.length ? markerLayersToCanvas(spec.markers) : null;
       } finally { exprVarResolver = prev; }
     } : null,
+    // pointDisplacement の中心マーカーを GeoJSON 生成地物へ展開するための
+    // spec ファクトリ。badgeCanvas と同じく @cluster_size を評価できる
+    clusterCenterMarkers: renderer.cluster?.centerSymbol?.layers?.length ? (count) => {
+      const prev = exprVarResolver;
+      exprVarResolver = name => {
+        const vn = String(name ?? "").toLowerCase();
+        if (vn === "cluster_size") return count;
+        if (vn === "cluster_color" || vn === "cluster_colour") return null;
+        return prev ? prev(name) : undefined;
+      };
+      try {
+        const spec = resolveSymbolLayers(renderer.cluster.centerSymbol, {}, images, warnings);
+        applySymbolAlpha(spec);
+        return spec.markers || null;
+      } finally { exprVarResolver = prev; }
+    } : null,
     inverted: !!renderer.inverted,
     // 25dRenderer: {height} を保持(Cesium/Navara の押出し近似用)。
     // 高さ/角度はレイヤー変数 qgis_25d_height/qgis_25d_angle で保持される
@@ -4449,7 +4631,7 @@ export function compileQmlStyle(xmlText, baseUrl, preloadedImages = new Map(), e
     usesLayerVisibility: /is_layer_visible\s*\(/i.test(String(xmlText)),
     // MarkerLine/HashLine の画面単位間隔はズーム追随再配置が必要。
     // Cesium など座標へ焼き込むエンジンでは縮尺変化時の再適用ゲートに使う
-    screenUnitTemplated: /class="(?:MarkerLine|HashLine|HashedLine)"/i.test(String(xmlText)),
+    screenUnitTemplated: /class="(?:MarkerLine|HashLine|HashedLine|ArrowLine)"/i.test(String(xmlText)),
     // @map_scale/@scale DD/式 またはルール別縮尺(scalemin/maxdenom)を含むか。
     // 縮尺変化でシンボル解決が変わるため、エンジンはこれをゲートに
     // ズーム確定後の再評価を行う
@@ -4873,16 +5055,64 @@ export function markerLayersToCanvas(markerLayers) {
 
 // 塗りつぶしパターンを1枚のタイル canvas に合成する。
 // {canvas, tileMeters} を返す。全パートが solid のみなら null(単色描画に分岐)
-export function fillPartsToTile(fillParts) {
-  const patterns = fillParts.filter(pt => pt.hatch || pt.linePattern || pt.pointPattern || pt.imagePattern || pt.gradient);
+export function fillPartsToTile(fillParts, { includeRandom = true, aspect = 1 } = {}) {
+  const patterns = fillParts.filter(pt => pt.hatch || pt.linePattern || (pt.pointPattern && (includeRandom || !pt.pointPattern.random)) || pt.imagePattern || pt.gradient);
   const solids = fillParts.filter(pt => pt.solid);
   const solidBase = solids.length ? solids[solids.length - 1].solid : null;
   if (!patterns.length) return { solidBase, tile: null, tileMeters: 0 };
 
+  // 斜めハッチ/線パターンを正方形タイルで継ぎ目無く反復するには、
+  // タイル辺の平行移動が線格子の周期と一致する必要がある。角度θの線では
+  // W·cosθ と W·sinθ がともに spacing の整数倍になる W が必要(45°なら
+  // W≈spacing·√2)。spacing そのものをタイル幅にすると斜線がタイル境界で
+  // 寸断され、点線/破片のように見えるため、128px 以内で最も大きい近似的な
+  // 周期タイル幅を求める
+  const periodicPitch = (spacing, deg) => {
+    const sp = Math.max(spacing || 4, 2);
+    const th = ((Number(deg) || 0) % 90 + 90) % 90;
+    if (th < 0.5 || th > 89.5) return sp;
+    const rad = th * Math.PI / 180;
+    const cos = Math.abs(Math.cos(rad)), sin = Math.abs(Math.sin(rad));
+    let best = null;
+    const maxA = Math.max(1, Math.min(32, Math.floor(128 * cos / sp)));
+    for (let a = 1; a <= maxA; a++) {
+      const b = Math.max(1, Math.round(a * Math.tan(rad)));
+      if (b > 32) continue;
+      const err = Math.abs(Math.atan2(b, a) - rad);
+      const w = sp * a / Math.max(cos, 1e-6);
+      if (w > 128) continue;
+      const cand = { err, w, a };
+      if (!best || cand.err < best.err - 1e-9 ||
+        (Math.abs(cand.err - best.err) < 1e-9 && cand.w > best.w)) best = cand;
+    }
+    // 角度を厳密に有理数近似できない場合でも、大きいタイルで継ぎ目回数を減らす
+    return best ? best.w : Math.min(sp * 6, 128);
+  };
+  const hatchPitch = h => Math.max(...(h.angles || [0]).map(a => periodicPitch(h.spacingPx, a)));
+  // PointPattern は x/y 両方向でタイル一周が spacing の整数倍にならないと
+  // 継ぎ目で半欠けする。128px 以内で最も周期誤差の小さい正方形幅を選ぶ
+  // (千鳥 displacement は2行で1周期)
+  const pointPatternPitch = pp => {
+    const sx = Math.max(pp.spacingX || 4, 2), sy = Math.max(pp.spacingY || 4, 2);
+    if (pp.angleDeg) return periodicPitch(Math.max(sx, sy), pp.angleDeg);
+    const perY = sy * ((pp.dispX || pp.dispY) ? 2 : 1);
+    const errTo = (w, s) => Math.abs(w / s - Math.round(w / s)) * s;
+    let bestW = Math.max(sx, perY), bestErr = Infinity;
+    for (let w = 8; w <= 128; w++) {
+      const err = errTo(w, sx) + errTo(w, perY);
+      if (err < bestErr - 1e-9 || (Math.abs(err - bestErr) < 1e-9 && w > bestW)) { bestErr = err; bestW = w; }
+    }
+    return bestW;
+  };
   const maxSpacing = Math.max(...patterns.map(pt =>
-    pt.hatch ? pt.hatch.spacingPx : pt.linePattern ? pt.linePattern.spacingPx : pt.pointPattern ? Math.max(pt.pointPattern.spacingX, pt.pointPattern.spacingY) : pt.imagePattern ? pt.imagePattern.widthPx : 32), 8);
-  const tilePx = Math.min(Math.max(Math.ceil(maxSpacing), 8), 128);
-  const key = `ft:${JSON.stringify(fillParts.map(pt => ({ ...pt, imagePattern: pt.imagePattern ? { w: pt.imagePattern.widthPx, src: pt.imagePattern.image.src } : undefined, pointPattern: pt.pointPattern ? { sx: pt.pointPattern.spacingX, sy: pt.pointPattern.spacingY, n: pt.pointPattern.markers.length, a: pt.pointPattern.angleDeg, sd: pt.pointPattern.seed } : undefined })))}`;
+    pt.hatch ? hatchPitch(pt.hatch) : pt.linePattern ? periodicPitch(pt.linePattern.spacingPx, pt.linePattern.angleDeg) : pt.pointPattern ? pointPatternPitch(pt.pointPattern) : pt.imagePattern ? pt.imagePattern.widthPx : 32), 8);
+  // GradientFill/ShapeburstFill は反復タイルではなく地物 bbox 全体へ
+  // 1枚伸ばす塗り。32px タイルで反復すると同心円/縞の繰返しに化けるため、
+  // 勾配系は高解像度の1枚タイルとして生成する(描画側は repeat=1 または
+  // bbox 相当の大きさとして使う)。その他の周期性パターンは従来通り小型タイル
+  const hasFeatureGradient = patterns.some(pt => pt.gradient);
+  const tilePx = hasFeatureGradient ? 512 : Math.min(Math.max(Math.ceil(maxSpacing), 8), 128);
+  const key = `ft:${tilePx}:${Number(aspect).toFixed(4)}:${JSON.stringify(fillParts.map(pt => ({ ...pt, imagePattern: pt.imagePattern ? { w: pt.imagePattern.widthPx, src: pt.imagePattern.image.src } : undefined, pointPattern: pt.pointPattern ? { sx: pt.pointPattern.spacingX, sy: pt.pointPattern.spacingY, n: pt.pointPattern.markers.length, a: pt.pointPattern.angleDeg, sd: pt.pointPattern.seed } : undefined })))}`;
   const canvas = getCanvas(key, tilePx, (ctx, W) => {
     if (solidBase) {
       ctx.fillStyle = rgbaToCss(solidBase);
@@ -4908,15 +5138,25 @@ export function fillPartsToTile(fillParts) {
           angleDeg = 0, seed = 0, randDevX = 0, randDevY = 0 } = pt.pointPattern;
         const stamp = markerLayersToCanvas(markers);
         const stepX = Math.max(spacingX, 4), stepY = Math.max(spacingY, 4);
+        // 点中心がタイル境界に乗ると、整数pxへ丸められたタイル幅との誤差で
+        // 継ぎ目に欠けた円・短い破片が出る。半間隔ずらして境界上の描画を避ける
+        // (繰り返しパターンの位相はずれるが、継ぎ目のartifactより視覚差が小さい)
+        const phaseX = stepX / 2, phaseY = stepY / 2;
         if (angleDeg) { ctx.translate(W / 2, W / 2); ctx.rotate(angleDeg * Math.PI / 180); ctx.translate(-W / 2, -W / 2); }
-        let row = 0, i = 0;
-        for (let y = offY; y < W + stepY; y += stepY, row++) {
+        let i = 0;
+        const rows = Math.max(1, Math.round(W / stepY));
+        for (let row = 0; row < rows; row++) {
+          const y = phaseY + offY + row * stepY + (row % 2 ? (dispY || 0) : 0);
           const shift = row % 2 ? (dispX || 0) : 0;
-          for (let x = offX + shift; x < W + stepX; x += stepX, i++) {
+          let x0 = phaseX + offX + shift;
+          x0 -= Math.floor(x0 / stepX) * stepX;
+          for (let x = x0; x < W; x += stepX, i++) {
             // random_deviation: seed 連動の決定論的ずらし(タイル再生成で不変)
             const dx = randDevX ? (seededRand(seed, i * 2) - 0.5) * 2 * randDevX : 0;
             const dy = randDevY ? (seededRand(seed, i * 2 + 1) - 0.5) * 2 * randDevY : 0;
-            ctx.drawImage(stamp, x + dx - stamp.width / 2, y + dy - stamp.height / 2);
+            for (const ox of [-W, 0, W]) for (const oy of [-W, 0, W]) {
+              ctx.drawImage(stamp, x + ox + dx - stamp.width / 2, y + oy + dy - stamp.height / 2);
+            }
           }
         }
       } else if (pt.imagePattern && pt.imagePattern.image) {
@@ -4932,13 +5172,104 @@ export function fillPartsToTile(fillParts) {
         }
       } else if (pt.gradient) {
         const a = (pt.gradient.angleDeg || 0) * Math.PI / 180;
-        // type=radial/conical は中心放射、それ以外は angle 方向の線形。
-        // discrete+steps は段数分割、spread=1 は繰返し近似(2周目反転)
+        // QGIS の reference_point1/2 は地物 bbox 正規化座標(0..1)。
+        // タイル近似ではタイル全体を bbox とみなして端点へ写像する。
+        // 数値 enum は resolveFillLayerBase で linear/radial/conical へ正規化済み
+        const parseRef = (v, def) => {
+          const m = String(v ?? "").split(",").map(Number);
+          return (m.length >= 2 && m.every(Number.isFinite)) ? [m[0], m[1]] : def;
+        };
+        const refPt1 = parseRef(pt.gradient.ref1, [0.5, 0]);
+        const refPt2 = parseRef(pt.gradient.ref2, [0.5, 1]);
+        const rot = (x, y) => {
+          if (!a) return [x, y];
+          const cx = W / 2, cy = W / 2, ca = Math.cos(a), sa = Math.sin(a);
+          return [cx + (x - cx) * ca - (y - cy) * sa, cy + (x - cx) * sa + (y - cy) * ca];
+        };
+        const [x1, y1] = rot(refPt1[0] * W, refPt1[1] * W);
+        const [x2, y2] = rot(refPt2[0] * W, refPt2[1] * W);
         let g;
-        if (pt.gradient.type === "radial" || pt.gradient.type === "conical") {
-          g = ctx.createRadialGradient(W / 2, W / 2, 0, W / 2, W / 2, W / 2);
+        if (pt.gradient.shapeburst) {
+          // ShapeburstFill は「縁からの距離」に応じた距離場。円形 radial だと
+          // 矩形ポリゴンで中央が丸く潰れるため、タイル四辺からの最短距離を
+          // 直接ラスタライズする。aspect は描画先 bbox の幅/高さで、長方形では
+          // 短辺方向に支配された中央稜線ができる(QGIS と同じ見え方)
+          const asp = Math.max(Number(aspect) || 1, 1e-6);
+          const im = ctx.createImageData(W, W);
+          const cc1 = pt.gradient.color1, cc2 = pt.gradient.color2;
+          const maxD = Math.max(Math.min(W * asp, W) / 2, 1e-6);
+          for (let yy = 0; yy < W; yy++) {
+            for (let xx = 0; xx < W; xx++) {
+              const dx = Math.min(xx + 0.5, W - xx - 0.5) * asp;
+              const dy = Math.min(yy + 0.5, W - yy - 0.5);
+              const t = Math.max(0, Math.min(1, Math.min(dx, dy) / maxD));
+              const o = (yy * W + xx) * 4;
+              for (let k = 0; k < 3; k++) im.data[o + k] = Math.round((cc1[k] + (cc2[k] - cc1[k]) * t) * 255);
+              im.data[o + 3] = Math.round((cc1[3] + (cc2[3] - cc1[3]) * t) * 255);
+            }
+          }
+          ctx.putImageData(im, 0, 0);
+          // QGIS は距離場へ blur_radius(画面 px)を掛けてからポリゴン alpha で
+          //  clipped する。ここでは 512px タイルを地物 bbox へ伸ばすため、
+          // 画面 px をタイル px へ換算する必要がある。ズーム非追従のタイル
+          // 近似では代表地物幅 128px を仮定し、radius4mm(約15px)が
+          // 角を丸めた QGIS らしい中心部になるよう比例させる
+          const blurCssPx = Math.max(Number(pt.gradient.blurRadiusPx) || 0, 0);
+          if (blurCssPx > 0) {
+            const bp = Math.max(blurCssPx * W / 128, 1);
+            // タイル境界では透明黒が滲むとポリゴン縁だけ白っぽくなる。
+            // QGIS はブラー時の画像外側も距離0=color1 なので、color1 で
+            // パディングした一時キャンバスをブラーして中央を切り出す
+            const pad = Math.max(Math.ceil(bp * 3 + 2), 4);
+            const src = document.createElement("canvas");
+            src.width = src.height = W + pad * 2;
+            const sc = src.getContext("2d");
+            sc.fillStyle = rgbaToCss(cc1);
+            sc.fillRect(0, 0, src.width, src.height);
+            sc.drawImage(ctx.canvas, pad, pad);
+            ctx.save();
+            ctx.clearRect(0, 0, W, W);
+            if ("filter" in ctx) {
+              ctx.filter = `blur(${bp}px)`;
+              ctx.drawImage(src, -pad, -pad);
+              ctx.filter = "none";
+            } else {
+              // filter 非対応環境では簡易ボックスブラー(2パス)で近似
+              const tmp = document.createElement("canvas");
+              tmp.width = tmp.height = W;
+              const tc = tmp.getContext("2d");
+              tc.drawImage(src, -pad, -pad);
+              const r = Math.max(Math.round(bp / 2), 1);
+              for (const pass of [0, 1]) {
+                const id = tc.getImageData(0, 0, W, W);
+                const od = tc.createImageData(W, W);
+                for (let yy = 0; yy < W; yy++) for (let xx = 0; xx < W; xx++) {
+                  const acc = [0, 0, 0, 0]; let n = 0;
+                  for (let k = -r; k <= r; k++) {
+                    const x2 = pass ? xx + k : xx, y2 = pass ? yy : yy + k;
+                    if (x2 < 0 || x2 >= W || y2 < 0 || y2 >= W) continue;
+                    const oo = (y2 * W + x2) * 4;
+                    for (let c = 0; c < 4; c++) acc[c] += id.data[oo + c];
+                    n++;
+                  }
+                  const oo = (yy * W + xx) * 4;
+                  for (let c = 0; c < 4; c++) od.data[oo + c] = acc[c] / Math.max(n, 1);
+                }
+                tc.putImageData(od, 0, 0);
+              }
+              ctx.drawImage(tmp, 0, 0);
+            }
+            ctx.restore();
+          }
+          ctx.restore();
+          continue;
+        } else if (pt.gradient.type === "radial" || pt.gradient.type === "conical") {
+          // radial は reference_point1 を中心、ref1→ref2 距離を半径とする
+          // QGIS 近似。conical も canvas 放射グラデーションへ倒す
+          const rad = Math.max(Math.hypot(x2 - x1, y2 - y1), W / 4, 1);
+          g = ctx.createRadialGradient(x1, y1, 0, x1, y1, rad);
         } else {
-          g = ctx.createLinearGradient(0, 0, Math.cos(a) * W, Math.sin(a) * W);
+          g = ctx.createLinearGradient(x1, y1, x2, y2);
         }
         const steps = pt.gradient.discrete && pt.gradient.steps > 1 ? Math.min(pt.gradient.steps, 32) : 0;
         const c1 = rgbaToCss(pt.gradient.color1), c2 = rgbaToCss(pt.gradient.color2);
@@ -4949,6 +5280,9 @@ export function fillPartsToTile(fillParts) {
             const t = i / steps;
             g.addColorStop(t, lerp(Math.floor(t * steps) / steps));
           }
+        } else if (pt.gradient.shapeburst) {
+          g.addColorStop(0, c2);
+          g.addColorStop(1, c1);
         } else {
           g.addColorStop(0, c1);
           g.addColorStop(1, c2);

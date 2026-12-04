@@ -1,0 +1,16 @@
+cesium:0
+maplibre:1
+navara:1
+openlayers:0
+leaflet:0
+gsimaps:0
+=== maplibre 19:41:26 ===
+maplibre:1
+=== navara 19:42:28 ===
+navara:1
+DONEALL
+=== maplibre 19:45:56 ===
+maplibre:0
+=== navara 19:49:06 ===
+navara:0
+DONEALL2

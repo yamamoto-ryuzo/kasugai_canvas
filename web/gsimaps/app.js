@@ -31,7 +31,7 @@ import { loadVectorItem, isViewportQueryItem } from "../shared/vector-load.js";
 import { diagnoseHubLayerError } from "../shared/hub-diag.js";
 import { createMinimap } from "../shared/minimap.js";
 import { initGeoTools2d, makeLeafletOverlay } from "../shared/geo-tools-2d.js";
-import { qmlLegendSwatchDataUrl, defaultVectorLegendSpec, specToStyle, loadCompiledQml, installExprFeatureResolver, installLayerVisibilityResolver, setMapScaleGetter, qmlLabelElement, resToZoom, qmlExpandGeneratedFeatures, applyInvertedMaskGeojson } from "../shared/qml-2d.js";
+import { qmlLegendSwatchDataUrl, defaultVectorLegendSpec, specToStyle, loadCompiledQml, installExprFeatureResolver, installLayerVisibilityResolver, setMapScaleGetter, qmlLabelElement, resToZoom, qmlExpandGeneratedFeatures, applyInvertedMaskGeojson, qmlSpecHasVisual } from "../shared/qml-2d.js";
 import { renderLayerLegendPicker } from "../shared/legend-tab.js";
 import { createAttrWidget, attrEntriesFromProps, renderAttrContent } from "../shared/attr-widget.js";
 import { createPlayerApi } from "../shared/player-api.js";
@@ -203,6 +203,10 @@ setMapScaleGetter(() => {
   const res = 156543.03392 * Math.cos((gmap.getCenter()?.lat || 0) * Math.PI / 180) / Math.pow(2, gmap.getZoom());
   return res / 0.00028;
 });
+function currentMetersPerPx() {
+  if (!gmap?.getZoom) return undefined;
+  return 156543.03392 * Math.cos((gmap.getCenter()?.lat || 0) * Math.PI / 180) / Math.pow(2, gmap.getZoom());
+}
 let baseEntries = [];    // {item, gsiId|null, tileLayer|null}
 let baseHidden = false;
 let baseTransparent = false; // 「ベースマップ透明」選択中(または .kasc の base: | transparent)
@@ -782,6 +786,18 @@ function styledFeature(item, feature) {
   if (item._qml) {
     try {
       const spec = feature.__qmlSpec || item._qml.evaluate(props);
+      // 可視シンボル無し(MaskMarker/embeddedSymbol/無一致ルール/linref の
+      // ラベル専用標点)は sakuzu の既定色へ落とさず透明化する。
+      // 地物自体は残して permanent tooltip(里程標)だけ描けるようにする
+      if (!qmlSpecHasVisual(spec)) {
+        if (/Point/.test(gt)) {
+          props._markerType = "CircleMarker";
+          props._radius = 0; props._opacity = 0; props._fillOpacity = 0; props._weight = 0;
+        } else {
+          props._opacity = 0; props._weight = 0; props._fill = false; props._fillOpacity = 0;
+        }
+        return { ...feature, properties: props };
+      }
       // 装飾レイヤは基線を描かない(QGIS 準拠)。生成地物が装飾を担い、
       // 下位に実線レイヤがあればそのスタイルを使う
       let effSpec = spec;
@@ -820,8 +836,10 @@ function styledFeature(item, feature) {
           if (/Polygon/.test(gt)) {
             // QML で塗り無し(brush=none)は青フォールバックせず非表示。
             // s.fill は α 込み rgba() → _fillOpacity は α を別渡しする
-            props._fill = !!s.fill;
-            if (s.fill) {
+            const randomOnlyFill = effSpec.fillParts?.some(pt => pt.pointPattern?.random)
+              && !effSpec.fillParts?.some(pt => pt.solid);
+            props._fill = !!s.fill && !randomOnlyFill;
+            if (props._fill) {
               // _fillOpacity を最終 α として渡し _fillColor は不透明化
               // (2D sakuzu の乗算適用・Globe の withA 置換の両方で α が一致)
               props._fillColor = s.fill.replace(/^rgba\(([^,]+),([^,]+),([^,]+),[^)]+\)$/, "rgb($1,$2,$3)");
@@ -959,7 +977,7 @@ function qmlDrawFeatures(item, geojson) {
     if (item._qml.inverted) applyInvertedMaskGeojson(draw);
     qmlExpandGeneratedFeatures(draw, item._qml, {
       decor: { markerline: true, hashline: true, arrow: true, linref: true, interpolated: true },
-      displacement: true });
+      displacement: true, metersPerPx: currentMetersPerPx() });
     feats = draw.features;
   } catch (_) {}
   return feats;

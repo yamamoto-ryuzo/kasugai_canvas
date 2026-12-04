@@ -1,0 +1,37 @@
+wrote C:/devin/kasugai_canvas/web/verify/results/qgis-vs-canvas\_analysis_leaflet.json
+layer	qcount	ccount	ratio	centﾎ能tbboxIoU	qcolors	ccolors
+qmltest_AnimatedMarker	424	3654	8.60	134.2,30.7	0.61	#9090c0/#b03020/#602040	#3060e0/#90b0f0/#6080e0
+qmltest_ArrowLine	23094	3075	0.13	23.3,94.9	0.31	#0050d0/#0040b0/#204070	#70a0e0/#b0d0f0/#4070e0
+qmltest_CentroidFill	328	344	1.05	-13.5,18.6	0.00	#c00050/#202020/#e0e0e0	#c00050/#f0b0d0/#e070a0
+qmltest_FilledLine	68787	41906	0.61	19.0,90.3	0.32	#90d090/#307030/#408040	#90d090/#c0e0c0/#60c060
+qmltest_FilledMarker	329	0	0.00		-	#c0c0e0/#504090/#302090	
+qmltest_GeomGen_fill	9362	5200	0.56	0.8,1.0	0.21	#e0c0a0/#d0a050/#e0a050	#d0b070/#d0a040/#f0e0d0
+qmltest_GeomGen_line	20470	0	0.00		-	#0090c0/#c0e0f0/#20a0d0	
+qmltest_GeomGen_marker	952	972	1.02	136.1,35.0	0.60	#00b050/#e0e0e0/#203030	#00b050/#40c080/#b0e0d0
+qmltest_GradientFill	257606	0	0.00		-	#70b0e0/#80c0e0/#b0d0f0	
+qmltest_InterpolatedLine	28466	16045	0.56	20.4,89.1	0.30	#c03030/#c04040/#f0d0d0	#c03030/#e09090/#d07070
+qmltest_LinearReferencing	3330	2495	0.75	3.8,97.9	0.21	#d0d0d0/#303030/#b0b0b0	#808080/#d0d0d0/#606060
+qmltest_Lineburst	14225	11048	0.78	17.2,89.8	0.30	#505050/#707070/#606060	#b0a060/#d0c050/#3030b0
+qmltest_LinePatternFill	48327	81725	1.69	-0.4,1.0	0.30	#6080c0/#5080c0/#0030a0	#f0b090/#e08060/#e09070
+qmltest_MarkerLine	2371	2820	1.19	-14.4,74.8	0.31	#9000c0/#202020/#302030	#9000c0/#b040d0/#e0b0f0
+qmltest_MaskMarker	0	5707	5708.00		-		#d0d0d0/#e0e0e0/#707070
+qmltest_PointPatternFill	47803	0	0.00		-	#5020a0/#303040/#c0c0c0	
+qmltest_RandomMarkerFill	1163	81725	70.21	55.2,-22.7	0.32	#007030/#304030/#a0a0a0	#f0b090/#e08060/#e09070
+qmltest_RasterFill	42306	81725	1.93	3.7,-1.0	0.30	#606060/#707070/#b0b0b0	#f0b090/#e08060/#e09070
+qmltest_RasterLine	10486	0	0.00		-	#d0d0d0/#e0e0e0/#606060	
+qmltest_RasterMarker	354	1182	3.33	135.3,31.8	0.62	#303030/#d0d0d0/#404040	#d0d0e0/#000070/#e04000
+qmltest_ren_25d	440961	5200	0.01	3.1,32.2	0.25	#c07030/#b07030/#604020	#909090/#101090/#d0d0d0
+qmltest_ren_embedded	0	0	1.00		-		
+qmltest_ren_graduated	849	706	0.83	-18.5,114.7	0.38	#f03080/#7030c0/#202020	#f03080/#7030c0/#f090c0
+qmltest_ren_heatmap	0	0	1.00		-		
+qmltest_ren_inverted	1027852	1309045	1.27	-8.1,-4.7	1.00	#80b0a0/#80a090/#306050	#108040/#208050/#107040
+qmltest_ren_merged	0	106760	106761.00		-		#b0c0e0/#6080b0/#4070b0
+qmltest_ren_pointcluster	430	682	1.58	-168.0,191.7	0.00	#1070d0/#f04050/#203040	#2080d0/#2070c0/#70b0e0
+qmltest_ren_pointdisp	669	777	1.16	82.7,117.8	0.00	#d07000/#b06000/#404030	#d08010/#c07010/#d07010
+qmltest_ShapeburstFill	343772	81725	0.24	-0.2,1.1	0.29	#d05040/#e09070/#e0a080	#f0b090/#e08060/#e09070
+qmltest_SVGFill	65838	84947	1.29	0.2,1.0	0.30	#e09000/#d0d0d0/#c08000	#f0b090/#e08060/#e09070
+qmltest_VectorField	335	1295	3.86	188.8,-27.2	0.61	#c00000/#e0a0a0/#f0c0c0	#c00000/#e07070/#d04040
+contact C:/devin/kasugai_canvas/web/verify/results/qgis-vs-canvas\_contact_leaflet_1.jpg
+contact C:/devin/kasugai_canvas/web/verify/results/qgis-vs-canvas\_contact_leaflet_2.jpg
+contact C:/devin/kasugai_canvas/web/verify/results/qgis-vs-canvas\_contact_leaflet_3.jpg
+contact C:/devin/kasugai_canvas/web/verify/results/qgis-vs-canvas\_contact_leaflet_4.jpg

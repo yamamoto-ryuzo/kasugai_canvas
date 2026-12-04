@@ -1,0 +1,37 @@
+wrote C:/devin/kasugai_canvas/web/verify/results/qgis-vs-canvas\_analysis_navara.json
+layer	qcount	ccount	ratio	centﾎ能tbboxIoU	qcolors	ccolors
+qmltest_AnimatedMarker	424	0	0.00		-	#9090c0/#b03020/#602040	
+qmltest_ArrowLine	23094	0	0.00		-	#0050d0/#0040b0/#204070	
+qmltest_CentroidFill	328	0	0.00		-	#c00050/#202020/#e0e0e0	
+qmltest_FilledLine	68787	0	0.00		-	#90d090/#307030/#408040	
+qmltest_FilledMarker	329	0	0.00		-	#c0c0e0/#504090/#302090	
+qmltest_GeomGen_fill	9362	0	0.00		-	#e0c0a0/#d0a050/#e0a050	
+qmltest_GeomGen_line	20470	0	0.00		-	#0090c0/#c0e0f0/#20a0d0	
+qmltest_GeomGen_marker	952	0	0.00		-	#00b050/#e0e0e0/#203030	
+qmltest_GradientFill	257606	0	0.00		-	#70b0e0/#80c0e0/#b0d0f0	
+qmltest_InterpolatedLine	28466	0	0.00		-	#c03030/#c04040/#f0d0d0	
+qmltest_LinearReferencing	3330	0	0.00		-	#d0d0d0/#303030/#b0b0b0	
+qmltest_Lineburst	14225	0	0.00		-	#505050/#707070/#606060	
+qmltest_LinePatternFill	48327	0	0.00		-	#6080c0/#5080c0/#0030a0	
+qmltest_MarkerLine	2371	0	0.00		-	#9000c0/#202020/#302030	
+qmltest_MaskMarker	0	1372953	1372954.00		-		#e0e0d0/#e0d0d0/#f0f0e0
+qmltest_PointPatternFill	47803	0	0.00		-	#5020a0/#303040/#c0c0c0	
+qmltest_RandomMarkerFill	1163	0	0.00		-	#007030/#304030/#a0a0a0	
+qmltest_RasterFill	42306	0	0.00		-	#606060/#707070/#b0b0b0	
+qmltest_RasterLine	10486	0	0.00		-	#d0d0d0/#e0e0e0/#606060	
+qmltest_RasterMarker	354	0	0.00		-	#303030/#d0d0d0/#404040	
+qmltest_ren_25d	440961	0	0.00		-	#c07030/#b07030/#604020	
+qmltest_ren_embedded	0	0	1.00		-		
+qmltest_ren_graduated	849	0	0.00		-	#f03080/#7030c0/#202020	
+qmltest_ren_heatmap	0	0	1.00		-		
+qmltest_ren_inverted	1027852	0	0.00		-	#80b0a0/#80a090/#306050	
+qmltest_ren_merged	0	0	1.00		-		
+qmltest_ren_pointcluster	430	0	0.00		-	#1070d0/#f04050/#203040	
+qmltest_ren_pointdisp	669	0	0.00		-	#d07000/#b06000/#404030	
+qmltest_ShapeburstFill	343772	0	0.00		-	#d05040/#e09070/#e0a080	
+qmltest_SVGFill	65838	0	0.00		-	#e09000/#d0d0d0/#c08000	
+qmltest_VectorField	335	0	0.00		-	#c00000/#e0a0a0/#f0c0c0	
+contact C:/devin/kasugai_canvas/web/verify/results/qgis-vs-canvas\_contact_navara_1.jpg
+contact C:/devin/kasugai_canvas/web/verify/results/qgis-vs-canvas\_contact_navara_2.jpg
+contact C:/devin/kasugai_canvas/web/verify/results/qgis-vs-canvas\_contact_navara_3.jpg
+contact C:/devin/kasugai_canvas/web/verify/results/qgis-vs-canvas\_contact_navara_4.jpg

@@ -14,7 +14,7 @@ function lineDevPx(px) {
   if (!Number.isFinite(n) || n <= 0) return n;
   return n * (window.__displaySizeScale || DISPLAY_SIZE_SCALE);
 }
-import { trimCoordsPlanar, TRIM_PX_TO_M, arrowLinePolygonRings } from "../shared/qml-2d.js";
+import { trimCoordsPlanar, TRIM_PX_TO_M, arrowLinePolygonRings, geomInteriorPointGeo } from "../shared/qml-2d.js";
 
 const Cesium = window.Cesium;
 
@@ -92,7 +92,7 @@ function applyGeometryGenerators(entity, ggList, t, ctx) {
   const base = entityGeoJsonGeom(entity, t);
   if (!base) return;
   for (const part of ggList) {
-    const gen = evalGeomExpr(part.expr, base);
+    const gen = evalGeomExpr(part.expr, base, { units: part.units, vars: ctx.vars || {} });
     if (!gen) continue;
     for (const piece of geomToParts(gen)) {
       if (part.kind === "fill" && piece.kind === "polygon") {
@@ -429,7 +429,7 @@ function _applyQmlStyleToDataSourceInner(ds, style, { clamp = false, clampRef = 
     // GeometryGenerator 一般形(#64): $geometry+常用関数を地物ジオメトリへ
     // 評価し、生成ジオメトリを補助エンティティとして描く
     if (spec.gg?.length) {
-      try { applyGeometryGenerators(entity, spec.gg, t, { addAux, clamp, opacity }); }
+      try { applyGeometryGenerators(entity, spec.gg, t, { addAux, clamp, opacity, vars: style.vars || {} }); }
       catch (e) { console.warn("GeometryGenerator 描画に失敗しました:", e); }
     }
 
@@ -601,9 +601,14 @@ function _applyQmlStyleToDataSourceInner(ds, style, { clamp = false, clampRef = 
       }
       if (spec.fillParts?.length && !invPending?.includes(entity)) {
         entity.polygon.show = new Cesium.ConstantProperty(true);
-        const { solidBase, tile, tileMeters } = fillPartsToTile(scaleFillPartsAlpha(spec.fillParts, opacity));
+        const { solidBase, tile, tileMeters } = fillPartsToTile(scaleFillPartsAlpha(spec.fillParts, opacity), { includeRandom: false, aspect: polygonEntityAspect(entity, t) });
         if (tile) {
-          const repeat = computeFillRepeat(entity, t, tileMeters);
+          // GradientFill/ShapeburstFill のタイルは地物 bbox 全体を表す
+          // 1枚絵(反復パターンではない)なので repeat=1。線・点・画像の
+          // 反復パターンだけ実寸タイルから repeat を計算する
+          const isFeatureGradient = spec.fillParts?.some(pt => pt.gradient);
+          const repeat = isFeatureGradient ? new Cesium.Cartesian2(1, 1) : computeFillRepeat(entity, t, tileMeters);
+          entity._qmlFillTileMeters = isFeatureGradient ? 0 : tileMeters;
           entity.polygon.material = new Cesium.ImageMaterialProperty({ image: tile, repeat, transparent: true });
         } else if (solidBase) {
           entity.polygon.material = new Cesium.ColorMaterialProperty(toCesiumColor(solidBase));
@@ -642,9 +647,73 @@ function _applyQmlStyleToDataSourceInner(ds, style, { clamp = false, clampRef = 
       } else if (spec.fillParts?.length) {
         entity.polygon.outline = new Cesium.ConstantProperty(false);
       }
+      // RandomMarkerFill: 規則格子タイルではなく、ポリゴン内へ seed 固定の
+      // 乱数点を補助 billboard として配置する。count_method=0 は個数を厳密に使う
+      for (const fp of spec.fillParts || []) {
+        const pp = fp?.pointPattern;
+        if (!pp?.random || !pp.markers?.length) continue;
+        try {
+          const h = entity.polygon?.hierarchy?.getValue?.(t);
+          const pos = h?.positions;
+          if (!pos?.length) continue;
+          const ring = pos.map(p => {
+            const c = Cesium.Cartographic.fromCartesian(p);
+            return { x: c.longitude, y: c.latitude };
+          });
+          const minX = Math.min(...ring.map(p => p.x)), maxX = Math.max(...ring.map(p => p.x));
+          const minY = Math.min(...ring.map(p => p.y)), maxY = Math.max(...ring.map(p => p.y));
+          let count = Math.max(Math.round(pp.count || 0), 0);
+          if (!count) {
+            const center = centroidOf(entity);
+            const cc = center ? Cesium.Cartographic.fromCartesian(center) : { latitude: (minY + maxY) / 2 };
+            const widthM = Math.max((maxX - minX) * 6378137 * Math.cos(cc.latitude), 0);
+            const heightM = Math.max((maxY - minY) * 6378137, 0);
+            const mpp = center ? (metersPerPixelAt(center) || TRIM_PX_TO_M) : TRIM_PX_TO_M;
+            const bboxAreaPx = (widthM / mpp) * (heightM / mpp);
+            const densPx = Math.max(pp.spacingX * pp.spacingY, 1);
+            count = Math.max(Math.round(bboxAreaPx * 0.65 / densPx), 1);
+          }
+          count = Math.min(count, 400);
+          if (!count) continue;
+          let state = (Number(pp.seed) || 0) >>> 0;
+          for (const ch of String(entity.id || "")) state = ((state * 33) + ch.charCodeAt(0)) >>> 0;
+          state = (state + count * 131 + 1013904223) >>> 0;
+          const rnd = () => {
+            state = (state * 1664525 + 1013904223) >>> 0;
+            return state / 4294967296;
+          };
+          const canvas = markerLayersToCanvas(pp.markers);
+          const fallback = pointInsidePolygon(entity, t, centroidOf(entity));
+          for (let pi = 0; pi < count; pi++) {
+            let xy = null;
+            for (let tries = 0; tries < 160 && !xy; tries++) {
+              const p = { x: minX + rnd() * Math.max(maxX - minX, 1e-12),
+                y: minY + rnd() * Math.max(maxY - minY, 1e-12) };
+              if (pointInRing(p, ring)) xy = p;
+            }
+            const pos1 = xy ? Cesium.Cartesian3.fromRadians(xy.x, xy.y) : fallback;
+            if (!pos1) continue;
+            addAux({ position: pos1, billboard: {
+              image: canvas,
+              verticalOrigin: Cesium.VerticalOrigin.CENTER,
+              horizontalOrigin: Cesium.HorizontalOrigin.CENTER,
+              color: Cesium.Color.WHITE.withAlpha(opacity),
+            } });
+          }
+        } catch (_) { /* random marker 生成失敗は本体描画を止めない */ }
+      }
       // 重心マーカー(CentroidFill)
       if (spec.centroid?.length) {
-        const center = centroidOf(entity);
+        // CentroidFill は頂点平均ではなく面積重心(point_on_surface=1 では
+        // ポリゴン内代表点)を使う。非対称形状で QGIS より左上/右下へずれる
+        // 従来の entityCentroid(頂点平均)はフォールバックに留める
+        let center = null;
+        try {
+          const gj = entityGeoJsonGeom(entity, t);
+          const ipt = gj ? geomInteriorPointGeo(gj, { forceInterior: !!spec.centroid.opts?.onSurface }) : null;
+          if (ipt) center = Cesium.Cartesian3.fromDegrees(ipt[0], ipt[1]);
+        } catch (_) { center = null; }
+        center = center || centroidOf(entity);
         if (center) {
           entity.position = new Cesium.ConstantPositionProperty(center);
           if (!entity.billboard) entity.billboard = new Cesium.BillboardGraphics();
@@ -1326,6 +1395,73 @@ function renderInterpolatedLine(entity, decor, t, { addAux, clamp, opacity }) {
   }
 }
 
+
+// ArrowLine の中心線を円弧補間でサンプリングする。
+// Cesium の GroundPolygon は細い湾曲矢印ポリゴンの内部を欠落させやすいため、
+// 胴体は通常 polyline、矢頭は billboard で確実に描くフォールバックに使う
+function arrowCenterlinesLocal(lines, repeated, curved) {
+  const circleOf = (a, b, c) => {
+    const abx = b[0] - a[0], aby = b[1] - a[1], bcx = c[0] - b[0], bcy = c[1] - b[1];
+    if (Math.abs(abx * bcy - aby * bcx) < 1e-9) return null;
+    const ab2x = (a[0] + b[0]) / 2, ab2y = (a[1] + b[1]) / 2;
+    const bc2x = (b[0] + c[0]) / 2, bc2y = (b[1] + c[1]) / 2;
+    let cx, cy;
+    if (Math.abs(aby) < 1e-12) { cx = ab2x; cy = bc2y - (cx - bc2x) * bcx / bcy; }
+    else if (Math.abs(bcy) < 1e-12) { cx = bc2x; cy = ab2y - (cx - ab2x) * abx / aby; }
+    else {
+      cx = (ab2y - bc2y + bcx * bc2x / bcy - abx * ab2x / aby) / (bcx / bcy - abx / aby);
+      cy = ab2y - (cx - ab2x) * abx / aby;
+    }
+    return { cx, cy, r: Math.hypot(a[0] - cx, a[1] - cy) };
+  };
+  const clampA = a => a > 2 * Math.PI ? a - 2 * Math.PI : (a < 0 ? a + 2 * Math.PI : a);
+  const one = (po, pm, pd) => {
+    if (!pm) return [po, pd];
+    const c = circleOf(po, pm, pd);
+    if (!c) return [po, pd];
+    // arrowLinePolygonRings と同じ角度規約(y 下向き canvas 相当)
+    const angleOf = p => clampA(Math.atan2(c.cy - p[1], p[0] - c.cx));
+    const ao = angleOf(po), am = angleOf(pm), ad = angleOf(pd);
+    const dir = clampA(am - ao) < clampA(am - ad) ? 1 : -1;
+    let dd = ad - ao;
+    if (dir * dd < 0) dd += dir * 2 * Math.PI;
+    const out = [];
+    for (let i = 0; i <= 32; i++) {
+      const a = ao + dd * i / 32;
+      out.push([c.cx + c.r * Math.cos(a), c.cy - c.r * Math.sin(a)]);
+    }
+    return out;
+  };
+  const out = [];
+  for (const c of lines || []) {
+    if (!c || c.length < 2) continue;
+    if (curved && repeated) {
+      for (let i = 0; i < c.length - 1; i += 2) {
+        if (c.length - i >= 3) out.push(one(c[i], c[i + 1], c[i + 2]));
+        else out.push([c[i], c[i + 1]]);
+      }
+    } else if (curved && c.length >= 3) out.push(one(c[0], c[Math.floor(c.length / 2)], c[c.length - 1]));
+    else out.push([c[0], c[c.length - 1]]);
+  }
+  return out.filter(c => c.length >= 2);
+}
+
+function arrowHeadCanvas(widthPx, lenPx, color) {
+  const w = Math.max(Math.ceil(widthPx || 8), 4);
+  const h = Math.max(Math.ceil(lenPx || 10), 5);
+  const cv = document.createElement("canvas");
+  cv.width = w + 2; cv.height = h + 2;
+  const ctx = cv.getContext("2d");
+  ctx.fillStyle = rgbaToCss(color || [0, 0, 0, 1]);
+  ctx.beginPath();
+  ctx.moveTo(cv.width / 2, 0);
+  ctx.lineTo(cv.width - 1, cv.height - 1);
+  ctx.lineTo(1, cv.height - 1);
+  ctx.closePath();
+  ctx.fill();
+  return cv;
+}
+
 function renderLineDecor(entity, decor, t, { addAux, clamp, opacity, partIdx = 0 }) {
   if (decor.kind === "interpolated") {
     renderInterpolatedLine(entity, decor, t, { addAux, clamp, opacity });
@@ -1339,20 +1475,27 @@ function renderLineDecor(entity, decor, t, { addAux, clamp, opacity, partIdx = 0
     if (!pos || pos.length < 2) return;
     const { solidBase, tile } = fillPartsToTile(scaleFillPartsAlpha(
       decor.fillParts?.length ? decor.fillParts : [{ solid: [0.5, 0.5, 0.5, 1] }], opacity));
-    const widthM = Math.max((decor.widthPx || 2) * LABEL_M_PER_PX, 0.5);
+    // FilledLine の width も QGIS では画面 px 固定。3D の Corridor は
+    // 地面メートル指定なので、現在地の実 m/px で換算する(固定 2.8m/px
+    // だと広域表示で細線化する)
+    const midPos = pos[Math.floor(pos.length / 2)];
+    const mpp0 = metersPerPixelAt(midPos) || LABEL_M_PER_PX;
+    const widthM = Math.max((decor.widthPx || 2) * mpp0, 0.5);
     const material = tile
       ? new Cesium.ImageMaterialProperty({ image: tile, transparent: true })
       : new Cesium.ColorMaterialProperty(toCesiumColor(solidBase || [0.5, 0.5, 0.5, 1]));
-    addAux({
+    const corrEnt = addAux({
       corridor: {
         positions: pos,
         width: new Cesium.ConstantProperty(widthM),
         cornerType: { bevel: Cesium.CornerType.BEVEL, miter: Cesium.CornerType.MITERED, round: Cesium.CornerType.ROUNDED }[decor.join] ?? Cesium.CornerType.ROUNDED,
         material,
-        // ドレープ時は height=0 で地表クランプへ
-        ...(clamp ? { height: new Cesium.ConstantProperty(0) } : {}),
+        // height/extrudedHeight を未指定にすると Cesium が GroundPrimitive
+        // 経路で地形へクランプする。height=0 を明示すると楕円体面の平面
+        // ジオメトリになり、地形の下へ潜って塗りだけ消える
       },
     });
+    if (corrEnt) corrEnt._qmlCorridorWidthPx = decor.widthPx || 2;
     // 塗りサブシンボルの outline_style は帯の両側縁ラインで近似
     if (decor.outline) {
       const half = widthM / 2;
@@ -1363,7 +1506,7 @@ function renderLineDecor(entity, decor, t, { addAux, clamp, opacity, partIdx = 0
           const az = Math.atan2(cb.longitude - ca.longitude, cb.latitude - ca.latitude);
           return offsetPos(p, az + Math.PI / 2, half * side);
         });
-        addAux({
+        const edgeEnt = addAux({
           polyline: {
             positions: edge,
             width: new Cesium.ConstantProperty(lineDevPx(decor.outline.widthPx || 1)),
@@ -1372,6 +1515,7 @@ function renderLineDecor(entity, decor, t, { addAux, clamp, opacity, partIdx = 0
             arcType: new Cesium.ConstantProperty(Cesium.ArcType.GEODESIC),
           },
         });
+        if (edgeEnt) edgeEnt._qmlCorridorEdge = { positions: pos, widthPx: decor.widthPx || 2, side };
       }
     }
     return;
@@ -1383,17 +1527,22 @@ function renderLineDecor(entity, decor, t, { addAux, clamp, opacity, partIdx = 0
     const pos = entity.polyline?.positions?.getValue?.(t);
     if (!pos || pos.length < 2) return;
     const tf = decor.text || {};
-    const offM = (decor.labelOffsetPx || [0, 0]).map(v => (v || 0) * LABEL_M_PER_PX);
+    const offPx = decor.labelOffsetPx || [0, 0];
     const mkCv = decor.showMarker && decor.markers?.length ? markerLayersToCanvas(decor.markers) : null;
     for (const s of linRefSamples3D(pos, decor.interval, decor)) {
       if (s.dist <= 1e-9) continue; // 先頭(0)は QGIS 同様ラベル無し
       let p = s.position;
-      if (offM[0] || offM[1]) {
-        // label_offset: rotate 時は線方向系(北=0 時計回りの方位)、
-        // 非回転時は画面系(x=東, y=南)
+      const mppHere = metersPerPixelAt(p) || LABEL_M_PER_PX;
+      // label_offset: rotate 時は線方向系(北=0 時計回りの方位)、
+      // 非回転時は画面系(x=東, y=南)。マーカー併用時は QGIS 同様に
+      // 文字列をマーカー右へ逃がすため、マーカー半径+少しの余白を加える
+      const mkPadPx = mkCv ? ((decor.markers?.[0]?.sizePx || 7) / 2 + 2) : 0;
+      const oxM = ((offPx[0] || 0) + (!decor.rotate ? mkPadPx : 0)) * mppHere;
+      const oyM = (offPx[1] || 0) * mppHere;
+      if (oxM || oyM) {
         p = decor.rotate
-          ? offsetPos(offsetPos(p, s.angle, offM[0]), s.angle + Math.PI / 2, offM[1])
-          : offsetPos(offsetPos(p, Math.PI / 2, offM[0]), Math.PI, offM[1]);
+          ? offsetPos(offsetPos(p, s.angle, oxM), s.angle + Math.PI / 2, oyM)
+          : offsetPos(offsetPos(p, Math.PI / 2, oxM), Math.PI, oyM);
       }
       if (mkCv) addAux({
         position: p,
@@ -1424,7 +1573,7 @@ function renderLineDecor(entity, decor, t, { addAux, clamp, opacity, partIdx = 0
             outlineWidth: tf.halo ? Math.max(tf.halo.widthPx || 1, 1) : 0,
             style: tf.halo ? Cesium.LabelStyle.FILL_AND_OUTLINE : Cesium.LabelStyle.FILL,
             verticalOrigin: Cesium.VerticalOrigin.CENTER,
-            horizontalOrigin: Cesium.HorizontalOrigin.CENTER,
+            horizontalOrigin: Cesium.HorizontalOrigin.LEFT,
             disableDepthTestDistance: Number.POSITIVE_INFINITY },
         });
       }
@@ -1499,23 +1648,98 @@ function renderLineDecor(entity, decor, t, { addAux, clamp, opacity, partIdx = 0
     // offsetPos と同じ簡易換算(111320*cos緯度 / 110540)で緯度経度へ戻す
     const carts = pos.map(p => Cesium.Cartographic.fromCartesian(p));
     const c0 = carts[0];
-    const kx = 111320 * Math.cos(c0.latitude), ky = 110540;
+    // Cartographic の経緯度はラジアン。m/deg(111320/110540)を使うと
+    // 線長が約57倍過小になり、矢印幅だけが相対的に巨大化するため m/rad で換算する
+    const kx = 6378137 * Math.cos(c0.latitude), ky = 6378137;
     const pts = carts.map(cg => [
       (cg.longitude - c0.longitude) * kx,
       (cg.latitude - c0.latitude) * ky,
       cg.height,
     ]);
-    const rings = arrowLinePolygonRings([pts], decor, v => v * LABEL_M_PER_PX);
+    const mpp = metersPerPixelAt(pos[Math.floor(pos.length / 2)]) || LABEL_M_PER_PX;
+    const rings = arrowLinePolygonRings([pts], decor, v => lineDevPx(v) * mpp);
     for (const ring of rings) {
       const ps = ring.map(([mx, my, h]) =>
         Cesium.Cartesian3.fromRadians(c0.longitude + mx / kx, c0.latitude + my / ky, h || 0));
       addAux({
         polygon: {
           hierarchy: new Cesium.PolygonHierarchy(ps),
-          material: toCesiumColor(mulAlpha(decor.color || [0, 0, 0, 1], opacity)),
-          ...(clamp ? { classificationType: Cesium.ClassificationType.TERRAIN } : {}),
+          material: new Cesium.ColorMaterialProperty(toCesiumColor(mulAlpha(decor.color || [0, 0, 0, 1], opacity))),
+          // GroundPrimitive(classificationType)は細い湾曲ポリゴンの内部が
+          // 欠けて輪郭だけになることがある。ArrowLine は平面近似で十分なため、
+          // perPositionHeight の通常ポリゴンとして描く
+          perPositionHeight: true,
         },
       });
+    }
+    // Cesium は細い湾曲ポリゴンを塗り残すことがあるため、胴体は中心線
+    // polyline、矢頭は billboard でも重ねて確実に可視化する。ポリゴンが
+    // 描けた環境でも同色で重なるだけなので視覚差は小さい
+    const centerlines = arrowCenterlinesLocal([pts], decor.repeated, decor.curved);
+    const endW = Math.max(decor.tailWidthPx || decor.widthPx || 2, 1);
+    const startW = Math.max(decor.startWidthPx || endW, 1);
+    for (const linePts0 of centerlines) {
+      // 矢頭部(head_length)はポリゴン/billboard が担当するため、
+      // 胴体中心線は先端手前で止める。QGIS は arrow_start_width→arrow_width
+      // へ連続テーパするので、ここでも短い区間へ分割して幅を遷移させる
+      const headLenM = Math.max(decor.headLenPx || 10, 1) * mpp;
+      let total = 0;
+      for (let i = 1; i < linePts0.length; i++) total += Math.hypot(linePts0[i][0] - linePts0[i - 1][0], linePts0[i][1] - linePts0[i - 1][1]);
+      const keepLen = Math.max(total - headLenM, total * 0.2);
+      const linePts = [linePts0[0]];
+      let acc = 0;
+      for (let i = 1; i < linePts0.length; i++) {
+        const a0 = linePts0[i - 1], b0 = linePts0[i];
+        const dl = Math.hypot(b0[0] - a0[0], b0[1] - a0[1]);
+        if (acc + dl >= keepLen && dl > 1e-9) {
+          const f = (keepLen - acc) / dl;
+          linePts.push([a0[0] + (b0[0] - a0[0]) * f, a0[1] + (b0[1] - a0[1]) * f]);
+          break;
+        }
+        linePts.push(b0); acc += dl;
+      }
+      const segN = 8;
+      for (let si = 0; si < segN; si++) {
+        const i0 = Math.floor(si * (linePts.length - 1) / segN);
+        const i1 = Math.max(Math.floor((si + 1) * (linePts.length - 1) / segN) + 1, i0 + 1);
+        const sub = linePts.slice(i0, Math.min(i1 + 1, linePts.length));
+        if (sub.length < 2) continue;
+        const cps = sub.map(([mx, my]) =>
+          Cesium.Cartesian3.fromRadians(c0.longitude + mx / kx, c0.latitude + my / ky, 0));
+        const wf = (si + 0.5) / segN;
+        addAux({
+          polyline: {
+            positions: cps,
+            width: new Cesium.ConstantProperty(startW + (endW - startW) * wf),
+            material: new Cesium.ColorMaterialProperty(toCesiumColor(mulAlpha(decor.color || [0, 0, 0, 1], opacity))),
+            clampToGround: new Cesium.ConstantProperty(clamp),
+            arcType: new Cesium.ConstantProperty(Cesium.ArcType.GEODESIC),
+          },
+        });
+      }
+      if (decor.headType !== 1) {
+        const a = linePts0[linePts0.length - 2], bpt = linePts0[linePts0.length - 1];
+        // 北基準方位。canvas の矢頭は上向きを 0 として描いてある
+        const az = Math.atan2(bpt[0] - a[0], bpt[1] - a[1]);
+        // qml-2d.js の HT は中心線から左右へのオフセット(半幅)なので、
+        // billboard 画像幅は head_thickness の2倍にする
+        decor._arrowHeadCanvas ||= arrowHeadCanvas(
+          (decor.headWidthPx || 8) * 2, decor.headLenPx || 10, mulAlpha(decor.color || [0,0,0,1], opacity));
+        // 画像中央を矢頭中心へ置くと先端が線端より半分だけはみ出す。
+        // 接線方向へ head_length/2 だけ戻し、三角の先端を線端に合わせる
+        const dl = Math.max(Math.hypot(bpt[0] - a[0], bpt[1] - a[1]), 1e-9);
+        const ux = (bpt[0] - a[0]) / dl, uy = (bpt[1] - a[1]) / dl;
+        const cmx = bpt[0] - ux * headLenM / 2, cmy = bpt[1] - uy * headLenM / 2;
+        addAux({
+          position: Cesium.Cartesian3.fromRadians(c0.longitude + cmx / kx, c0.latitude + cmy / ky, bpt[2] || 0),
+          billboard: {
+            image: decor._arrowHeadCanvas,
+            verticalOrigin: Cesium.VerticalOrigin.CENTER,
+            horizontalOrigin: Cesium.HorizontalOrigin.CENTER,
+            rotation: -az,
+          },
+        });
+      }
     }
   }
 }
@@ -1810,6 +2034,48 @@ export function installMapUnitScaler(scene, getSources) {
       const t = Cesium.JulianDate.now();
       for (const ds of getSources?.() || []) {
         for (const e of ds.entities?.values || []) {
+          // 画面 px 固定のポリゴンパターン: カメラ移動後の実 m/px で
+          // ImageMaterialProperty.repeat を再計算する(初期ロード時の
+          // 広域カメラで焼き込んだままにしない)
+          if (e._qmlCorridorEdge && e.polyline) {
+            try {
+              const ce = e._qmlCorridorEdge;
+              const ps = ce.positions || [];
+              const mp = ps.length ? (metersPerPixelAt(ps[Math.floor(ps.length / 2)]) || LABEL_M_PER_PX) : LABEL_M_PER_PX;
+              const half = Math.max(ce.widthPx * mp, 0.5) / 2;
+              const edge = ps.map((p, i) => {
+                const b = ps[Math.min(i + 1, ps.length - 1)];
+                const ca = Cesium.Cartographic.fromCartesian(p), cb = Cesium.Cartographic.fromCartesian(b);
+                const az = Math.atan2(cb.longitude - ca.longitude, cb.latitude - ca.latitude);
+                return offsetPos(p, az + Math.PI / 2, half * ce.side);
+              });
+              e.polyline.positions = new Cesium.ConstantProperty(edge);
+              scene.requestRender?.();
+            } catch (_) { /* corridor 縁更新失敗は次回へ */ }
+          }
+          if (e._qmlCorridorWidthPx && e.corridor?.positions) {
+            try {
+              const ps = e.corridor.positions.getValue?.(t) || [];
+              const mp = ps.length ? (metersPerPixelAt(ps[Math.floor(ps.length / 2)]) || LABEL_M_PER_PX) : LABEL_M_PER_PX;
+              const nw = Math.max(e._qmlCorridorWidthPx * mp, 0.5);
+              const curw = e.corridor.width?.getValue?.() ?? e.corridor.width;
+              if (!Number.isFinite(curw) || Math.abs(curw - nw) / Math.max(nw, 1) > 0.02) {
+                e.corridor.width = new Cesium.ConstantProperty(nw);
+                scene.requestRender?.();
+              }
+            } catch (_) { /* corridor 幅更新失敗は次回へ */ }
+          }
+          if (e._qmlFillTileMeters && e.polygon?.material) {
+            try {
+              const rep = computeFillRepeat(e, t, e._qmlFillTileMeters);
+              const cur = e.polygon.material.repeat?.getValue?.() || e.polygon.material.repeat;
+              if (!cur || Math.abs(cur.x - rep.x) / Math.max(rep.x, 1) > 0.02 ||
+                          Math.abs(cur.y - rep.y) / Math.max(rep.y, 1) > 0.02) {
+                e.polygon.material.repeat = new Cesium.ConstantProperty(rep);
+                scene.requestRender?.();
+              }
+            } catch (_) { /* repeat 更新失敗は次回へ */ }
+          }
           const mu = e._qmlMapUnits;
           if (!mu) continue;
           const pos = e.position?.getValue?.(t);
@@ -1857,6 +2123,28 @@ function outlinePositions(entity, time) {
 }
 
 // パターンタイルの実寸(概算)からポリゴンの bbox に対する repeat を計算する
+
+// ShapeburstFill 用: 地物 bbox の実寸アスペクト比(width/height)。
+// ImageMaterial repeat=1 はタイルを bbox へ伸ばすため、距離場生成時に
+// この比を渡して長方形の中央稜線を再現する
+function polygonEntityAspect(entity, time) {
+  try {
+    const h = entity.polygon?.hierarchy?.getValue?.(time);
+    const positions = h?.positions;
+    if (!positions?.length) return 1;
+    let minLon = Infinity, maxLon = -Infinity, minLat = Infinity, maxLat = -Infinity;
+    for (const p of positions) {
+      const c = Cesium.Cartographic.fromCartesian(p);
+      const lon = c.longitude * 180 / Math.PI, lat = c.latitude * 180 / Math.PI;
+      minLon = Math.min(minLon, lon); maxLon = Math.max(maxLon, lon);
+      minLat = Math.min(minLat, lat); maxLat = Math.max(maxLat, lat);
+    }
+    const w = (maxLon - minLon) * Math.cos((minLat + maxLat) / 2 * Math.PI / 180);
+    const hh = maxLat - minLat;
+    return (w > 0 && hh > 0) ? w / hh : 1;
+  } catch (_) { return 1; }
+}
+
 function computeFillRepeat(entity, time, tileMeters) {
   const def = new Cesium.Cartesian2(1, 1);
   if (!tileMeters || tileMeters <= 0) return def;
@@ -1867,18 +2155,30 @@ function computeFillRepeat(entity, time, tileMeters) {
     let minLon = Infinity, maxLon = -Infinity, minLat = Infinity, maxLat = -Infinity;
     for (const p of positions) {
       const c = Cesium.Cartographic.fromCartesian(p);
-      const lon = c.longitude, lat = c.latitude;
+      // Cartographic は radian。111320m/deg の係数と合わせるため degree へ直す
+      // (radian のままだと実寸幅が 1/57.3 に過小評価され、repeat が足りず
+      //  パターンタイルがポリゴン全体へ1枚引き伸ばされる)
+      const lon = c.longitude * 180 / Math.PI, lat = c.latitude * 180 / Math.PI;
       if (lon < minLon) minLon = lon;
       if (lon > maxLon) maxLon = lon;
       if (lat < minLat) minLat = lat;
       if (lat > maxLat) maxLat = lat;
     }
     const midLat = (minLat + maxLat) / 2;
-    const mPerDegX = 111320 * Math.cos(midLat);
+    const mPerDegX = 111320 * Math.cos(midLat * Math.PI / 180);
     const mPerDegY = 110540;
-    const wM = Math.max((maxLon - minLon) * mPerDegX, tileMeters);
-    const hM = Math.max((maxLat - minLat) * mPerDegY, tileMeters);
-    return new Cesium.Cartesian2(Math.max(wM / tileMeters, 1), Math.max(hM / tileMeters, 1));
+    // fillPartsToTile の tileMeters は基準縮尺(2.8m/px)換算。QGIS の
+    // パターン幅は画面 px 固定なので、現在カメラの実 m/px へ引き直す。
+    // これをしないと広域表示ほどタイル実寸が過小になり、円・ハッチが
+    // 細かい縞状につぶれる
+    let cx = 0, cy = 0, cz = 0;
+    for (const p of positions) { cx += p.x; cy += p.y; cz += p.z; }
+    const center = new Cesium.Cartesian3(cx / positions.length, cy / positions.length, cz / positions.length);
+    const mpp = metersPerPixelAt(center) || TRIM_PX_TO_M;
+    const effTileMeters = tileMeters * (mpp / TRIM_PX_TO_M);
+    const wM = Math.max((maxLon - minLon) * mPerDegX, effTileMeters);
+    const hM = Math.max((maxLat - minLat) * mPerDegY, effTileMeters);
+    return new Cesium.Cartesian2(Math.max(wM / effTileMeters, 1), Math.max(hM / effTileMeters, 1));
   } catch (e) {
     return def;
   }

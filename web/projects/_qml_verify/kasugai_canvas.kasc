@@ -1,37 +1,37 @@
 # Exported from QGIS geo_webview -> KASUGAI Canvas
 base: Google/Google Maps | https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z} | 出典：©Google
 cam:QGIS|35.696533|139.770315|h=6194|p=-90
-geojson: qmltest_ren_embedded | canvas_data/qmltest_ren_embedded.geojson | on | style=canvas_data/qmltest_ren_embedded.qml
-geojson: qmltest_ren_25d | canvas_data/qmltest_ren_25d.geojson | on | style=canvas_data/qmltest_ren_25d.qml
-geojson: qmltest_ren_merged | canvas_data/qmltest_ren_merged.geojson | on | style=canvas_data/qmltest_ren_merged.qml
-geojson: qmltest_ren_inverted | canvas_data/qmltest_ren_inverted.geojson | on | style=canvas_data/qmltest_ren_inverted.qml
-geojson: qmltest_ren_pointdisp | canvas_data/qmltest_ren_pointdisp.geojson | on | style=canvas_data/qmltest_ren_pointdisp.qml | cluster=on
-geojson: qmltest_ren_pointcluster | canvas_data/qmltest_ren_pointcluster.geojson | on | style=canvas_data/qmltest_ren_pointcluster.qml | cluster=on
-geojson: qmltest_ren_heatmap | canvas_data/qmltest_ren_heatmap.geojson | on | style=canvas_data/qmltest_ren_heatmap.qml | heat=on
-geojson: qmltest_ren_graduated | canvas_data/qmltest_ren_graduated.geojson | on | style=canvas_data/qmltest_ren_graduated.qml
-geojson: qmltest_GeomGen_fill | canvas_data/qmltest_GeomGen_fill.geojson | on | style=canvas_data/qmltest_GeomGen_fill.qml
-geojson: qmltest_SVGFill | canvas_data/qmltest_SVGFill.geojson | on | style=canvas_data/qmltest_SVGFill.qml
-geojson: qmltest_RasterFill | canvas_data/qmltest_RasterFill.geojson | on | style=canvas_data/qmltest_RasterFill.qml
-geojson: qmltest_RandomMarkerFill | canvas_data/qmltest_RandomMarkerFill.geojson | on | style=canvas_data/qmltest_RandomMarkerFill.qml
+geojson: qmltest_ren_embedded | canvas_data/qmltest_ren_embedded.geojson | off | style=canvas_data/qmltest_ren_embedded.qml
+geojson: qmltest_ren_25d | canvas_data/qmltest_ren_25d.geojson | off | style=canvas_data/qmltest_ren_25d.qml
+geojson: qmltest_ren_merged | canvas_data/qmltest_ren_merged.geojson | off | style=canvas_data/qmltest_ren_merged.qml
+geojson: qmltest_ren_inverted | canvas_data/qmltest_ren_inverted.geojson | off | style=canvas_data/qmltest_ren_inverted.qml
+geojson: qmltest_ren_pointdisp | canvas_data/qmltest_ren_pointdisp.geojson | off | style=canvas_data/qmltest_ren_pointdisp.qml | cluster=on
+geojson: qmltest_ren_pointcluster | canvas_data/qmltest_ren_pointcluster.geojson | off | style=canvas_data/qmltest_ren_pointcluster.qml | cluster=on
+geojson: qmltest_ren_heatmap | canvas_data/qmltest_ren_heatmap.geojson | off | style=canvas_data/qmltest_ren_heatmap.qml | heat=on
+geojson: qmltest_ren_graduated | canvas_data/qmltest_ren_graduated.geojson | off | style=canvas_data/qmltest_ren_graduated.qml
+geojson: qmltest_GeomGen_fill | canvas_data/qmltest_GeomGen_fill.geojson | off | style=canvas_data/qmltest_GeomGen_fill.qml
+geojson: qmltest_SVGFill | canvas_data/qmltest_SVGFill.geojson | off | style=canvas_data/qmltest_SVGFill.qml
+geojson: qmltest_RasterFill | canvas_data/qmltest_RasterFill.geojson | off | style=canvas_data/qmltest_RasterFill.qml
+geojson: qmltest_RandomMarkerFill | canvas_data/qmltest_RandomMarkerFill.geojson | off | style=canvas_data/qmltest_RandomMarkerFill.qml
 xyz: qmltest_PointPatternFill | canvas_data/qmltest_PointPatternFill_xyz/{z}/{x}/{y}.png | on | maxZoom=15 | minZoom=1 | bbox=139.700000,35.680000,139.990000,35.730000
 geojson: qmltest_PointPatternFill | canvas_data/qmltest_PointPatternFill.geojson | off | style=canvas_data/qmltest_PointPatternFill.qml
-geojson: qmltest_LinePatternFill | canvas_data/qmltest_LinePatternFill.geojson | on | style=canvas_data/qmltest_LinePatternFill.qml
-geojson: qmltest_ShapeburstFill | canvas_data/qmltest_ShapeburstFill.geojson | on | style=canvas_data/qmltest_ShapeburstFill.qml
+geojson: qmltest_LinePatternFill | canvas_data/qmltest_LinePatternFill.geojson | off | style=canvas_data/qmltest_LinePatternFill.qml
+geojson: qmltest_ShapeburstFill | canvas_data/qmltest_ShapeburstFill.geojson | off | style=canvas_data/qmltest_ShapeburstFill.qml
 xyz: qmltest_GradientFill | canvas_data/qmltest_GradientFill_xyz/{z}/{x}/{y}.png | on | maxZoom=15 | minZoom=1 | bbox=139.700000,35.680000,139.990000,35.730000
 geojson: qmltest_GradientFill | canvas_data/qmltest_GradientFill.geojson | off | style=canvas_data/qmltest_GradientFill.qml
-geojson: qmltest_CentroidFill | canvas_data/qmltest_CentroidFill.geojson | on | style=canvas_data/qmltest_CentroidFill.qml
+geojson: qmltest_CentroidFill | canvas_data/qmltest_CentroidFill.geojson | off | style=canvas_data/qmltest_CentroidFill.qml
 xyz: qmltest_GeomGen_line | canvas_data/qmltest_GeomGen_line_xyz/{z}/{x}/{y}.png | on | maxZoom=15 | minZoom=1 | bbox=139.700000,35.700000,139.980000,35.760000
 geojson: qmltest_GeomGen_line | canvas_data/qmltest_GeomGen_line.geojson | off | style=canvas_data/qmltest_GeomGen_line.qml
-geojson: qmltest_LinearReferencing | canvas_data/qmltest_LinearReferencing.geojson | on | style=canvas_data/qmltest_LinearReferencing.qml
-geojson: qmltest_MarkerLine | canvas_data/qmltest_MarkerLine.geojson | on | style=canvas_data/qmltest_MarkerLine.qml
-geojson: qmltest_RasterLine | canvas_data/qmltest_RasterLine.geojson | on | style=canvas_data/qmltest_RasterLine.qml
-geojson: qmltest_Lineburst | canvas_data/qmltest_Lineburst.geojson | on | style=canvas_data/qmltest_Lineburst.qml
-geojson: qmltest_InterpolatedLine | canvas_data/qmltest_InterpolatedLine.geojson | on | style=canvas_data/qmltest_InterpolatedLine.qml
-geojson: qmltest_FilledLine | canvas_data/qmltest_FilledLine.geojson | on | style=canvas_data/qmltest_FilledLine.qml
-geojson: qmltest_ArrowLine | canvas_data/qmltest_ArrowLine.geojson | on | style=canvas_data/qmltest_ArrowLine.qml
-geojson: qmltest_GeomGen_marker | canvas_data/qmltest_GeomGen_marker.geojson | on | style=canvas_data/qmltest_GeomGen_marker.qml
-geojson: qmltest_MaskMarker | canvas_data/qmltest_MaskMarker.geojson | on | style=canvas_data/qmltest_MaskMarker.qml
-geojson: qmltest_VectorField | canvas_data/qmltest_VectorField.geojson | on | style=canvas_data/qmltest_VectorField.qml
-geojson: qmltest_RasterMarker | canvas_data/qmltest_RasterMarker.geojson | on | style=canvas_data/qmltest_RasterMarker.qml
-geojson: qmltest_FilledMarker | canvas_data/qmltest_FilledMarker.geojson | on | style=canvas_data/qmltest_FilledMarker.qml
-geojson: qmltest_AnimatedMarker | canvas_data/qmltest_AnimatedMarker.geojson | on | style=canvas_data/qmltest_AnimatedMarker.qml
+geojson: qmltest_LinearReferencing | canvas_data/qmltest_LinearReferencing.geojson | off | style=canvas_data/qmltest_LinearReferencing.qml
+geojson: qmltest_MarkerLine | canvas_data/qmltest_MarkerLine.geojson | off | style=canvas_data/qmltest_MarkerLine.qml
+geojson: qmltest_RasterLine | canvas_data/qmltest_RasterLine.geojson | off | style=canvas_data/qmltest_RasterLine.qml
+geojson: qmltest_Lineburst | canvas_data/qmltest_Lineburst.geojson | off | style=canvas_data/qmltest_Lineburst.qml
+geojson: qmltest_InterpolatedLine | canvas_data/qmltest_InterpolatedLine.geojson | off | style=canvas_data/qmltest_InterpolatedLine.qml
+geojson: qmltest_FilledLine | canvas_data/qmltest_FilledLine.geojson | off | style=canvas_data/qmltest_FilledLine.qml
+geojson: qmltest_ArrowLine | canvas_data/qmltest_ArrowLine.geojson | off | style=canvas_data/qmltest_ArrowLine.qml
+geojson: qmltest_GeomGen_marker | canvas_data/qmltest_GeomGen_marker.geojson | off | style=canvas_data/qmltest_GeomGen_marker.qml
+geojson: qmltest_MaskMarker | canvas_data/qmltest_MaskMarker.geojson | off | style=canvas_data/qmltest_MaskMarker.qml
+geojson: qmltest_VectorField | canvas_data/qmltest_VectorField.geojson | off | style=canvas_data/qmltest_VectorField.qml
+geojson: qmltest_RasterMarker | canvas_data/qmltest_RasterMarker.geojson | off | style=canvas_data/qmltest_RasterMarker.qml
+geojson: qmltest_FilledMarker | canvas_data/qmltest_FilledMarker.geojson | off | style=canvas_data/qmltest_FilledMarker.qml
+geojson: qmltest_AnimatedMarker | canvas_data/qmltest_AnimatedMarker.geojson | off | style=canvas_data/qmltest_AnimatedMarker.qml
