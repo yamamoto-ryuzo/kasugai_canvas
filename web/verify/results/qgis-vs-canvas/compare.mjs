@@ -16,7 +16,10 @@ const WAIT_LAYER = process.argv[5] || "qmltest_RandomMarkerFill";
 const SOLO_LIST = (process.argv[6] || "").split(",").map(s => s.trim()).filter(Boolean);
 // NOBASE=1: solo 撮影中はベースマップ(index 0 とタグ無し imagery)を隠し、
 // QGIS と同じ白背景条件でレンダリング比較する(heatmap 等の淡い描画用)
-const NOBASE = process.env.NOBASE === "1";
+// 既定で有効(QGIS 白背景条件に合わせる)。OL ではベースマップ表示中に
+// CanvasPattern 塗りがビューポート全体へ染み出す compositing 問題があり、
+// 比較用途ではベースマップを隠すのが正しい。NOBASE=0 で従来動作へ戻せる
+const NOBASE = process.env.NOBASE !== "0";
 // SKIPQGIS=1: QGIS 側の表示切替/撮影を省略し、済みの cesium 用 QGIS 画像を
 // エンジン別名へ複製する。QGIS 画像はエンジン非依存なので複数エンジンを
 // 並行検証するときの競合を避けられる
@@ -413,6 +416,21 @@ async function canvasVisible(only /* ""=all */) {
           if (want && ok !== "TIMEOUT") out.push(l.title);
         } catch (_) {}
       }
+      // QGIS 参照タイル(canvas_data/<title>_xyz)は比較用の焼き込み画像で
+      // ベクター描画ではない。solo 時にアプリ API 経由で隠しきれず残ると
+      // タイル内のドット等が画面全体へ「染み出す」ため、OL ネイティブ層を
+      // 直接非表示にする(API の rebuild 連鎖で復活することがあるため最後に強制)
+      try {
+        if (only && window.kascMap && typeof window.kascMap.getLayers === "function") {
+          window.kascMap.getLayers().forEach(ly => {
+            const urls = (ly.getSource && ly.getSource() && ly.getSource().getUrls && ly.getSource().getUrls()) || [];
+            if (urls.some(u => /canvas_data\/.+_xyz\//.test(u))) {
+              try { ly.setVisible(false); } catch (_) {}
+            }
+          });
+          if (window.kascMap.render) window.kascMap.render();
+        }
+      } catch (_) {}
       return out;
     }
     const cbs = [...document.querySelectorAll('#layer-list input[type="checkbox"]')];
