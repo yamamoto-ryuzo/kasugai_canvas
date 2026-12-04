@@ -113,6 +113,8 @@ async function navaraSsBadge(sym, color, size) {
   return { url: cv.toDataURL(), h: d };
 }
 
+const rgbOnly = css => String(css).replace(/^rgba\((\d+),(\d+),(\d+),[^)]*\)$/, "rgb($1,$2,$3)");
+const navColor = css => new Color().setStyle(rgbOnly(css));
 const css2hex = (css, fallback = 0x2c5ea8) => {
   try { const c = css2hex._c ||= document.createElement("canvas").getContext("2d"); c.fillStyle = "#000"; c.fillStyle = String(css); const v = c.fillStyle; return v.startsWith("#") ? parseInt(v.slice(1), 16) : fallback; } catch (_) { return fallback; }
 };
@@ -1605,15 +1607,22 @@ async function addKascLayer(item, baseUrl) {
       }
     }
     const desc = { type: "vector", source: src,
-      polygon: { color: css2hex(fillCss || "#3d7dd9"), clampToGround: extrudeH <= 0, opacity: polyFillO, transparent: polyFillO < 1,
+      // QML レイヤ(compiled)では地物別 FeatureEvaluator が色・不透明度・表示を
+      // 完全に制御する(塗り無しは v.opacity=0 / v.show=false)。このとき
+      // マテリアル側を opacity:0 にすると clampToGround のタイル焼き込み
+      // パイプラインごと塗りが出なくなるため(実機確認)、評価器が効くレイヤでは
+      // マテリアル不透明度は中立の 1 に固定する。evaluator は solid の α を
+      // 地物別 opacity へ明示するので見た目は変わらない
+      polygon: { color: css2hex(fillCss || "#3d7dd9"), clampToGround: extrudeH <= 0,
+        opacity: item._qml ? 1 : polyFillO, transparent: item._qml ? true : polyFillO < 1,
         ...(extrudeH > 0 ? { extrudedHeight: extrudeH } : {}) },
-      polyline: { color: css2hex(strokeCss || "#2c5ea8"), width: polyWidth, clampToGround: true, opacity: polyLineO, transparent: polyLineO < 1, geometryTypes: ["line", "polygon"],
+      polyline: { color: css2hex(strokeCss || "#2c5ea8"), width: polyWidth, clampToGround: true, opacity: item._qml ? 1 : polyLineO, transparent: item._qml ? true : polyLineO < 1, geometryTypes: ["line", "polygon"],
         ...(lineCap ? { cap: lineCap } : {}),
         ...(lineDash?.length ? { dashArray: Float32Array.from(lineDash.map(d => d / polyWidth)) } : {}) },
       // QML マーカーがある場合は billboard(canvas 画像)で描き、point は
       // 付けない(二重描画防止)。マーカー無しは従来どおりの点マテリアル
       ...(billboardMat ? { billboard: billboardMat }
-        : { point: { color: css2hex(markerCss || "#d94f3d"), clampToGround: true, opacity: pointO, transparent: pointO < 1 } }),
+        : { point: { color: css2hex(markerCss || "#d94f3d"), clampToGround: true, opacity: item._qml ? 1 : pointO, transparent: item._qml ? true : pointO < 1 } }),
       ...(textMat ? { text: textMat } : {}) };
     const layer = view.addLayer(desc);
     // QML の地物別スタイル・ラベルは FeatureEvaluator で焼き込む。
@@ -1642,7 +1651,7 @@ async function addKascLayer(item, baseUrl) {
               if (gt === "text") {
                 v.text = String(props.__kasc_lrt); v.show = true;
                 if (props.__kasc_lrs) v.size = props.__kasc_lrs;
-                if (props.__kasc_lrc) v.color = new Color().setStyle(props.__kasc_lrc);
+                if (props.__kasc_lrc) v.color = navColor(props.__kasc_lrc);
                 if (props.__kasc_lrr) v.rotation = props.__kasc_lrr;
               } else if (props.__kasc_lrm && billboardMat) {
                 v.image = props.__kasc_lrm;
@@ -1670,10 +1679,10 @@ async function addKascLayer(item, baseUrl) {
                 // 地物別ラベル詳細(ルール別に色・ハロー・配置が変わるケース)。
                 // outlineWidth は 1/64 em 単位(px*64/sizePx)
                 const fs = Math.max(s.sizePx || 12, 1);
-                if (s.fill) { v.color = new Color().setStyle(rgbaToCss(s.fill));
+                if (s.fill) { v.color = navColor(rgbaToCss(s.fill));
                   if (s.fill[3] != null && s.fill[3] < 1) v.opacity = s.fill[3]; }
                 if (s.halo) {
-                  if (s.halo.color) v.outlineColor = new Color().setStyle(rgbaToCss(s.halo.color));
+                  if (s.halo.color) v.outlineColor = navColor(rgbaToCss(s.halo.color));
                   v.outlineWidth = Math.max((s.halo.widthPx || 0) * 64 / fs, 0);
                   if (s.halo.color?.[3] != null && s.halo.color[3] < 1) v.outlineOpacity = s.halo.color[3];
                 }
@@ -1706,7 +1715,7 @@ async function addKascLayer(item, baseUrl) {
                 solid = [0, 1, 2, 3].map(i => ((g1[i] ?? 1) + (g2[i] ?? 1)) / 2);
               }
               if (solid) {
-                v.color = new Color().setStyle(rgbaToCss(solid));
+                v.color = navColor(rgbaToCss(solid));
                 // α 未指定(不透明)でもレイヤ既定 0.4 が残らないよう
                 // solid ありでは必ず α を明示する
                 v.opacity = (solid.length > 3) ? solid[3] : 1;
@@ -1734,10 +1743,10 @@ async function addKascLayer(item, baseUrl) {
               } else if (Number.isFinite(iseg) && spec.line?.decor?.kind === "interpolated") {
                 // InterpolatedLine セグメント: 弧長比率で色・幅を補間
                 const ss = interpolatedSegmentStyle(spec.line.decor, iseg);
-                v.color = new Color().setStyle(ss.color);
+                v.color = navColor(ss.color);
                 v.width = ss.width;
               } else if (strokeSrc) {
-                v.color = new Color().setStyle(rgbaToCss(strokeSrc.color));
+                v.color = navColor(rgbaToCss(strokeSrc.color));
                 // MapUnit 線幅は specToStyle 経由で現縮尺→px 換算(mus クランプ込み)
                 const sPx = specToStyle(spec)?.strokeWidth;
                 const wPx = sPx ?? strokeSrc.widthPx;
@@ -1757,7 +1766,7 @@ async function addKascLayer(item, baseUrl) {
               if (mi) { v.image = mi.url; v.size = Math.max(mi.h, 1); }
               else {
                 const mk = spec.markers?.[0];
-                if (mk?.fill) v.color = new Color().setStyle(rgbaToCss(mk.fill));
+                if (mk?.fill) v.color = navColor(rgbaToCss(mk.fill));
               }
             }
             return v;

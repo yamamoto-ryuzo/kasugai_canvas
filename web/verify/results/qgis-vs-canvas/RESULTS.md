@@ -823,3 +823,46 @@ ren_25d 修正後の回帰確認として、31層×6エンジン=186ケースを
 3. ArrowLine の太さ変化帯(Navara は線近似のまま)
 4. PointPatternFill タイル継ぎ目の小さな破片
 5. Raster/SVG/Shapeburst 等 texture 系の単純フォールバック
+
+
+## 2026-12-05 追加: Navara 平面ポリゴン塗りの根本原因を修正(vendor 制約ではなかった)
+
+### 結論
+
+長く「Navara エンジン(vendor)の制約」と記録していた平面ポリゴン塗りの不描画は、
+**Canvas 側(app.js)のバグ**だった。最小再現テストで Navara 0.3.1 の clampToGround
+ポリゴン塗り(タイル焼き込み)は不透過・半透過・extrudedHeight 付き・FeatureEvaluator
+付きのいずれでも正常に描画されることを確認し、切り分けで原因を特定した。
+
+### 原因
+
+QML レイヤではレイヤレベルの塗りスタイルが無い場合に `qmlNoFill` が立ち、
+ポリゴンマテリアルが `opacity: 0` で構築されていた。地物別 FeatureEvaluator が
+`solid` 塗りの色と不透明度を返しても、**マテリアルレベルの opacity 0 は
+タイル焼き込みパイプライン全体を無効化**するため、焼き込み経路の塗りが
+一切出なかった(輪郭線は polyline メッシュで別経路のため見えていた)。
+
+### 修正(web/navara/app.js)
+
+- QML レイヤ(`item._qml` あり)では polygon/polyline/point マテリアルの
+  不透明度を中立の 1 に固定。地物別の色・不透明度・表示/非表示は従来どおり
+  FeatureEvaluator が完全に制御する(塗り無しは v.opacity=0 または v.show=false)
+- `new Color().setStyle(rgba(...))` の α 警告ノイズを抑制する `navColor` ヘルパを追加
+  (α は地物別 opacity で別途渡すため色文字列は rgb へ落とす)
+
+### 実機検証(修正後)
+
+| 層 | 結果 |
+|---|---|
+| GeomGen_fill | 橙色半透明バッファ塗りが焼き込み表示 ✓ |
+| GradientFill | 青→白グラデーションモザイク表示 ✓ |
+| PointPatternFill | 規則ドット充填 ✓ |
+| ShapeburstFill | 赤→肌色グラデーション近似で表示 ✓ |
+| LinePatternFill | パターン代表色の単色塗りで表示(ハッチ線は未再現) |
+| CentroidFill | 重心の星マーカー表示 ✓ |
+| ren_25d | 回帰無し(橙屋根+暗い壁の押出し建物) ✓ |
+| qml-44 | 18/18 PASS(他エンジン回帰無し) |
+
+「Navara は平面ポリゴン塗りが描画できない(vendor 要因)」という従来の記述は撤回。
+残る差異は LinePatternFill/RasterFill 等のパターン内容の近似度合いであり、
+塗りの有無の問題ではなくなった。
