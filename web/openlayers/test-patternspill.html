@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>html,body,#map{margin:0;height:100%;width:100%}</style>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ol@10.11.0/ol.css">
+</head><body><div id="map"></div>
+<script type="importmap">
+{"imports":{"rbush":"https://cdn.jsdelivr.net/npm/rbush@4.0.1/+esm","earcut":"https://cdn.jsdelivr.net/npm/earcut@3.2.4/+esm","pbf":"https://cdn.jsdelivr.net/npm/pbf@5.1.2/+esm"}}
+</script>
+<script type="module">
+import Map from "https://cdn.jsdelivr.net/npm/ol@10.11.0/Map.js";
+import View from "https://cdn.jsdelivr.net/npm/ol@10.11.0/View.js";
+import TileLayer from "https://cdn.jsdelivr.net/npm/ol@10.11.0/layer/Tile.js";
+import VectorLayer from "https://cdn.jsdelivr.net/npm/ol@10.11.0/layer/Vector.js";
+import XYZ from "https://cdn.jsdelivr.net/npm/ol@10.11.0/source/XYZ.js";
+import VectorSource from "https://cdn.jsdelivr.net/npm/ol@10.11.0/source/Vector.js";
+import Feature from "https://cdn.jsdelivr.net/npm/ol@10.11.0/Feature.js";
+import Polygon from "https://cdn.jsdelivr.net/npm/ol@10.11.0/geom/Polygon.js";
+import { fromLonLat } from "https://cdn.jsdelivr.net/npm/ol@10.11.0/proj.js";
+import Fill from "https://cdn.jsdelivr.net/npm/ol@10.11.0/style/Fill.js";
+import Style from "https://cdn.jsdelivr.net/npm/ol@10.11.0/style/Style.js";
+
+// ドットパターンタイル(40px間隔相当)
+const tc = document.createElement("canvas");
+tc.width = tc.height = 40;
+const cx = tc.getContext("2d");
+cx.fillStyle = "#7a1fa2";
+cx.beginPath(); cx.arc(10, 10, 4, 0, Math.PI * 2); cx.fill();
+cx.beginPath(); cx.arc(30, 30, 4, 0, Math.PI * 2); cx.fill();
+const pat = document.createElement("canvas").getContext("2d").createPattern(tc, "repeat");
+
+const mkRect = (cx0, cy0, w, h) => {
+  const c = [[cx0, cy0], [cx0 + w, cy0], [cx0 + w, cy0 + h], [cx0, cy0 + h], [cx0, cy0]].map(p => fromLonLat(p));
+  return new Feature({ geometry: new Polygon([c]) });
+};
+const feats = [
+  mkRect(139.74, 35.69, 0.03, 0.02),
+  mkRect(139.80, 35.69, 0.03, 0.02),
+  mkRect(139.86, 35.69, 0.03, 0.02),
+  mkRect(139.92, 35.69, 0.03, 0.02),
+];
+window.__base = new TileLayer({ source: new XYZ({ url: "https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}", crossOrigin: "anonymous" }), zIndex: 0 });
+const rm = new URLSearchParams(location.search).get("rm") || undefined;
+const vec = new VectorLayer({
+  source: new VectorSource({ features: feats }),
+  style: new Style({ fill: new Fill({ color: pat }) }),
+  zIndex: 2,
+  ...(rm ? { renderMode: rm } : {}),
+});
+window.__map = new Map({
+  target: "map",
+  layers: [window.__base, vec],
+  view: new View({ center: fromLonLat([139.83, 35.705]), zoom: 12.88 }),
+});
+</script></body></html>

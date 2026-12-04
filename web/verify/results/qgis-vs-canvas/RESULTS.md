@@ -897,3 +897,54 @@ QML レイヤではレイヤレベルの塗りスタイルが無い場合に `qm
 4. ArrowLine 太さ変化帯(Navara は線近似)
 5. ShapeburstFill の真の放射シェーディング(2D エンジン)
 6. Raster/SVG/texture 系の近似差
+
+## OL compositing 染み出し — 全調査記録(2025-02 詳細版・次セッション引継ぎ)
+
+### 確定済み事実(すべて実機定量検証済み)
+
+1. **stock OL 10.11.0 単体で最小再現成功**: `web/openlayers/test-patternspill.html`
+   (importmap 必須)。XYZ ベースマップ+VectorLayer+`Fill({color: CanvasPattern})` の
+   30行コードで、ベースマップ ON=染み出し(100/100/100)/OFF=正常クリップ(0/15/0)。
+   **アプリのコードは無実。OL/プラットフォーム側の描画問題**
+2. 静的初期描画(アニメーション無し)で既に発生 → stale transform/アニメーション説は否定
+3. 整数ズームでも発生(むしろ悪化 100/100/99) → 小数ズーム説も否定
+4. view 微小変更での強制再描画では直らない(決定的に誤った出力)
+5. xyz 参照タイル説は完全否定: 染み出し状態で vis:false・ネットワーク要求ゼロ・
+   レイヤ完全除去しても染み出し持続。ベクトル全非表示でも出る(別経路ではない)
+6. z:0 ベースマップ TileLayer の表示/非表示だけで ON/OFF が切り替わる(再描画が
+   走っても直らず、ベースマップ有無に決定的に依存)
+7. ドットは単一 composite canvas ビットマップ内に焼かれている(toDataURL 確認)
+8. ベクター層のソースは 4 ポリゴンのみ・点地物なし。塗りは `Fill({color: pattern})`
+   経路(qml-2d.js:1802)。カスタム renderer(gradient 用)は PointPatternFill では不発
+9. `renderMode: "image"/"vector"` 両方で染み出し → renderMode 変更は回避策にならない
+
+### 未解明の核心
+
+`ctx.fill()` はパス外を塗らないはずなのにポリゴン外にドットが出る機構が不明。
+染み出しドット間隔 ≈43px vs 正常クリップ時 ≈49px で**出所が異なる可能性**を示唆
+(ただし計測は粗い)。min-on.png ではドットが矩形帯の周辺に密・画面端は疎という分布。
+
+### 実装済みの回避策候補(未実装・最有力)
+
+**実地物生成経路への切替**: `qmlExpandGeneratedFeatures` の pointPattern 生成は
+`pointInPolygonGeom` でポリゴン内クリップ済み(qml-2d.js:736-764、Navara で実績)。
+OL で `pointPattern: true` にすれば CanvasPattern を避けられるが、**元ポリゴンの
+spec に pointPattern fillParts が残るため二重描画+染み出しが残る点に注意**。
+生成時に元 spec の pointPattern 部分を除去する処理が必要。生成点は 1 地物あたり
+最大1000点の上限あり。spacing は metersPerPx 依存なので OL ではズーム連動の
+再生成または固定 mpp の選択が要検討。
+
+### プローブ資産(.testtmp/)
+
+probe-minimal.mjs/rm.mjs/net.mjs/remove.mjs/resurrect.mjs/bitmap.mjs/dom.mjs/z0.mjs
+tileoff.mjs/empty.mjs/intz.mjs/nudge.mjs/feats.mjs — すべて再現確認済みの判別実験群
+
+### 残課題(更新)
+
+1. ~~Navara 平面ポリゴン塗り~~ — 解決(a0cb57b)
+2. ~~PointPatternFill 継ぎ目~~ — 解決(3dd7c02 ハーネス NOBASE 既定化)
+3. **OL CanvasPattern 染み出し** — stock OL 再現確認済み・機構未解明・
+   回避策は上記「実地物生成経路」が最有力(次セッションの最優先案件)
+4. ArrowLine 太さ変化帯(Navara は線近似)
+5. ShapeburstFill の真の放射シェーディング(2D エンジン)
+6. Raster/SVG/texture 系の近似差
