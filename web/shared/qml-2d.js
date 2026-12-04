@@ -292,9 +292,19 @@ export function specToStyle(spec) {
     const px = metersToPx(spec.line.offsetMeters, spec.line.offsetMus);
     if (px != null) lineOffsetPx = px;
   }
+  // FilledLine 近似: corridor 塗りを持たない 2D エンジンでは、細い輪郭線で
+  // なく塗り色の太線(widthPx 幅)へ置き換える。Cesium は CorridorGraphics
+  // ネイティブ描画のためこの fallback を通らない
+  let strokeColor = strokeSrc?.color || null;
+  const flDecor = spec.line?.decor?.kind === "filledline" ? spec.line.decor : null;
+  const flSolid = flDecor?.fillParts?.find(pt => pt?.solid)?.solid;
+  if (flDecor && flSolid) {
+    strokeColor = flSolid;
+    if (flDecor.widthPx && !Number.isFinite(strokeSrc?.widthMeters)) strokeWidth = flDecor.widthPx;
+  }
   return {
     fill: fillColorOf(spec),
-    stroke: strokeSrc ? rgbaToCss(strokeSrc.color) : null,
+    stroke: strokeSrc ? rgbaToCss(strokeColor) : null,
     strokeWidth,
     dash: strokeSrc?.dash || null,
     dashOffsetPx: strokeSrc?.dashOffsetPx || 0,
