@@ -14,7 +14,7 @@ function lineDevPx(px) {
   if (!Number.isFinite(n) || n <= 0) return n;
   return n * (window.__displaySizeScale || DISPLAY_SIZE_SCALE);
 }
-import { trimCoordsPlanar, TRIM_PX_TO_M, arrowLinePolygonRings, geomInteriorPointGeo } from "../shared/qml-2d.js";
+import { trimCoordsPlanar, TRIM_PX_TO_M, arrowLinePolygonRings, geomInteriorPointGeo, qgisRandomPointsInPolygonGeom, randomFillDensityCount } from "../shared/qml-2d.js";
 
 const Cesium = window.Cesium;
 
@@ -653,47 +653,34 @@ function _applyQmlStyleToDataSourceInner(ds, style, { clamp = false, clampRef = 
         const pp = fp?.pointPattern;
         if (!pp?.random || !pp.markers?.length) continue;
         try {
-          const h = entity.polygon?.hierarchy?.getValue?.(t);
-          const pos = h?.positions;
-          if (!pos?.length) continue;
-          const ring = pos.map(p => {
-            const c = Cesium.Cartographic.fromCartesian(p);
-            return { x: c.longitude, y: c.latitude };
-          });
-          const minX = Math.min(...ring.map(p => p.x)), maxX = Math.max(...ring.map(p => p.x));
-          const minY = Math.min(...ring.map(p => p.y)), maxY = Math.max(...ring.map(p => p.y));
+          const gj = entityGeoJsonGeom(entity, t);
+          if (!gj) continue;
+          const ptsFlat = [];
+          const walkCoords = v => {
+            if (!Array.isArray(v)) return;
+            if (typeof v[0] === "number" && typeof v[1] === "number") ptsFlat.push(v);
+            else for (const q of v) walkCoords(q);
+          };
+          walkCoords(gj.coordinates);
+          if (!ptsFlat.length) continue;
+          const xs = ptsFlat.map(p => p[0]), ys = ptsFlat.map(p => p[1]);
+          const minX = Math.min(...xs), maxX = Math.max(...xs);
+          const minY = Math.min(...ys), maxY = Math.max(...ys);
           let count = Math.max(Math.round(pp.count || 0), 0);
           if (!count) {
             const center = centroidOf(entity);
-            const cc = center ? Cesium.Cartographic.fromCartesian(center) : { latitude: (minY + maxY) / 2 };
-            const widthM = Math.max((maxX - minX) * 6378137 * Math.cos(cc.latitude), 0);
-            const heightM = Math.max((maxY - minY) * 6378137, 0);
             const mpp = center ? (metersPerPixelAt(center) || TRIM_PX_TO_M) : TRIM_PX_TO_M;
-            const bboxAreaPx = (widthM / mpp) * (heightM / mpp);
             const densPx = Math.max(pp.spacingX * pp.spacingY, 1);
-            count = Math.max(Math.round(bboxAreaPx * 0.65 / densPx), 1);
+            count = randomFillDensityCount(gj, mpp, densPx);
           }
           count = Math.min(count, 400);
           if (!count) continue;
-          let state = (Number(pp.seed) || 0) >>> 0;
-          for (const ch of String(entity.id || "")) state = ((state * 33) + ch.charCodeAt(0)) >>> 0;
-          state = (state + count * 131 + 1013904223) >>> 0;
-          const rnd = () => {
-            state = (state * 1664525 + 1013904223) >>> 0;
-            return state / 4294967296;
-          };
           const canvas = markerLayersToCanvas(pp.markers);
-          const fallback = pointInsidePolygon(entity, t, centroidOf(entity));
-          for (let pi = 0; pi < count; pi++) {
-            let xy = null;
-            for (let tries = 0; tries < 160 && !xy; tries++) {
-              const p = { x: minX + rnd() * Math.max(maxX - minX, 1e-12),
-                y: minY + rnd() * Math.max(maxY - minY, 1e-12) };
-              if (pointInRing(p, ring)) xy = p;
-            }
-            const pos1 = xy ? Cesium.Cartesian3.fromRadians(xy.x, xy.y) : fallback;
-            if (!pos1) continue;
-            addAux({ position: pos1, billboard: {
+          // QGIS は geom.randomPointsInPolygon(count, seed) を各地物へ独立に
+          // 適用する。entity.id を seed に混ぜると合同ポリゴンで配置が崩れるため
+          // 2D エンジンと同じ三角形面積重み付き mt19937 実装を使う
+          for (const pt of qgisRandomPointsInPolygonGeom(gj, count, Number(pp.seed) || 0)) {
+            addAux({ position: Cesium.Cartesian3.fromDegrees(pt[0], pt[1]), billboard: {
               image: canvas,
               verticalOrigin: Cesium.VerticalOrigin.CENTER,
               horizontalOrigin: Cesium.HorizontalOrigin.CENTER,

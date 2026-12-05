@@ -40,7 +40,7 @@ LinearReferencing 回帰は解消、ren_25d は全エンジン対応済み(後�
 | レイヤー | 判定 | 最新の状態 |
 |---|---|---|
 | AnimatedMarker | 許容近似 | 位置一致。双方フォールバックで色のみ差(QGIS=赤系/Canvas=青系) |
-| ArrowLine | 許容近似 | Cesium/OL は連続円弧+矢じりで弧形状を再現。太さ変化帯は未再現 |
+| ArrowLine | 一致 | 太さ変化帯ポリゴンは arrowLinePolygonRings で全エンジン描画済み(2026-12-05 再検証で確認。課題6完了)。胴体/矢頭幅とも仕様値と一致。残差は矢頭肩の鋭鋭度(課題23) |
 | CentroidFill | 許容近似 | 色・点数一致。面積重心へ修正済みだが非対称形状での追加検証は未実施 |
 | FilledLine | 一致 | Cesium=CorridorGraphics(既存)、OL/Leaflet/MapLibre は corridor ポリゴン生成で塗り+輪郭を再現(2026-12-05 後半)。帯幅は QGIS 走査幅 20-22px に対し Canvas 各エンジン 22-29px(射影変換差込みだがほぼ一致)。暗緑輪郭・bevel join・塗り色すべて描画。zoom 変更後も画面 px 幅固定を確認。GSI/Navara は従来の塗り色太線近似のまま |
 | FilledMarker | 一致 | |
@@ -198,7 +198,7 @@ LinearReferencing 回帰は解消、ren_25d は全エンジン対応済み(後�
 |---|---|---|
 | 21 | **LinePatternFill の gsimaps/navara 実装** | cesium/maplibre/openlayers/leaflet は斜線ハッチ化済み。gsimaps/navara は共有タイル経路を使わず代表色の単色塗り(課題4から分離) |
 | 5 | **RandomMarkerFill の密度・サイズ** | 規則グリッド+大きめ四角。ランダム配置(seed 決定論)は Cesium のみ |
-| 6 | **ArrowLine の太さ変化帯** | 弧+矢じり線は再現済みだが帯ポリゴン本体は未描画(Navara は凹ポリゴンをドレープへ安定焼込みできないエンジン都合) |
+| 23 | **ArrowLine 矢頭の肩(barb)形状の鮮鋭度** | 帯ポリゴン本体は解決済(課題6)。QGIS は矢頭基部の凹ノッチ肩が鋭いが、Canvas は曲線矢印で肩が弧に溶け涙滴状に見える。幅の絶対値は一致(2026-12-05 課題6検証で分離) |
 | 7 | **ShapeburstFill の真の放射シェーディング** | 全エンジン線形/縞状グラデーション近似 |
 | 8 | **ren_pointcluster centerSymbol**(2D エンジン) | Cesium のみ QML バッジ。2D は既定色バッジ、OL はバッジ位置破綻の報告あり |
 | 9 | **pointDisplacement ズーム連動** | グルーピング/リング半径がロード時縮尺で固定(QGIS はズーム毎に再計算) |
@@ -1211,3 +1211,34 @@ tileoff.mjs/empty.mjs/intz.mjs/nudge.mjs/feats.mjs — すべて再現確認済�
 4. ArrowLine 太さ変化帯(Navara は線近似)
 5. ShapeburstFill の真の放射シェーディング(2D エンジン)
 6. Raster/SVG/texture 系の近似差
+
+## 2026-12-05 追記: 課題6 ArrowLine 太さ変化帯の再検証(実装済み判明・完了)
+
+課題6「帯ポリゴン本体は未描画」は陳腐化した記述だった。`arrowLinePolygonRings`
+(web/shared/qml-2d.js、QGIS C++ straightArrow/curvedArrow 移植)が 2026-11-24 時点で
+実装済みで、以下の経路で全エンジンへ消費されている:
+
+- Cesium: polygon(perPositionHeight)+テーパ中心線8分割 polyline+矢頭 billboard の
+  三重描画(細い湾曲 polygon の塗り残し保険。同色なので重なっても視覚差小)
+- OpenLayers: decorToOlStyles が MultiPolygon fill で描画(フォールバック線なし・
+  ポリゴンのみなので帯描画の直接的な証拠になる)
+- Leaflet/MapLibre: qmlExpandGeneratedFeatures の decor 展開で生成ポリゴン地物化
+- Navara: ear clipping 三角形分割経路あり(今回はハーネス課題19で未再検証)
+
+`bufferPolylinePlanar`(課題2)の再利用は検討し不採用: 等幅バッファ生成であり、
+ArrowLine の円弧半径方向へ連続テーパする帯は spiral 生成の方が QGIS 仕様へ忠実。
+
+### 計測(fixture: start_width 0.7mm/arrow_width 1.5mm/head_length 3mm/head_thickness 2mm、
+### is_curved=1/is_repeated=1。物理 dpi 81.6≈3.2px/mm で期待値 尾2.2/胴4.8/頭12.8px)
+
+`SKIPQGIS=1 NOBASE=1 CANVAS_PORT=8520 node compare.mjs <engine> 139.70,35.68,139.99,35.73
+_qml_verify qmltest_ArrowLine qmltest_ArrowLine` を cesium/openlayers/leaflet/maplibre
+で撮影(全 DONE)。水平走査の青 run 計測:
+
+- 胴体幅(下降部): QGIS 4-6px / cesium 4-7px / OL 5-6px / leaflet 4-7px — 尾側は双方 3-4px
+- 矢頭基部の最大幅: QGIS 11-12px / cesium 13-14px / OL 14-15px / leaflet 14px
+- 残差は物理 dpi 81.6 vs CSS 96dpi の環境差(1.18倍)の範囲で、幅の解釈バグではない
+
+テーパ方向(尾=細→頭=太)・弧形状・矢印の向きは全エンジン QGIS 参照と一致。
+残る差異: 矢頭肩(barb)の凹ノッチが Canvas では弧に溶けて涙滴状に見える
+(幅の絶対値は合っている)。課題23として分離。回帰 verify.mjs 18/18 PASS。

@@ -592,10 +592,223 @@ export function linRefSamplesPlanar(coordsList, interval, { skipMultiples = 0, s
   return out;
 }
 
-// GeoJSON(4326) LineString/MultiLineString → QGIS 同様にソース座標単位(度)
-// で標点サンプルして 4326 座標を返す。labelOffsetPx は基準縮尺
-// (TRIM_PX_TO_M=2.8m/px)換算で座標へ直接焼き込む(回転時は線方向系、
-// 非回転時は画面系)。dist ラベルもソース単位(度)の累積距離
+// 単純外周リングの ear clipping 三角形分割。RandomMarkerFill の面積重み付き
+// 三角形選択と、Navara 向け凹ポリゴン分割で共用する(穴は呼び出し側で扱う)
+function openRingPositions(ringIn) {
+  const pts = (ringIn || []).slice();
+  if (pts.length > 1) {
+    const a = pts[0], b = pts[pts.length - 1];
+    if (a && b && Math.abs(a[0] - b[0]) < 1e-12 && Math.abs(a[1] - b[1]) < 1e-12) pts.pop();
+  }
+  return pts;
+}
+
+function earClipTriangles(ringIn) {
+  // GeoJSON/Cesium 経路で閉端点の有無が揃わないため、常に開リングへ
+  // 正規化してから三角形化する
+  const pts = openRingPositions(ringIn);
+  if (pts.length < 3) return [];
+  let area2 = 0, minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i], q = pts[(i + 1) % pts.length];
+    area2 += p[0] * q[1] - q[0] * p[1];
+    minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]);
+    minY = Math.min(minY, p[1]); maxY = Math.max(maxY, p[1]);
+  }
+  if (area2 < 0) pts.reverse();
+  const cross = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  const scale = Math.max(maxX - minX, maxY - minY, 1e-12);
+  const eps = scale * scale * 1e-12;
+  const inTri = (p, a, b, c) => {
+    const c1 = cross(a, b, p), c2 = cross(b, c, p), c3 = cross(c, a, p);
+    return c1 >= -eps && c2 >= -eps && c3 >= -eps;
+  };
+  const ids = pts.map((_, i) => i);
+  const tris = [];
+  let guard = pts.length * pts.length * 2;
+  while (ids.length > 3 && guard-- > 0) {
+    let clipped = false;
+    for (let k = 0; k < ids.length; k++) {
+      const ip = ids[(k - 1 + ids.length) % ids.length];
+      const ic = ids[k];
+      const inx = ids[(k + 1) % ids.length];
+      const a = pts[ip], b = pts[ic], c = pts[inx];
+      if (cross(a, b, c) <= eps) continue;
+      let empty = true;
+      for (const j of ids) {
+        if (j === ip || j === ic || j === inx) continue;
+        if (inTri(pts[j], a, b, c)) { empty = false; break; }
+      }
+      if (!empty) continue;
+      tris.push([a, b, c]);
+      ids.splice(k, 1);
+      clipped = true;
+      break;
+    }
+    if (!clipped) break;
+  }
+  if (ids.length === 3) tris.push([pts[ids[0]], pts[ids[1]], pts[ids[2]]]);
+  if (ids.length > 3) {
+    tris.length = 0;
+    for (let i = 1; i < pts.length - 1; i++) tris.push([pts[0], pts[i], pts[i + 1]]);
+  }
+  return tris;
+}
+
+// std::mt19937 + uniform_real_distribution(0,1) の決定論乱数。
+// C++ 実装ごとの double 生成差までは扱わないが、QGIS と同じく seed 固定で
+// 描画・地物順序へ依存しない系列を得る(RandomMarkerFill 用)
+function mt19937Random(seed) {
+  const mt = new Uint32Array(624);
+  let idx = 624;
+  mt[0] = seed >>> 0;
+  for (let i = 1; i < 624; i++) mt[i] = (Math.imul(1812433253, mt[i - 1] ^ (mt[i - 1] >>> 30)) + i) >>> 0;
+  const twist = () => {
+    for (let i = 0; i < 624; i++) {
+      const y = (mt[i] & 0x80000000) | (mt[(i + 1) % 624] & 0x7fffffff);
+      mt[i] = (mt[(i + 397) % 624] ^ (y >>> 1) ^ ((y & 1) ? 0x9908b0df : 0)) >>> 0;
+    }
+    idx = 0;
+  };
+  const next32 = () => {
+    if (idx >= 624) twist();
+    let y = mt[idx++];
+    y = (y ^ (y >>> 11)) >>> 0;
+    y = (y ^ ((y << 7) & 0x9d2c5680)) >>> 0;
+    y = (y ^ ((y << 15) & 0xefc60000)) >>> 0;
+    y = (y ^ (y >>> 18)) >>> 0;
+    return y >>> 0;
+  };
+  // Windows/MSVC の uniform_real_distribution<double> は 53bit 生成に
+  // mt19937 を2回消費する。後段を上位32bitとする generate_canonical 相当に
+  // 合わせると QGIS 実機の randomPointsInPolygon と系列が一致する
+  return () => {
+    const lo = next32(), hi = next32();
+    return (lo + hi * 4294967296) / 18446744073709551616;
+  };
+}
+
+// RandomMarkerFill 用の三角形分割。QGIS の描画時 randomPointsInPolygon は
+// 素の地理座標ではなく renderPolygon へ渡された painter 座標 QPolygonF を
+// 三角形分割する。painter 座標は y 下向きで、通常の CCW 外周は反転して
+// CW になるため、GEOS constrainedDelaunayTriangulation の矩形出力頂点順は
+// 地理座標系へ戻すと [(BL,BR,TR),(TR,TL,BL)] になる。頂点順は
+// weightedPointInTriangle の乱数座標へ直接効くので、矩形はこの順を再現する。
+// それ以外は ear clipping 近似へ落とす
+function randomFillTriangles(outer) {
+  const pts = openRingPositions(outer);
+  if (pts.length === 4) {
+    const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+    const minX = Math.min(...xs), maxX = Math.max(...xs);
+    const minY = Math.min(...ys), maxY = Math.max(...ys);
+    const bl = [minX, minY], br = [maxX, minY], tr = [maxX, maxY], tl = [minX, maxY];
+    // Cesium Cartesian 往復では軸平行座標へ 1e-14°程度の誤差が乗る。
+    // 厳密一致だと矩形判定が経度依存で揺れて三角形分割が地物ごとに変わるため、
+    // 矩形サイズ比例の許容誤差で角頂点を認める
+    const tol = Math.max(maxX - minX, maxY - minY, 1e-12) * 1e-8;
+    const hasCorner = q => pts.some(p => Math.abs(p[0] - q[0]) <= tol && Math.abs(p[1] - q[1]) <= tol);
+    if ([bl, br, tr, tl].every(hasCorner)) {
+      // GEOS CDT はリングの向き(CW/CCW)よりも開始頂点へ依存する。painter への
+      // y 反転を挟むと source の BL/BR/TR/TL は screen 数値座標の
+      // 01/11/10/00 へ移るため、実機の矩形三角形出力を source 座標へ逆写像する
+      // (screen key は x=min/max + y=min/max の2桁。実機例: screen start=01
+      // では [(01,11,10),(10,00,01)] → source [(BL,BR,TR),(TR,TL,BL)])
+      const srcCorners = { bl, br, tr, tl };
+      let startSrc = "bl", best = Infinity;
+      for (const [k, q] of Object.entries(srcCorners)) {
+        const d = Math.abs(pts[0][0] - q[0]) + Math.abs(pts[0][1] - q[1]);
+        if (d < best) { best = d; startSrc = k; }
+      }
+      const srcToScreen = { bl: "01", br: "11", tr: "10", tl: "00" };
+      const screenStart = srcToScreen[startSrc];
+      const triKeys = {
+        "00": [["00", "01", "11"], ["11", "10", "00"]],
+        "10": [["10", "00", "01"], ["01", "11", "10"]],
+        "11": [["11", "10", "00"], ["00", "01", "11"]],
+        "01": [["01", "11", "10"], ["10", "00", "01"]],
+      }[screenStart];
+      const keyToSource = { "01": bl, "11": br, "10": tr, "00": tl };
+      return triKeys.map(tri => tri.map(k => keyToSource[k]));
+    }
+  }
+  return earClipTriangles(outer);
+}
+
+// QGIS QgsGeometry::randomPointsInPolygon の近似。ポリゴンを三角形分割し、
+// 面積重み付きで三角形を選んで weightedPointInTriangle 相当の重心座標点を作る。
+// これにより同一 seed の合同ポリゴンでは地物順序・絶対座標に関係なく同じ
+// 相対配置が再現される。穴を含む場合のみ包含判定で棄却する(通常 fixture は無穴)
+export function qgisRandomPointsInPolygonGeom(geom, count, seed = 0, maxPoints = 400) {
+  count = Math.min(Math.max(Math.round(count) || 0, 0), maxPoints);
+  if (!count) return [];
+  const polys = geom?.type === "Polygon" ? [geom.coordinates]
+    : geom?.type === "MultiPolygon" ? (geom.coordinates || []) : [];
+  const tris = [];
+  let totalArea = 0, hasHoles = false;
+  for (const rings of polys) {
+    const outer = rings?.[0];
+    if (!outer?.length) continue;
+    if ((rings?.length || 0) > 1) hasHoles = true;
+    for (const tri of randomFillTriangles(outer)) {
+      const area = Math.abs(
+        (tri[1][0] - tri[0][0]) * (tri[2][1] - tri[0][1])
+        - (tri[2][0] - tri[0][0]) * (tri[1][1] - tri[0][1])) / 2;
+      if (!(area > 0)) continue;
+      totalArea += area;
+      tris.push({ tri, cum: totalArea });
+    }
+  }
+  if (!tris.length || !(totalArea > 0)) return [];
+  const rnd = mt19937Random(seed ? seed : ((Math.random() * 0xffffffff) >>> 0));
+  const fallback = geomInteriorPointGeo(geom, { forceInterior: true });
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    let pt = null;
+    for (let attempt = 0; attempt < (hasHoles ? 80 : 1) && !pt; attempt++) {
+      const target = rnd() * totalArea;
+      const rec = tris.find(t => t.cum > target) || tris[tris.length - 1];
+      let wb = rnd(), wc = rnd();
+      if (wb + wc > 1) { wb = 1 - wb; wc = 1 - wc; }
+      const [a, b, c] = rec.tri;
+      const x = a[0] + wb * (b[0] - a[0]) + wc * (c[0] - a[0]);
+      const y = a[1] + wb * (b[1] - a[1]) + wc * (c[1] - a[1]);
+      if (!hasHoles) pt = [x, y];
+      else {
+        try { if (pointInPolygonGeom(x, y, geom)) pt = [x, y]; } catch (_) { }
+      }
+    }
+    out.push(pt || fallback);
+  }
+  return out.filter(Boolean);
+}
+
+// RandomMarkerFill density_based の個数換算。QGIS は painter 座標 polygon の
+// 実面積 / density_area から ceil で個数を求める。ここでは経緯度を局所等距離
+// 円筒へ射影した shoelace 面積(穴は減算)を m/px で px² へ換算する。
+// densPx² ではなく densPx 引数は density_area/point_count 相当の px²
+// (spacingX*spacingY)を取る
+export function randomFillDensityCount(geom, metersPerPx = TRIM_PX_TO_M, densPx = 1) {
+  const bb = geomBbox(geom);
+  if (!bb) return 0;
+  const lat = (bb[1] + bb[3]) / 2;
+  const mpp = Number(metersPerPx) || TRIM_PX_TO_M;
+  const mx = 111319.9 * Math.cos(lat * Math.PI / 180), my = 111319.9;
+  const ringAreaM2 = ring => {
+    let a2 = 0;
+    for (let i = 0; i < ring.length; i++) {
+      const p = ring[i], q = ring[(i + 1) % ring.length];
+      a2 += (p[0] * mx) * (q[1] * my) - (q[0] * mx) * (p[1] * my);
+    }
+    return Math.abs(a2 / 2);
+  };
+  const polys = geom?.type === "Polygon" ? [geom.coordinates]
+    : geom?.type === "MultiPolygon" ? (geom.coordinates || []) : [];
+  const areaM2 = polys.reduce((s, rings) => s + Math.max((ringAreaM2(rings?.[0] || []))
+    - ((rings || []).slice(1) || []).reduce((hs, r) => hs + ringAreaM2(r || []), 0), 0), 0);
+  const areaPx = areaM2 / Math.max(mpp * mpp, 1e-12);
+  return Math.max(Math.ceil(areaPx / Math.max(Number(densPx) || 1, 1)), areaM2 > 0 ? 1 : 0);
+}
+
 // GeoJSON ポリゴンの内部代表点(面積最大パートの頂点重心を試し、内部に無ければ
 // 格子走査で重心に最も近い内点を選ぶ)。CentroidFill/GGマーカー用
 export function geomInteriorPointGeo(geom, { forceInterior = true } = {}) {
@@ -673,57 +886,7 @@ export function qmlExpandGeneratedFeatures(geojson, compiled, { geomGen = true, 
   let nextId = 0;
   // Navara の polygon tessellator は細長い凹 polygon(矢印帯)を確実に
   // 三角形化できないため、必要時はここで ear clipping 済みの三角形へ分ける
-  const triangulateRing = ringIn => {
-    const pts = ringIn.slice(0, -1);
-    if (pts.length < 3) return [];
-    let area2 = 0, minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    for (let i = 0; i < pts.length; i++) {
-      const p = pts[i], q = pts[(i + 1) % pts.length];
-      area2 += p[0] * q[1] - q[0] * p[1];
-      minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]);
-      minY = Math.min(minY, p[1]); maxY = Math.max(maxY, p[1]);
-    }
-    if (area2 < 0) pts.reverse();
-    const cross = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-    const scale = Math.max(maxX - minX, maxY - minY, 1e-12);
-    const eps = scale * scale * 1e-12;
-    const inTri = (p, a, b, c) => {
-      const c1 = cross(a, b, p), c2 = cross(b, c, p), c3 = cross(c, a, p);
-      return c1 >= -eps && c2 >= -eps && c3 >= -eps;
-    };
-    const ids = pts.map((_, i) => i);
-    const tris = [];
-    let guard = pts.length * pts.length * 2;
-    while (ids.length > 3 && guard-- > 0) {
-      let clipped = false;
-      for (let k = 0; k < ids.length; k++) {
-        const ip = ids[(k - 1 + ids.length) % ids.length];
-        const ic = ids[k];
-        const inx = ids[(k + 1) % ids.length];
-        const a = pts[ip], b = pts[ic], c = pts[inx];
-        if (cross(a, b, c) <= eps) continue;
-        let empty = true;
-        for (const j of ids) {
-          if (j === ip || j === ic || j === inx) continue;
-          if (inTri(pts[j], a, b, c)) { empty = false; break; }
-        }
-        if (!empty) continue;
-        tris.push([a, b, c]);
-        ids.splice(k, 1);
-        clipped = true;
-        break;
-      }
-      if (!clipped) break;
-    }
-    if (ids.length === 3) tris.push([pts[ids[0]], pts[ids[1]], pts[ids[2]]]);
-    // 失敗時は形状だけでも出す(fan)。細いリボンでは中心側が多少埋まるが、
-    // 無描画よりは近似として優位
-    if (ids.length > 3) {
-      tris.length = 0;
-      for (let i = 1; i < pts.length - 1; i++) tris.push([pts[0], pts[i], pts[i + 1]]);
-    }
-    return tris;
-  };
+  const triangulateRing = earClipTriangles;
   // curved ArrowLine の中心線を円弧サンプリングで作る(Navara の細帯
   // polygon が描けない場合の身体部フォールバック)。反復規則は
   // arrowLinePolygonRings と同じく curved+repeat で2頂点おき
@@ -933,38 +1096,17 @@ export function qmlExpandGeneratedFeatures(geojson, compiled, { geomGen = true, 
         let count = Math.max(Math.round(pp.count || 0), 0);
         if (!count) {
           try {
-            const bb = geomBbox(f.geometry);
-            if (bb) {
-              const lat = (bb[1] + bb[3]) / 2;
-              const widthM = Math.max((bb[2] - bb[0]) * 111319.9 * Math.cos(lat * Math.PI / 180), 0);
-              const heightM = Math.max((bb[3] - bb[1]) * 111319.9, 0);
-              const mpp = Number(metersPerPx) || TRIM_PX_TO_M;
-              const bboxAreaPx = (widthM / mpp) * (heightM / mpp);
-              // bbox は凹形状で過大になるため 0.65 を形状補正の近似とする
-              const densPx = Math.max(pp.spacingX * pp.spacingY, 1);
-              count = Math.max(Math.round(bboxAreaPx * 0.65 / densPx), 1);
-            }
+            count = randomFillDensityCount(f.geometry, metersPerPx,
+              Math.max(pp.spacingX * pp.spacingY, 1));
           } catch (_) { count = 0; }
         }
         count = Math.min(count, 400);
         if (!count) continue;
-        const bb = geomBbox(f.geometry);
-        if (!bb) continue;
-        let state = ((Number(pp.seed) || 0) + extra.length * 97 + count * 131) >>> 0;
-        const rnd = () => {
-          state = (state * 1664525 + 1013904223) >>> 0;
-          return state / 4294967296;
-        };
-        const fallback = geomInteriorPointGeo(f.geometry);
-        for (let pi = 0; pi < count; pi++) {
-          let pt = null;
-          for (let tries = 0; tries < 160 && !pt; tries++) {
-            const x = bb[0] + rnd() * Math.max(bb[2] - bb[0], 1e-12);
-            const y = bb[1] + rnd() * Math.max(bb[3] - bb[1], 1e-12);
-            try { if (pointInPolygonGeom(x, y, f.geometry)) pt = [x, y]; } catch (_) { }
-          }
-          if (!pt) pt = fallback;
-          if (pt) push(f, { markers: pp.markers }, { type: "Point", coordinates: pt });
+        // QGIS は geom.randomPointsInPolygon(count, seed) を各地物へ独立に
+        // 適用する。地物順序や生成済み件数を seed に混ぜると合同ポリゴンの
+        // 配置が崩れるため、三角形面積重み付き + mt19937 の共有実装で生成する
+        for (const pt of qgisRandomPointsInPolygonGeom(f.geometry, count, Number(pp.seed) || 0)) {
+          push(f, { markers: pp.markers }, { type: "Point", coordinates: pt });
         }
       }
     }
@@ -1249,6 +1391,10 @@ export function qmlExpandGeneratedFeatures(geojson, compiled, { geomGen = true, 
   return specMap;
 }
 
+// GeoJSON(4326) LineString/MultiLineString → QGIS 同様にソース座標単位(度)
+// で標点サンプルして 4326 座標を返す。labelOffsetPx は基準縮尺
+// (TRIM_PX_TO_M=2.8m/px)換算で座標へ直接焼き込む(回転時は線方向系、
+// 非回転時は画面系)。dist ラベルもソース単位(度)の累積距離
 export function linRefSamplesGeojson(geom, decor) {
   const parts = geom?.type === "LineString" ? [geom.coordinates]
     : geom?.type === "MultiLineString" ? geom.coordinates : [];
