@@ -465,7 +465,7 @@ function makeVectorStyleFn(item) {
         // stroke を抑え、下位の実線レイヤがあればそのスタイルを使う
         let effSpec = spec;
         const _dk = spec.line?.decor?.kind;
-        if (_dk && !feature.__qmlSpec && /^(markerline|hashline|arrowline|rasterline|linref|interpolated|lineburst)$/.test(_dk)) {
+        if (_dk && !feature.__qmlSpec && /^(markerline|hashline|arrowline|rasterline|linref|interpolated|lineburst|filledline)$/.test(_dk)) {
           const lower = (spec.lines || []).filter(l => l && !l.decor).pop();
           effSpec = { ...spec, line: lower || null };
         }
@@ -1302,7 +1302,7 @@ async function addKascLayer(item, baseUrl, preloaded, paneName) {
       return 156543.03392 * Math.cos(lat * Math.PI / 180) / 2 ** z;
     };
     const expandQmlGenerated = target => qmlExpandGeneratedFeatures(target, item._qml, {
-      decor: { markerline: true, hashline: true, arrow: true },
+      decor: { markerline: true, hashline: true, arrow: true, filledline: true },
       displacement: true, metersPerPx: currentMpp() });
     if (item._qml && geojson?.features?.length) {
       try {

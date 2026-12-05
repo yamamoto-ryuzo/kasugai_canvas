@@ -1,0 +1,3 @@
+base: ベースマップなし | none
+cam:QGIS|35.696533|139.770315|h=6194|p=-90
+geojson: qmltest_FilledLine | canvas_data/qmltest_FilledLine.geojson | on | style=canvas_data/qmltest_FilledLine.qml

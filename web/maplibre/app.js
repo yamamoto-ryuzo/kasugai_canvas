@@ -191,7 +191,7 @@ function currentMetersPerPx() {
 // MapLibre 系は HTMLCanvasElement 非対応の版があるため
 // ImageData({width,height,data}) 形式で登録する
 function registerQmlImages(applied) {
-  for (const reg of [applied?.icons, applied?.fills]) {
+  for (const [reg, opts] of [[applied?.icons, undefined], [applied?.fills, { pixelRatio: 2 }]]) {
     if (!reg) continue;
     for (const [id, cv] of reg) {
       try {
@@ -199,7 +199,7 @@ function registerQmlImages(applied) {
         const c2d = cv.getContext?.("2d");
         const img = c2d ? c2d.getImageData(0, 0, cv.width, cv.height)
           : { width: cv.width, height: cv.height, data: cv };
-        map.addImage(id, img);
+        map.addImage(id, img, opts);
       } catch (e) { console.warn("addImage 失敗:", id, e); }
     }
   }

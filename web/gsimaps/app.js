@@ -833,6 +833,8 @@ function styledFeature(item, feature) {
           // (styleGlobeEntity は _opacity を α 上書きに使う)
           props._weight = s.stroke ? (s.strokeWidth ?? 1.5) : 0;
           props._opacity = s.stroke ? cssColorAlpha(s.stroke) : 0;
+          if (s.join) props._lineJoin = s.join;
+          if (s.cap) props._lineCap = s.cap;
           if (/Polygon/.test(gt)) {
             // QML で塗り無し(brush=none)は青フォールバックせず非表示。
             // s.fill は α 込み rgba() → _fillOpacity は α を別渡しする

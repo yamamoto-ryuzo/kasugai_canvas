@@ -1,4 +1,267 @@
-# QGIS ↔ Canvas スクリーンショット比較 検証結果
+# RESULTS.archive — 検証結果アーカイブ(kasugai_canvas)
+
+用途: 検証結果・判定根拠・過去の検証経緯を集約し、**今後の再検証および検証漏れ確認**に使う正本。
+`.devin/RESULTS.md` は課題引継ぎ台帳なので、検証行列・比較結果・観察ログは本ファイルに記録する。
+再検証時は先頭の「現在の状態」と「未対応(残課題)」を先に読み、検証済み範囲・未検証範囲・回帰有無をここで確認してから実施する。
+旧 `web/verify/results/qgis-vs-canvas/RESULTS.md` から移動済み。旧パスへは再作成しない。
+
+---
+
+## 現在の状態: QGIS ↔ Canvas スクリーンショット比較 検証結果(整理版)
+
+移動元: `web/verify/results/qgis-vs-canvas/RESULTS.md`（旧パスへは再作成しない）
+
+再編成: 2026-12-05 — 従来の時系列ログは本ファイル後段に収録。
+本ファイルは「現在の状態」を対応済み/未対応/実装不可で整理した正本とする。
+
+## 検証条件(共通)
+
+- 手順: qgis-spec スキル「QGIS↔Canvas スクリーンショット比較」(`compare.mjs`)
+- 対象プロジェクト: `_qml_verify`(QGIS 実エクスポート由来 qmltest_* 31層)
+- 範囲: `139.70,35.68,139.99,35.73`(EPSG:4326)。QGIS setExtent 後の実効範囲
+  `139.70,35.6378445,139.99,35.7721068`・画面 1556×888・Cesium は真俯瞰
+  pitch=-90・高さ 22,716m(中央緯線の投影幅を viewport 幅に反復フィット)
+- 背景: NOBASE が既定有効(`NOBASE=0` で従来動作)。QGIS と同じ白背景で比較
+- Canvas ポート: 開発中コードの検証は **8520**(dev 版・`C:\devin\kasugai_canvas\web`
+  ライブ配信)。8510 はインストール版スナップショットでコード変更が反映されない
+- 並行実行は 2 エンジンずつまで(6 並行はメモリ圧で落ちる)
+- ペア画像: `qgis-<engine>-qmltest_*.png` / `canvas-<engine>-qmltest_*.png`、
+  連結 `_contact_<engine>_*.jpg`、集計 `_analysis_<engine>.json`
+- 機械検証: `node web/verify/qml-44/verify.mjs`(現行 **18/18 PASS**)
+
+判定基準: 一致=形状・色・配置が目視で同じ / 許容近似=意図は再現されるが手法が
+異なる / 未対応=QGIS で描画されるのに Canvas で無描画・別物 / 回帰=以前動いたものが壊れた
+
+## 最新実機判定(Cesium・2026-12-03 全31層)
+
+集計: **一致15 / 許容近似5 / 未対応9 / 回帰2**(当時)。その後の修正で
+LinearReferencing 回帰は解消、ren_25d は全エンジン対応済み(後述)。
+
+| レイヤー | 判定 | 最新の状態 |
+|---|---|---|
+| AnimatedMarker | 許容近似 | 位置一致。双方フォールバックで色のみ差(QGIS=赤系/Canvas=青系) |
+| ArrowLine | 許容近似 | Cesium/OL は連続円弧+矢じりで弧形状を再現。太さ変化帯は未再現 |
+| CentroidFill | 許容近似 | 色・点数一致。面積重心へ修正済みだが非対称形状での追加検証は未実施 |
+| FilledLine | 一致 | Cesium=CorridorGraphics(既存)、OL/Leaflet/MapLibre は corridor ポリゴン生成で塗り+輪郭を再現(2026-12-05 後半)。帯幅は QGIS 走査幅 20-22px に対し Canvas 各エンジン 22-29px(射影変換差込みだがほぼ一致)。暗緑輪郭・bevel join・塗り色すべて描画。zoom 変更後も画面 px 幅固定を確認。GSI/Navara は従来の塗り色太線近似のまま |
+| FilledMarker | 一致 | |
+| GeomGen_fill | 一致 | |
+| GeomGen_line | 一致 | `reverse($geometry)` 対応で解消 |
+| GeomGen_marker | 一致 | |
+| GradientFill | 一致 | imagery 経路で一致 |
+| InterpolatedLine | 一致 | 細部は近似 |
+| LinearReferencing | 一致 | 回帰(格子状ラベル)は解消。度単位サンプルで里程標らしい分布に |
+| Lineburst | 許容近似 | NaN 幅バグ修正済。QGIS より太く色分離が強い |
+| LinePatternFill | 未対応 | QGIS=密な斜線ハッチ、Canvas=疎で太い短線 |
+| MarkerLine | 一致 | |
+| MaskMarker | 一致 | 双方無描画(正しい) |
+| PointPatternFill | 一致 | OpenLayers もベースマップ表示時にポリゴン内へクリップされることを確認(2026-12-05) |
+| RandomMarkerFill | 未対応 | QGIS=疎な小緑点、Canvas=密な大緑円。密度・サイズが別物 |
+| RasterFill | 未対応 | 画像アセット欠損で双方フォールバック。色・サイズが別物 |
+| RasterLine | 未対応 | 同上。Canvas=太い黒実線フォールバック |
+| RasterMarker | 許容近似 | 双方フォールバック。位置一致 |
+| ren_25d | 一致 | 全6エンジンで橙屋根+茶壁を再現(2026-12-04 対応。後述) |
+| ren_embedded | 一致 | 双方無描画 |
+| ren_graduated | 一致 | |
+| ren_heatmap | 許容近似 | 位置一致。カーネル形状は近似 |
+| ren_inverted | 一致 | Cesium も1枚マスク化で一致(旧「未対応」から改善) |
+| ren_merged | 一致 | 双方無描画 |
+| ren_pointcluster | 一致 | centerSymbol バッジ対応済(Cesium) |
+| ren_pointdisp | 許容近似 | 2026-12-05 再検証: MapLibre/OpenLayers/Leaflet は QGIS と同じ円周分散・中心点・細い輪郭円を確認。GSI Maps もリング描画を確認したが compare カメラずれあり(課題18)。ズーム再計算は課題9、Navara の全体 fit は課題19 |
+| ShapeburstFill | 未対応 | QGIS=中心放射、Canvas=線形グラデーション |
+| SVGFill | 未対応 | QGIS=小SVG反復タイル、Cesium=1枚ストレッチ(maplibre/OL はタイル反復で一致) |
+| VectorField | 一致 | |
+
+## エンジン横断の状態(2026-12-03/05・31層×6エンジン)
+
+詳細な全層マトリクスは本ファイル後段の時系列ログ参照。要点のみ:
+
+- **OpenLayers**: 2D エンジン中最も安定。ベースマップ表示中の CanvasPattern
+  染み出しは、塗りをクリップ済み drawImage タイリングへ切り替えて解消(2026-12-05)
+- **MapLibre**: 基本ジオメトリは描画。ren_inverted/SVGFill は一致。
+  heatmap 無描画、cluster/displacement はクラスタ近似(centerSymbol 未適用)
+- **Leaflet**: パターン塗り系が橙縦縞へフォールバックする共有問題は
+  2026-10/11 の修正で大部分解消。pointdisp は個別点表示まで改善(リング未達)
+- **Navara**: 平面ポリゴン塗りの不描画は **Canvas 側バグと判明し修正済み**
+  (2026-12-05・後述)。25d は唯一の実押出し経路。矢印太さ帯は線近似
+- **GSI Maps**: simplestyle/sakuzu 経由の近似が中心。linref 未実装で基線のみ、
+  cluster/heatmap/displacement は生成地物近似、UI と十字カーソルが撮影画像に混入
+
+## 対応済み(解決した課題)
+
+### レンダラ・シンボル系
+
+1. **ren_25d(2.5D レンダラ)全6エンジン対応**(2026-12-04): `evalGeomExpr` の
+   `order_parts`/`extrude`/`segments_to_lines` 未対応 + 再帰評価でレイヤ変数
+   `qgis_25d_height`/`qgis_25d_angle` を含む `opts` が落ちる根本原因を修正。
+   数値式パーサ・translate の MapUnit 対応・ベース塗りの屋根色差替え。
+   全6エンジンで橙屋根+茶壁を実機確認(壁はやや暗めの差異残り)
+2. **Navara 平面ポリゴン塗りの不描画**(2026-12-05): 長く「vendor 制約」と
+   記録していたが **Canvas 側バグ**。QML レイヤでマテリアル `opacity:0` が
+   タイル焼き込みパイプライン全体を無効化していた。`item._qml` ありでは
+   マテリアル不透明度を中立の 1 に固定し FeatureEvaluator に委譲。
+   GeomGen_fill/GradientFill/PointPatternFill/ShapeburstFill/CentroidFill が
+   焼き込み表示されることを実機確認(「vendor 制約」記述は撤回)
+3. **invertedPolygonRenderer の Cesium 非描画**: depthTestAgainstTerrain との
+   深度競合を height=CallbackProperty で回避 + 地物毎マスクの色積算を
+   「外枠−全地物リングの穴」1枚マスクへ修正
+4. **LinearReferencing**: interval をソース座標単位(4326=度)でサンプルするよう
+   全経路修正。格子状ラベル回帰も解消(cesium/maplibre/OL/leaflet/navara 一致)
+5. **pointDisplacement(Cesium)**: QGIS C++ の Ring/ConcentricRings/Grid 配置
+   アルゴリズムを移植。輪郭円・centerSymbol 描画。7点リングが QGIS と一致
+6. **pointCluster centerSymbol(Cesium)**: `<symbol name="centerSymbol">` を
+   パースし `@cluster_size`/`@cluster_color` 供給で QML シンボルバッジ化
+7. **heatmapRenderer(Cesium)**: QML の radius/ramp/max_value/weight を適用
+8. **マーカーアンカー enum バグ**: horizontal/vertical_anchor_point を小数と
+   誤解し全マーカーが右下へ sizePx/2 ずれていたのを修正(全エンジン影響)
+9. **GeomGen_line 無描画**: `evalGeomExpr` に `reverse` ケース追加
+10. **Lineburst 無描画**: w1/w2 未設定の NaN 幅を修正+防御フォールバック
+11. **生成地物展開の 2D エンジン配線**: 共有 `qmlExpandGeneratedFeatures()` で
+    GeometryGenerator/CentroidFill/MarkerLine/HashLine/ArrowLine/linref/
+    InterpolatedLine/pointDisplacement を 2D 各エンジンへ展開
+12. **DD 式の色評価**: `EXPR_FUNCS` に `color_rgb`/`color_rgba` 追加
+    (SimpleLine/DD 全27プロパティ検証は全5エンジン一致)
+13. **PointPatternFill「タイル継ぎ目破片」**(2026-12-05 解明): ベクター描画は
+    正しく、染み出しはベースマップ表示中のみの compositing 問題と判明。
+    比較ハーネスの NOBASE 既定有効化で判別可能になり、OL 本体側は後述17で修正
+14. **QGIS 4.4 新規項目**: StaticDD/MarkerExtra/HashExtra/CatMulti の4層が
+    4エンジンで一致(trim/extraItems/画面ピクセル間隔・複数値カテゴリ)
+15. **Leaflet パターン塗りの橙縦縞フォールバック**(2026-10/11):
+    GradientFill の enum 正規化・PointPatternFill タイルラップ描画で改善
+16. **Navara 生成地物の改善**(2026-11-24): declutter 回避・`__kasc_gspec` 型差
+    フォールバック・ArrowLine 円弧+矢じり線・GradientFill 20x20 モザイク近似
+17. **OL CanvasPattern 染み出しの回避**(2026-12-05): OpenLayers のパターン塗りで
+    CanvasPattern fill を使わず、ピクセル座標の地物パスを `clip("evenodd")` して
+    タイルを手動反復する custom renderer へ切替。Gradient/Shapeburst は従来通り
+    bbox 伸張の1枚絵。hit detection 用には透明ダミー fill + 面全体を塗る
+    hitDetectionRenderer を併置し、面内クリック判定を維持。`NOBASE=0`
+    (ベースマップ表示)の compare 画像で PointPatternFill がポリゴン内へ
+    クリップされることを確認。`qml-44` 18/18 PASS。回帰確認として
+    GradientFill/LinePatternFill/ShapeburstFill/SVGFill も連続撮影し、
+    いずれもポリゴン内の期待パターン描画を目視確認。なお live QGIS は qmltest
+    層を持たない別プロジェクトのみ起動していたため、QGIS 側画像は既存参照画像を
+    再利用(SKIPQGIS=1)
+18. **FilledLine の帯塗り**(2026-12-05): Cesium は `decor.filledline` から
+    CorridorGraphics を生成し、2D/Navara/GSI Maps は `qml-2d.js` の塗り色太線
+    近似で帯表示する経路を全6エンジンで実機確認。MapLibre は color 内アルファと
+    `line-opacity`/`fill-opacity` の二重適用で帯が薄くなっていたため、
+    `__kasc_stroke_opaque`/`__kasc_fill_opaque` を追加して RGB 色と opacity を
+    分離。GSI Maps は sakuzu の `_lineJoin`/`_lineCap` へ QML join/cap を渡し、
+    bevel join + square cap を確認。検証: `SKIPQGIS=1 CANVAS_PORT=8520` の
+    compare.mjs で cesium/maplibre/openlayers/leaflet/navara/gsimaps を撮影
+    (QGIS 参照画像は既存の白背景画像を再利用)。cesium/maplibre/openlayers/leaflet/
+    navara は `canvas-<engine>-qmltest_FilledLine.png` で緑の帯を確認。
+    gsimaps は全層プロジェクトでは読込未完・初期位置の白画像となったため、
+    `web/projects/_qml_verify/filledline_only.kasc` を使う単層検証で帯と
+    cap/join を確認(`_filledline_only_gsimaps.png`)。Navara も単層検証で帯を確認
+    (`_filledline_only_navara.png`)。機械回帰 `node web/verify/qml-44/verify.mjs`
+    は 18/18 PASS。残る近似: Cesium は fill サブシンボル outline を帯両縁の
+    濃緑線として描くため QGIS 画像より outline が強調される。Navara の compare
+    カメラ fit は縦方向に狭く、全層画像ではジグザグ頂点がクリップされる
+19. **ren_pointdisp の 2D リング分散**(2026-12-05 再検証): `qmlExpandGeneratedFeatures`
+    の pointDisplacement 座標変位は既に maplibre/openlayers/leaflet/gsimaps/navara
+    へ配線済みだった。`SKIPQGIS=1 CANVAS_PORT=8520` compare.mjs で
+    `qmltest_ren_pointdisp` を再撮影し、MapLibre/OpenLayers/Leaflet では QGIS
+    参照と同じ左側クラスタの円周分散・中心点・細い輪郭円を目視確認。GSI Maps
+    でも円周分散は描画されているが、全層プロジェクトの compare カメラが目的
+    bbox に合わない既知問題(課題18)のため位置比較は不完全。Navara もリング端が
+    画面左端に見えるが bbox fit 不良(課題19)で全体検証は不可。橙点/中心赤点の
+    ピクセル計測では MapLibre/OpenLayers/Leaflet がほぼ同値(orange 512-513,
+    red 32)で、QGIS 参照(orange 333, red 21)と同じ構成。ズーム再計算の固定
+    近似は従来通り課題9に残る。機械回帰 `node web/verify/qml-44/verify.mjs` は 18/18 PASS
+
+
+### 2026-12-05 課題4 LinePatternFill 再検証
+
+- fixture: `qmltest_LinePatternFill`(angle=45, distance=5MM, line_width=0.5MM)
+- 共有実装: `fillPartsToTile()` の `periodicPitch()` が 45°斜線のシームレス周期を作り、`drawHatch()` が spacingPx=5mm 相当の連続斜線を描く
+- 今回修正: MapLibre の fill-pattern 画像だけ表示間隔が約49pxへ疎化していたため、`web/maplibre/app.js` の QML fill tile 登録に `pixelRatio: 2` を指定。補正後は約24.6px
+- 撮影: `SKIPQGIS=1 CANVAS_PORT=8520 node compare.mjs <engine> 139.70,35.68,139.99,35.73 _qml_verify qmltest_LinePatternFill qmltest_LinePatternFill`
+- 水平走査線の線間中央値: QGIS 22px / cesium 27.5px / maplibre 25px / openlayers 26.5px / leaflet 26.5px。主力4エンジンは密な連続斜線を確認
+- gsimaps/navara: 斜線でなくパターン代表色の単色塗り。課題4本体(疎な短線/ドット)とは別実装不足として課題21へ分離
+- 回帰: `node web/verify/qml-44/verify.mjs` 18/18 PASS
+
+### ハーネス・方法論の確立済み事項
+
+- 真俯瞰カメラ(pitch=-90)+中央緯線の投影幅フィットで位置ずれ解消
+- solo は `item.visible` 切替(`ds.show` は rebuild で巻き戻る)
+- `#load-progress` は連続 hidden 確認が必須
+- **pyeval 内で `mapCanvas().grab()`/`waitWhileRendering()` を呼ばない**
+  (GUI スレッドデッドロック=セッション破壊)。撮影はドライバ screenshot 経路
+- QGIS 4.0.1 の 2.5D レンダラは変数設定時にセッション死亡することがある
+  (QGIS 側不安定。2.5D 変数は `variableNames`/`variableValues` で QML 経由取得可能)
+- 点数差のハーネス範囲問題: 比較 bbox 外の地物は QGIS 側でクリップされる。
+  点数差は Canvas バグではない(厳密比較には層 extent を含む bbox が必要)
+
+## 未対応(残課題・優先度順)
+
+| # | 課題 | 状態・引継ぎ情報 |
+|---|---|---|
+| 21 | **LinePatternFill の gsimaps/navara 実装** | cesium/maplibre/openlayers/leaflet は斜線ハッチ化済み。gsimaps/navara は共有タイル経路を使わず代表色の単色塗り(課題4から分離) |
+| 5 | **RandomMarkerFill の密度・サイズ** | 規則グリッド+大きめ四角。ランダム配置(seed 決定論)は Cesium のみ |
+| 6 | **ArrowLine の太さ変化帯** | 弧+矢じり線は再現済みだが帯ポリゴン本体は未描画(Navara は凹ポリゴンをドレープへ安定焼込みできないエンジン都合) |
+| 7 | **ShapeburstFill の真の放射シェーディング** | 全エンジン線形/縞状グラデーション近似 |
+| 8 | **ren_pointcluster centerSymbol**(2D エンジン) | Cesium のみ QML バッジ。2D は既定色バッジ、OL はバッジ位置破綻の報告あり |
+| 9 | **pointDisplacement ズーム連動** | グルーピング/リング半径がロード時縮尺で固定(QGIS はズーム毎に再計算) |
+| 10 | **CentroidFill の面積重心検証** | ロジック修正済みだが非対称形状での実機検証が未実施 |
+| 11 | **gsimaps linref 未実装** | 基線のみ描画(QGIS は基線を描かないため差異として残る) |
+| 12 | **ren_embedded/ren_merged の誤描画**(非 Cesium) | QGIS は無描画だが leaflet/gsimaps 等が縁・塗りを描画してしまう |
+| 13 | **MaskMarker の誤描画**(2D エンジン) | 黒点/微小点を可視描画してしまうエンジンが残る(全エンジンで描画抑制が必要) |
+| 14 | **画像フォールバックの色統一** | AnimatedMarker 等で QGIS=赤系/Canvas=青系とフォールバック色が不揃い |
+| 15 | **ren_25d の壁色** | 構造・配色は一致するが QGIS より暗めに出る |
+| 16 | **CDN ホスト版での実表示確認** | kasugai-canvas-web への同期・ホスト側実表示は未実施 |
+| 17 | **QML warnings 監査** | 未対応項目が console warning されるかの網羅確認が未実施 |
+| 18 | **compareハーネス: gsimaps 全層プロジェクトで初期位置撮影** | `_qml_verify` 全層では読込が 26/34 付近で止まり、fitBounds が効かず 135E/35N 初期位置の白画像になる。単層 `filledline_only.kasc` では fitBounds と描画が正常。全層読込停滞の切り分けとカメラ再適用が必要 |
+| 19 | **compareハーネス: navara の bbox fit** | 全層 compare では height=13604 となり縦方向に狭く、FilledLine ジグザグ頂点がクリップされる。単層で height=22716 を指定すると全体が入る。navara 用の投影幅/縦幅フィットが必要 |
+| 20 | **FilledLine(Cesium) outline 過強調** | fill サブシンボル outline を帯両縁の濃緑線として描くため、QGIS 参照画像より暗線が強調される。QGIS 実描画での outline 扱い・幅・位置を確認し、必要なら幅/アルファ/描画有無を調整 |
+
+## 実装不可(エンジン非対応・ネイティブ API 不存在)
+
+`QML_ENGINE_CAPS` で能力宣言済み。「このエンジンでは未対応です」警告を出し、
+代替表現で描画を維持する方針(宣言済み近似)。
+
+| 機能 | 非対応エンジン | 代替 |
+|---|---|---|
+| 25dRenderer 押出し | openlayers / leaflet / gsimaps | 平面ペインタジオメトリで QGIS 型表現 |
+| heatmapRenderer | navara / gsimaps | 点シンボル近似 |
+| pointCluster | navara / gsimaps | 単点描画 |
+| パターン塗り(タイル) | navara(※) / gsimaps | 代表色単色塗り。※navara は生成地物経路で部分的に描画可能 |
+| RasterLine 画像繰り返し | maplibre 以外全て | 基線 fallback で可視を維持(maplibre は line-pattern で対応) |
+| mergedFeatureRenderer の地物統合 | **全エンジン** | dissolve 相当の Web API が存在しない。個別描画の宣言済み近似 |
+| AnimatedMarker アニメーション | 全エンジン | 静止先頭フレーム表示 |
+
+## 宣言済み近似(仕様として許容)
+
+- 生成装飾(MarkerLine/HashLine/ArrowLine)の固定サイズ性: 縮尺1:1万換算の
+  固定サイズ生成地物で、ズームに追従しない(QGIS のスクリーン px 指定を
+  地図単位へ換算したもの)
+- GradientFill の連続グラデ: 2D 系はタイルタイリング近似、Navara はモザイク
+- heatmap のカーネル形状: h337 近似(QGIS はスクリーン固定カーネル)
+- 画像参照系(AnimatedMarker/RasterMarker/RasterFill/SVGFill/RasterLine):
+  フィクスチャの参照画像が Temp パス等で存在しないため円/単色フォールバックは
+  意図通りの挙動
+- embeddedSymbol の地物別上書き未再現・ラベル obstacle 画面投影近似・
+  縦書き水平代替・offsetType 点近似・EllipseMarker rectangle 近似
+- leaflet/gsimaps は fitBounds のアスペクト差と UI オーバーレイで厳密な
+  ピクセル位置が一致しないため、位置は相対配置のみ見て線種・色・パターンを主判定とする
+- シンボル・文字の物理 dpi 補正(表示倍率1.5)による大きさ差は判定から除外
+
+## 参考: エンジン能力マトリクス
+
+| 機能 | cesium | maplibre | openlayers | leaflet | navara | gsimaps |
+|---|---|---|---|---|---|---|
+| 25d 押出し | ○ entity | ○ fill-extrusion | ✗ | ✗ | ○ extrudedHeight | ✗ |
+| heatmap | ○ heatmap.js | ○ heatmap 層 | ○ HeatmapLayer | ○ leaflet.heat | ✗ | ✗ |
+| pointCluster | ○ EntityCluster | ○ cluster | ○ ClusterSource | ○ markercluster | ✗ | ✗ |
+| invertedPolygon | ○ 1枚マスク | ○ | ○ geometry差替 | ○ | ○ | ○ |
+| パターン塗り | ○ ImageMaterial | ○ fill-pattern | ○ clip+drawImageタイル | ○ SVG pattern | △ 生成地物経路 | ✗ 単色 |
+| RasterLine | ✗ | ○ line-pattern | ✗ | ✗ | ✗ | ✗ |
+| LinearReferencing | ○ | ○ | ○ | ○ | ○ | ✗ 基線のみ |
+
+---
+
+## 過去の時系列ログ(QGIS ↔ Canvas)
+
+### QGIS ↔ Canvas スクリーンショット比較 検証結果
 
 実施: qgis-spec スキル「QGIS↔Canvas スクリーンショット比較」手順（`compare.mjs`）
 対象プロジェクト: `_qml_verify`（QGIS 実エクスポート由来 qmltest_* 31層）
@@ -943,8 +1206,8 @@ tileoff.mjs/empty.mjs/intz.mjs/nudge.mjs/feats.mjs — すべて再現確認済�
 
 1. ~~Navara 平面ポリゴン塗り~~ — 解決(a0cb57b)
 2. ~~PointPatternFill 継ぎ目~~ — 解決(3dd7c02 ハーネス NOBASE 既定化)
-3. **OL CanvasPattern 染み出し** — stock OL 再現確認済み・機構未解明・
-   回避策は上記「実地物生成経路」が最有力(次セッションの最優先案件)
+3. ~~**OL CanvasPattern 染み出し**~~ — 解決(2026-12-05: CanvasPattern fill を
+   clip+drawImage タイル反復へ切替。実地物生成経路は採用せず)
 4. ArrowLine 太さ変化帯(Navara は線近似)
 5. ShapeburstFill の真の放射シェーディング(2D エンジン)
 6. Raster/SVG/texture 系の近似差

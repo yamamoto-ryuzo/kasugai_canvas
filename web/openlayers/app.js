@@ -63,6 +63,7 @@ import MultiPoint from "https://cdn.jsdelivr.net/npm/ol@10.11.0/geom/MultiPoint.
 import MultiLineString from "https://cdn.jsdelivr.net/npm/ol@10.11.0/geom/MultiLineString.js";
 import LineString from "https://cdn.jsdelivr.net/npm/ol@10.11.0/geom/LineString.js";
 import Polygon from "https://cdn.jsdelivr.net/npm/ol@10.11.0/geom/Polygon.js";
+import MultiPolygon from "https://cdn.jsdelivr.net/npm/ol@10.11.0/geom/MultiPolygon.js";
 import { loadCompiledQml, olQmlStyleFunction, compiledScaleToResRange, installLayerVisibilityResolver, installExprFeatureResolver, setMapScaleGetter, qmlExpandGeneratedFeatures } from "../shared/qml-2d.js";
 import { renderLayerLegendPicker } from "../shared/legend-tab.js";
 import { createPanelHost, attachPanelApi } from "../shared/plugin-panels.js";
@@ -612,7 +613,7 @@ async function buildLayer(item, baseUrl, preloaded) {
             featureProjection: "EPSG:3857", dataProjection: "EPSG:4326" }));
 
         } catch (_) { /* GG 展開失敗は元地物のみ */ }
-        const base = olQmlStyleFunction(compiled, { Style, Fill, Stroke, Circle: CircleStyle, Icon, Text, Point, MultiPoint, MultiLineString, LineString, Polygon },
+        const base = olQmlStyleFunction(compiled, { Style, Fill, Stroke, Circle: CircleStyle, Icon, Text, Point, MultiPoint, MultiLineString, LineString, Polygon, MultiPolygon },
           () => ({ center: map.getView().getCenter(), resolution: map.getView().getResolution(), size: map.getSize() }));
         // 凡例シンボル単位の表示切替: 先頭シンボル名が hidden 集合にある地物は描画しない
         qmlStyleFn = (f, res) => {
