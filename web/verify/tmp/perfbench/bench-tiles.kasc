@@ -1,0 +1,4 @@
+title: perf bench tiles
+base: •W€’n} | https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png
+cam: ‰Šú | 35.675 | 139.75 | h=9000 | p=-90
+geojson: pts | pts.geojson | style=pts.qml | on

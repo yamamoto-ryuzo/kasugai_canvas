@@ -1,0 +1,4 @@
+title: perf bench
+base: ベースマップなし | none
+cam: 初期 | 35.675 | 139.75 | h=9000 | p=-90
+geojson: pts | pts.geojson | style=pts.qml | on

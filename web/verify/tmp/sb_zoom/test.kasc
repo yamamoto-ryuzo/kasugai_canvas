@@ -1,0 +1,5 @@
+title: shapeburst zoom follow verify
+base: ベースマップなし | none
+cam: 初期 | 35.715 | 139.81 | h=30000 | p=-90
+geojson: sb-fixed | canvas_data/feats.geojson | style=canvas_data/sb_fixed.qml | on
+geojson: sb-whole | canvas_data/feats2.geojson | style=canvas_data/sb_whole.qml | on

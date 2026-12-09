@@ -1,0 +1,6 @@
+{"type":"FeatureCollection","features":[
+{"type":"Feature","properties":{"name":"a"},"geometry":{"type":"Polygon","coordinates":[[[139.70,35.68],[139.74,35.68],[139.74,35.71],[139.70,35.71],[139.70,35.68]]]}},
+{"type":"Feature","properties":{"name":"b"},"geometry":{"type":"Polygon","coordinates":[[[139.76,35.68],[139.80,35.68],[139.80,35.71],[139.76,35.71],[139.76,35.68]]]}},
+{"type":"Feature","properties":{"name":"c"},"geometry":{"type":"Polygon","coordinates":[[[139.82,35.68],[139.86,35.68],[139.86,35.71],[139.82,35.71],[139.82,35.68]]]}},
+{"type":"Feature","properties":{"name":"d"},"geometry":{"type":"Polygon","coordinates":[[[139.88,35.68],[139.92,35.68],[139.92,35.71],[139.88,35.71],[139.88,35.68]]]}}
+]}

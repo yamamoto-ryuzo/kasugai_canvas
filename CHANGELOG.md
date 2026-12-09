@@ -4,6 +4,16 @@
 
 形式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に準拠し、バージョン番号は [Semantic Versioning](https://semver.org/lang/ja/) を使用します。
 
+## [7.3.0] - 2026-12-09
+
+- **Cesium の初期表示・再描画を高速化** — 2Dベクター/QML描画の重複処理を解消し、ベースマップ/XYZ imagery は構成不変時に再利用。viewport 再クエリへ同一判定を追加し、viewport クエリレイヤーの初期全件ロードを廃止してカメラ確定後の1回に限定
+- **表示倍率設定を追加** — シンボル・文字サイズをモニタ物理 DPI/96 で補正し、QGIS の見え方に近づける設定を追加。Cesium は HiDPI ネイティブ解像度で描画し、線幅・文字のぼやけとジャギーを低減。線幅は整数 px へ切り上げ、実測に合わせて CSS px 基準へ統一
+- **QGIS/QML 再現精度を向上** — ren_25d・GeometryGenerator 式評価を全エンジンで修正。FilledLine を塗り色の太線で近似し、navara の塗り無しレイヤ opacity 0 で塗りが消える問題を修正。PointPatternFill 染み出し調査、OpenLayers 染み出し、FilledLine 帯、ren_pointdisp、LinePatternFill などの残課題を解消
+- **RandomMarkerFill の QGIS 互換シード決定論ランダム配置を実装** — QGIS と同じ seed による決定論的なランダム配置で再現性を確保
+- **MapLibre の 3D 地形を既定 ON にし、PLATEAU 3D Tiles の二重補正を修正** — 既定 DEM を Re:Earth Terrain（楕円体高 / WGS84）に変更。同テレイン使用時は測地済み 3D Tiles の絶対高を保持し、地形標高への自動接地による浮上を防止。`zoffset=` 指定のみ明示補正として適用
+- **計測表示を小数点以下2桁へ統一** — Vincenty 係数を修正し、2D/Cesium の距離表示・対話寸法線ラベルを QGIS 比較に基づき2桁表示へ統一
+- **検証資産を拡充** — QGIS↔Canvas ペア比較、qml-warnings、ren12、pointDisplacement ズーム、ShapeburstFill ズームの検証プローブと結果を追加・更新
+
 ## [7.2.1] - 2026-12-03
 
 - **QGIS 4.4 の templated line（MarkerLine/HashLine）と分類/データ定義の新形式に対応** — QGIS 4.4 実機監査で確認した `trim_distance`/`extraItems`/Static DD/複数値カテゴリを Canvas 側へ反映。trim 二重適用・平均角 NaN・Cesium 座標オフセット倍率バグを修正し、templated line を画面ピクセル基準でズーム追随（Cesium はカメラ距離由来 m/px で再配置、Leaflet は zoomend に再生成）
