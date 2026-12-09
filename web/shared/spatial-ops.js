@@ -64,6 +64,35 @@ export function polygonArea(pts) {
   return Math.abs(s * WGS84_A * WGS84_A / 2);
 }
 
+export function polygonCentroid(pts) {
+  const ring = (pts || []).filter(p => Number.isFinite(p?.lng) && Number.isFinite(p?.lat));
+  if (!ring.length) return null;
+  if (ring.length > 1) {
+    const a = ring[0], b = ring[ring.length - 1];
+    if (Math.abs(a.lng - b.lng) < 1e-12 && Math.abs(a.lat - b.lat) < 1e-12) ring.pop();
+  }
+  const ref = ring[0].lng;
+  const unwrapped = ring.map(p => ({ lng: p.lng + Math.round((ref - p.lng) / 360) * 360, lat: p.lat }));
+  const originLng = unwrapped[0].lng, originLat = unwrapped[0].lat;
+  const xy = unwrapped.map(p => ({ x: p.lng - originLng, y: p.lat - originLat }));
+  let crossSum = 0, cx = 0, cy = 0;
+  for (let i = 0; i < xy.length; i++) {
+    const p = xy[i], q = xy[(i + 1) % xy.length];
+    const cross = p.x * q.y - q.x * p.y;
+    crossSum += cross;
+    cx += (p.x + q.x) * cross;
+    cy += (p.y + q.y) * cross;
+  }
+  const normLng = x => ((((x + 180) % 360) + 360) % 360) - 180;
+  if (Math.abs(crossSum) < 1e-15) {
+    const lng = xy.reduce((s, p) => s + p.x, 0) / xy.length;
+    const lat = xy.reduce((s, p) => s + p.y, 0) / xy.length;
+    return { lng: normLng(originLng + lng), lat: originLat + lat };
+  }
+  const lng = cx / (3 * crossSum), lat = cy / (3 * crossSum);
+  return { lng: normLng(originLng + lng), lat: originLat + lat };
+}
+
 // 2点間の球面補間（fraction 0..1）
 export function slerp(a, b, f) {
   const toVec = p => [Math.cos(p.lat * RAD) * Math.cos(p.lng * RAD), Math.cos(p.lat * RAD) * Math.sin(p.lng * RAD), Math.sin(p.lat * RAD)];

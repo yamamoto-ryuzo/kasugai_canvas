@@ -785,7 +785,9 @@ function wireMapEvents() {
       }
       updateLocalSelection([]);
     });
-    gmap.on("dblclick", () => { geoTools.handleDoubleClick(); });
+    gmap.on("contextmenu", e => {
+      if (geoTools.handleRightClick()) e.originalEvent?.preventDefault();
+    });
     gmap.on("mousemove", e => { geoTools.handleMouseMove(e.latlng); });
     gmap.on("moveend", () => { geoTools.scheduleGraticule(); minimap.scheduleUpdate(); });
     gmap.on("move", minimap.scheduleUpdate);

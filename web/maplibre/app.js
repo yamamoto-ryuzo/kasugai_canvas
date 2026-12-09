@@ -3081,8 +3081,13 @@ map.on("click", e => {
   renderAttrContent(panel.attrContent, records, { onRecordClick: rec => focusFeatureExtent(rec.feature) });
 });
 
-// ツールモード: ダブルクリック確定とラバーバンドプレビュー
-map.on("dblclick", e => { if (geoTools.handleDoubleClick()) e.preventDefault(); });
+// ツールモード: 右クリック確定とラバーバンドプレビュー
+map.on("contextmenu", e => {
+  if (geoTools.handleRightClick()) {
+    e.preventDefault?.();
+    e.originalEvent?.preventDefault();
+  }
+});
 map.on("mousemove", e => { geoTools.handleMouseMove(e.lngLat); });
 
 map.on("load", () => {

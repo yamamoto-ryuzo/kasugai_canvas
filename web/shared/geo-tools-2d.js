@@ -18,7 +18,7 @@
 //   line(黄) / poly(面) / point(頂点) / label(区間ラベル・text 付き) / hover(断面ホバー・青)
 //   los-ok(緑) / los-bad(赤) / los-block(遮蔽点・text 付き)
 //   grat(グリッド線) / grat-label(度ラベル・text 付き)
-// api.handleClick({lng,lat}) / handleDoubleClick() / handleMouseMove({lng,lat}) は
+// api.handleClick({lng,lat}) / handleRightClick() / handleMouseMove({lng,lat}) は
 // エンジンのイベントから呼び、処理したら true を返す（属性ピックを抑止するため）
 import { initI18n, applyI18n, t } from "./i18n.js";
 import { liveSendFeatures, liveIsActive } from "./live.js";
@@ -26,12 +26,12 @@ import { initToolsDockUX, notifyToolMode } from "./tools-dock-ux.js";
 import { exportFeatureCollection } from "./export-formats.js";
 import { collectFields } from "./attr-stats.js";
 import {
-  geodesicInverse, segDistance, polygonArea, slerp, WGS84_A,
+  geodesicInverse, segDistance, polygonArea, polygonCentroid, slerp, WGS84_A,
   selectFeatures, aggregateWithin as aggregateInRegion, bufferGeometry,
   circlePolygon, rectPolygon, normalizeRegion, geomBbox,
 } from "./spatial-ops.js";
 
-const MIN_POINT_SPACING_M = 2; // ダブルクリック終了時に同一点が二重追加されるのを防ぐ間隔
+const MIN_POINT_SPACING_M = 2; // 確定操作時に同一点が二重追加されるのを防ぐ間隔
 
 const fmtDist = m => !Number.isFinite(m) ? "-" : m < 1000 ? `${m.toFixed(2)} m` : `${(m / 1000).toFixed(2)} km`;
 const fmtArea = m2 => !Number.isFinite(m2) ? "-" : m2 < 1e6 ? `${Math.round(m2).toLocaleString()} m²` : `${(m2 / 1e6).toFixed(2)} km²`;
@@ -136,7 +136,7 @@ function injectDock(sections) {
         <button id="tool-m-bearing" type="button" data-i18n="tools.bearing">方位</button>
         <button id="tool-clear" type="button" class="danger-button" data-i18n="tools.clear">クリア</button>
       </div>
-      <p class="hint" data-i18n="tools.measureHint">左クリックで頂点を追加、ダブルクリックで確定します。</p>
+      <p class="hint" data-i18n="tools.measureHint">左クリックで頂点を追加、右クリックで確定します。</p>
       <div id="tools-measure-result" class="tool-result" aria-live="polite"></div>
     </section>`);
   if (sections.profile) parts.push(`
@@ -145,7 +145,7 @@ function injectDock(sections) {
         <button id="tool-profile-draw" type="button" data-i18n="tools.profileDraw">ラインを描く</button>
         <label class="tool-inline"><span data-i18n="tools.profileSamples">サンプル数</span><input id="tool-profile-samples" type="number" min="10" max="500" value="100" /></label>
       </div>
-      <p class="hint" data-i18n="tools.profileHint">断面を取るラインを描き、ダブルクリックで実行します。</p>
+      <p class="hint" data-i18n="tools.profileHint">断面を取るラインを描き、右クリックで実行します。</p>
       <div id="profile-box" hidden>
         <canvas id="profile-chart" width="280" height="150"></canvas>
         <div id="profile-stats" class="tool-result"></div>
@@ -336,6 +336,7 @@ export function initGeoTools2d(hooks = {}) {
   //       | "sel-rect" | "sel-poly" | "sel-circle"
   //       | "draw-point" | "draw-line" | "draw-poly" | "draw-label"
   let mode = null;
+  let measureResultMode = null;
   let pts = [];        // 確定頂点 [{lng,lat}]
   let hoverPt = null;  // カーソル位置のプレビュー点
   let losRunning = false;
@@ -356,6 +357,7 @@ export function initGeoTools2d(hooks = {}) {
   const selResultEl = () => $("#tools-sel-result");
   const aggResultEl = () => $("#tools-agg-result");
   const currentPositions = () => (hoverPt ? [...pts, hoverPt] : pts.slice());
+  const measureOverlayMode = () => mode || measureResultMode;
 
   function updateModeButtons() {
     const map = {
@@ -378,14 +380,17 @@ export function initGeoTools2d(hooks = {}) {
   function buildOverlayFc() {
     const features = [];
     const positions = currentPositions();
+    const measureMode = measureOverlayMode();
     const isPick = mode && (mode.startsWith("sel-") || mode.startsWith("draw-"));
     const lineColor = mode === "los" ? "los-line" : "line";
     const lineProp = { kind: lineColor };
     if (isPick) lineProp.color = DRAW_COLOR;
-    if (positions.length >= 2) {
-      features.push({ type: "Feature", properties: lineProp, geometry: { type: "LineString", coordinates: positions.map(p => [p.lng, p.lat]) } });
+    const closeLine = positions.length >= 3 && (measureMode === "area" || mode === "sel-poly" || mode === "draw-poly");
+    const linePositions = closeLine ? [...positions, positions[0]] : positions;
+    if (linePositions.length >= 2) {
+      features.push({ type: "Feature", properties: lineProp, geometry: { type: "LineString", coordinates: linePositions.map(p => [p.lng, p.lat]) } });
     }
-    if ((mode === "area" || mode === "sel-poly" || mode === "draw-poly") && positions.length >= 3) {
+    if ((measureMode === "area" || mode === "sel-poly" || mode === "draw-poly") && positions.length >= 3) {
       features.push({ type: "Feature", properties: isPick ? { kind: "poly", color: DRAW_COLOR } : { kind: "poly" }, geometry: { type: "Polygon", coordinates: [[...positions, positions[0]].map(p => [p.lng, p.lat])] } });
     }
     if (mode === "sel-rect" && pts.length === 1 && positions.length >= 2) {
@@ -394,14 +399,16 @@ export function initGeoTools2d(hooks = {}) {
     }
     for (const p of pts) features.push({ type: "Feature", properties: isPick ? { kind: "point", color: DRAW_COLOR } : { kind: "point" }, geometry: { type: "Point", coordinates: [p.lng, p.lat] } });
     // 区間ラベル（距離・面積モードのみ）
-    if (mode === "distance" || mode === "area") {
+    if (measureMode === "distance" || measureMode === "area") {
       for (let i = 1; i < positions.length; i++) {
         const d = segDistance(positions[i - 1], positions[i]);
         if (d >= 1) features.push({ type: "Feature", properties: { kind: "label", text: fmtDist(d) }, geometry: { type: "Point", coordinates: [(positions[i - 1].lng + positions[i].lng) / 2, (positions[i - 1].lat + positions[i].lat) / 2] } });
       }
-      if (mode === "area" && positions.length >= 3) {
+      if (measureMode === "area" && positions.length >= 3) {
         const d = segDistance(positions[positions.length - 1], positions[0]);
         features.push({ type: "Feature", properties: { kind: "label", text: fmtDist(d) }, geometry: { type: "Point", coordinates: [(positions[positions.length - 1].lng + positions[0].lng) / 2, (positions[positions.length - 1].lat + positions[0].lat) / 2] } });
+        const center = polygonCentroid(positions);
+        if (center) features.push({ type: "Feature", properties: { kind: "label", text: fmtArea(polygonArea(positions)) }, geometry: { type: "Point", coordinates: [center.lng, center.lat] } });
       }
     }
     if (profileHover) features.push({ type: "Feature", properties: { kind: "hover" }, geometry: { type: "Point", coordinates: [profileHover.lng, profileHover.lat] } });
@@ -426,6 +433,7 @@ export function initGeoTools2d(hooks = {}) {
 
   function clearAll() {
     mode = null;
+    measureResultMode = null;
     pts = [];
     hoverPt = null;
     profileHover = null;
@@ -451,11 +459,12 @@ export function initGeoTools2d(hooks = {}) {
     const el = resultEl();
     if (!el) return;
     const positions = currentPositions();
-    if (mode === "distance") {
+    const measureMode = measureOverlayMode();
+    if (measureMode === "distance") {
       let total = 0;
       for (let i = 1; i < positions.length; i++) total += segDistance(positions[i - 1], positions[i]);
       el.textContent = t("tools.distanceTotal", { value: fmtDist(total) }) + `（${t("tools.points", { count: pts.length })}）`;
-    } else if (mode === "area") {
+    } else if (measureMode === "area") {
       if (positions.length >= 3) {
         let perim = segDistance(positions[positions.length - 1], positions[0]);
         for (let i = 1; i < positions.length; i++) perim += segDistance(positions[i - 1], positions[i]);
@@ -503,6 +512,7 @@ export function initGeoTools2d(hooks = {}) {
 
   // 距離・面積は測定結果を残したままモードだけ終了する
   function finishInteractive() {
+    if (mode === "distance" || mode === "area" || mode === "bearing") measureResultMode = mode;
     mode = null;
     hoverPt = null;
     updateModeButtons();
@@ -962,7 +972,7 @@ export function initGeoTools2d(hooks = {}) {
     return true;
   }
 
-  function handleDoubleClick() {
+  function finishInput() {
     if (!mode) return false;
     if (mode === "sel-poly") {
       if (pts.length >= 3) {
@@ -1014,6 +1024,14 @@ export function initGeoTools2d(hooks = {}) {
       return true;
     }
     return true;
+  }
+
+  function handleRightClick() {
+    return finishInput();
+  }
+
+  function handleDoubleClick() {
+    return finishInput();
   }
 
   function handleMouseMove(lngLat) {
@@ -1240,8 +1258,9 @@ export function initGeoTools2d(hooks = {}) {
     .map(c => Array.isArray(c) ? { lng: Number(c[0]), lat: Number(c[1]) } : { lng: Number(c.lng ?? c.longitude), lat: Number(c.lat ?? c.latitude) })
     .filter(c => Number.isFinite(c.lng) && Number.isFinite(c.lat));
 
-  function drawApiLine(line) {
+  function drawApiLine(line, resultMode = null) {
     mode = null;
+    measureResultMode = resultMode;
     pts = line;
     hoverPt = null;
     updateModeButtons();
@@ -1249,6 +1268,7 @@ export function initGeoTools2d(hooks = {}) {
 
   return {
     handleClick,
+    handleRightClick,
     handleDoubleClick,
     handleMouseMove,
     isActive: () => !!mode,
@@ -1354,7 +1374,7 @@ export function initGeoTools2d(hooks = {}) {
         segments.push(d);
         total += d;
       }
-      drawApiLine(line);
+      drawApiLine(line, "distance");
       pushOverlay();
       if (resultEl()) resultEl().textContent = t("tools.distanceTotal", { value: fmtDist(total) });
       return { ok: true, totalMeters: total, segmentsMeters: segments };
@@ -1366,11 +1386,8 @@ export function initGeoTools2d(hooks = {}) {
       let perim = segDistance(line[line.length - 1], line[0]);
       for (let i = 1; i < line.length; i++) perim += segDistance(line[i - 1], line[i]);
       const area = polygonArea(line);
-      drawApiLine(line);
-      // poly は mode==="area" 時のみ描画されるため、FC を直接組み立てる
-      const fc = buildOverlayFc();
-      fc.features.unshift({ type: "Feature", properties: { kind: "poly" }, geometry: { type: "Polygon", coordinates: [[...line, line[0]].map(p => [p.lng, p.lat])] } });
-      overlay.update(fc);
+      drawApiLine(line, "area");
+      pushOverlay();
       if (resultEl()) resultEl().textContent = t("tools.areaResult", { area: fmtArea(area), perimeter: fmtDist(perim) });
       return { ok: true, squareMeters: area, perimeterMeters: perim };
     },
@@ -1379,7 +1396,7 @@ export function initGeoTools2d(hooks = {}) {
       const line = toLngLats([from, to]);
       if (line.length < 2) return { ok: false, reason: "need 2 points" };
       const g = geodesicInverse(line[0], line[1]);
-      drawApiLine(line);
+      drawApiLine(line, "bearing");
       pushOverlay([{ type: "Feature", properties: { kind: "label", text: `${g.az1.toFixed(1)}°` }, geometry: { type: "Point", coordinates: [(line[0].lng + line[1].lng) / 2, (line[0].lat + line[1].lat) / 2] } }]);
       const result = {
         ok: true,

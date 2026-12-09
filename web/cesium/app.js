@@ -13297,10 +13297,11 @@ function setupEvents() {
     void runWmsFeatureInfo(movement.position);
   }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
 
-  // ツールモード: ダブルクリック確定とラバーバンドプレビュー
+  // ツールモード: 右クリック確定とラバーバンドプレビュー
+  let toolRightClickAt = 0;
   clickHandler.setInputAction(movement => {
-    if (geoTools) geoTools.handleDoubleClick(movement.position);
-  }, Cesium.ScreenSpaceEventType.LEFT_DOUBLE_CLICK);
+    if (geoTools && geoTools.handleRightClick(movement.position)) toolRightClickAt = performance.now();
+  }, Cesium.ScreenSpaceEventType.RIGHT_CLICK);
   clickHandler.setInputAction(movement => {
     if (geoTools) geoTools.handleMouseMove(movement.endPosition);
   }, Cesium.ScreenSpaceEventType.MOUSE_MOVE);
@@ -13329,6 +13330,10 @@ function setupEvents() {
   let lastRightClick = 0;
   viewer.canvas.addEventListener("contextmenu", event => {
     event.preventDefault();
+    if (performance.now() - toolRightClickAt < 500) {
+      toolRightClickAt = 0;
+      return;
+    }
     if (!walkModeActive) return;
     const now = performance.now();
     if (now - lastRightClick < 400) {

@@ -2,6 +2,7 @@
 // 絶対高を持つ 3D Tiles が z=0 平面から浮いて見える問題を補正する。
 // バウンディングボリュームの最小測地高を見積もり、tileset.modelMatrix に
 // ローカル Up 方向の平行移動を左掛けして最下端を z≈0 に接地させる。
+// さらに建物 batch を持つ b3dm ではタイル読込時に建物単位で最下端を z=0 へ揃える。
 // .kasc オプション: ground=off で自動接地を無効化、zoffset=<m> で高さを手動補正（+で上げる）
 
 const WGS84_A = 6378137.0;
@@ -103,6 +104,121 @@ function tilesetMinGroundHeight(tileset) {
   if (looseMin !== Infinity) return Math.max(looseMin, 0);
   const c = tileset.cartographicCenter;
   return Array.isArray(c) && Number.isFinite(c[2]) ? c[2] : null;
+}
+
+// b3dm batch table が PLATEAU/CityGML 系の建物地物を示すか。
+// 建物以外の地形メッシュや一般モデルへ一律適用すると形状を壊すため、
+// 建物メタデータを持つタイルだけを建物単位接地の対象にする
+function isBuildingBatchTable(json) {
+  if (!json || typeof json !== "object") return false;
+  const types = json.feature_type || json.featureType;
+  if (Array.isArray(types) && types.some(v => /bldg:building/i.test(String(v)))) return true;
+  return Object.keys(json).some(k => /^bldg:|^uro:Building/i.test(k));
+}
+
+// glTF primitive から batch id 属性を探す。Draco 経由では _BATCHID が
+// CUSTOM_ATTRIBUTE_n へ退避されるため、整数スカラーで頂点数と一致し、
+// batchLength に収まる属性も batch id 候補として使う
+function findBatchAttribute(attributes, vertexCount, batchLength) {
+  const direct = attributes?._BATCHID?.value;
+  if (direct && direct.length === vertexCount) return direct;
+  for (const [name, attr] of Object.entries(attributes || {})) {
+    if (!/^CUSTOM_ATTRIBUTE_/.test(name) && !/batch/i.test(name)) continue;
+    const v = attr?.value;
+    if (!(v instanceof Uint8Array || v instanceof Uint16Array || v instanceof Uint32Array)) continue;
+    if (v.length !== vertexCount) continue;
+    let max = 0, min = Infinity;
+    for (let i = 0; i < v.length; i++) { if (v[i] > max) max = v[i]; if (v[i] < min) min = v[i]; }
+    if (!Number.isFinite(batchLength) || batchLength <= 0 || max < batchLength) {
+      if (min < Infinity && max >= min) return v;
+    }
+  }
+  return null;
+}
+
+// PLATEAU LOD1 等の建物 b3dm について、建物(batch id)ごとの最下端を
+// z=groundLevel へ揃える。タイルセット全体の平行移動だけでは区域内の地形差が
+// 残り、平坦な 2D 地図上では低地側を除いて建物が数m浮いて見える。
+// ここでは幾何を押し潰さず、batch id ごとの最低zを測って鉛直方向へ平行移動する
+// ため、各建物の高さ・相対形状は保持される。
+// 戻り値: 正規化統計（対象外・失敗時は null）
+export function groundDeckBuildingBases(tile, opts = {}, groundLevel = 0) {
+  try {
+    const content = tile?.content;
+    if (!content || content._kascBuildingGrounded) return content?._kascBuildingGroundStats || null;
+    if (/^(off|false|0|no)$/i.test(String(opts.ground ?? "on"))) return null;
+    const batchJson = content.batchTableJson || content.batchTable?.json || content.batchTable;
+    if (!isBuildingBatchTable(batchJson)) return null;
+    const batchLength = Number(content.featureTableJson?.BATCH_LENGTH ?? batchJson?.BATCH_LENGTH ?? 0);
+    const m = content.modelMatrix;
+    if (!m || typeof m.clone !== "function") return null;
+    const inv = m.clone().invert();
+    const originH = Array.isArray(content.cartographicOrigin) ? Number(content.cartographicOrigin[2]) || 0 : 0;
+    const targetZ = (Number.isFinite(groundLevel) ? groundLevel : 0) + (Number(opts.zoffset ?? 0) || 0);
+    const stats = { primitives: 0, batches: 0, vertices: 0, beforeMin: Infinity, beforeMax: -Infinity, afterMin: Infinity, afterMax: -Infinity };
+    const seenPositions = new Set();
+
+    for (const mesh of content.gltf?.meshes || []) {
+      for (const prim of mesh.primitives || []) {
+        const posAttr = prim.attributes?.POSITION;
+        const pos = posAttr?.value;
+        if (!(pos instanceof Float32Array || pos instanceof Float64Array) || seenPositions.has(pos)) continue;
+        const vertexCount = Math.floor(pos.length / 3);
+        const batches = findBatchAttribute(prim.attributes, vertexCount, batchLength);
+        if (!batches) continue;
+        seenPositions.add(pos);
+
+        const minZByBatch = new Map();
+        for (let i = 0, j = 0; i < vertexCount; i++, j += 3) {
+          const z = originH + m[2] * pos[j] + m[6] * pos[j + 1] + m[10] * pos[j + 2] + m[14];
+          if (z < stats.beforeMin) stats.beforeMin = z;
+          if (z > stats.beforeMax) stats.beforeMax = z;
+          const b = batches[i];
+          if (!minZByBatch.has(b) || z < minZByBatch.get(b)) minZByBatch.set(b, z);
+        }
+        const dzByBatch = new Map();
+        for (const [b, z] of minZByBatch) dzByBatch.set(b, targetZ - z);
+
+        for (let i = 0, j = 0; i < vertexCount; i++, j += 3) {
+          const x = pos[j], y = pos[j + 1], z = pos[j + 2];
+          const qx = m[0] * x + m[4] * y + m[8] * z + m[12];
+          const qy = m[1] * x + m[5] * y + m[9] * z + m[13];
+          const qz = m[2] * x + m[6] * y + m[10] * z + m[14] + (dzByBatch.get(batches[i]) || 0);
+          pos[j] = inv[0] * qx + inv[4] * qy + inv[8] * qz + inv[12];
+          pos[j + 1] = inv[1] * qx + inv[5] * qy + inv[9] * qz + inv[13];
+          pos[j + 2] = inv[2] * qx + inv[6] * qy + inv[10] * qz + inv[14];
+        }
+
+        // accessor min/max も更新しておく（描画には直接使われないことが多いが、
+        // 後続のデバッグ/拡張が生の値を信用できるようにする）
+        const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+        for (let j = 0; j < pos.length; j += 3) {
+          for (let c = 0; c < 3; c++) {
+            if (pos[j + c] < mn[c]) mn[c] = pos[j + c];
+            if (pos[j + c] > mx[c]) mx[c] = pos[j + c];
+          }
+        }
+        posAttr.min = mn;
+        posAttr.max = mx;
+
+        for (let i = 0, j = 0; i < vertexCount; i++, j += 3) {
+          const z = originH + m[2] * pos[j] + m[6] * pos[j + 1] + m[10] * pos[j + 2] + m[14];
+          if (z < stats.afterMin) stats.afterMin = z;
+          if (z > stats.afterMax) stats.afterMax = z;
+        }
+        stats.primitives++;
+        stats.batches += minZByBatch.size;
+        stats.vertices += vertexCount;
+      }
+    }
+    if (!stats.primitives) return null;
+    content._kascBuildingGrounded = true;
+    content._kascBuildingGroundStats = stats;
+    return stats;
+  } catch (e) {
+    try { if (tile?.content) tile.content._kascBuildingGroundError = String(e?.message || e); } catch (_) {}
+    return null;
+  }
 }
 
 // タイルセットを接地させる。onTilesetLoad で呼ぶほか、MapLibre テレインの

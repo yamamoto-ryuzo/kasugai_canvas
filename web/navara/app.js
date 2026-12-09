@@ -3165,7 +3165,9 @@ try {
     const ll = pointerToLL(ev);
     if (ll) geoTools.handleMouseMove(ll);
   });
-  view.canvas?.addEventListener("dblclick", () => { geoTools.handleDoubleClick(); });
+  view.canvas?.addEventListener("contextmenu", ev => {
+    if (geoTools.handleRightClick()) ev.preventDefault();
+  });
   // 地物クリック → 属性タブを自動で開いて属性を表示(他エンジンと同じ)
   view.on("featureClick", info => {
     if (_toolClickHandled || geoTools.isActive()) { _toolClickHandled = false; return; }

@@ -28,7 +28,7 @@ import { initPrint, compositeDomMap } from "../shared/print.js";
 import { initUiConfig } from "../shared/ui-config.js";
 
 import { mvtStyle, loadMvtDecoder, loadPmtiles } from "../shared/mvt.js";
-import { groundDeckTileset } from "../shared/deck-ground.js";
+import { groundDeckTileset, groundDeckBuildingBases } from "../shared/deck-ground.js";
 import { buildDeckDrapeLayers, invalidateDeckTerrainCovers, isGoogle3dTilesUrl, withGoogleTileKey, ensureGoogleTileKeyFetch, parseDeckTile3dOpts, ensureI3sLoader, deckWantsI3s } from "../shared/deck-drape.js";
 import { qmlLegendSwatchDataUrl, defaultVectorLegendSpec, specToStyle, loadCompiledQml, compiledScaleToResRange, resToZoom, installLayerVisibilityResolver, installExprFeatureResolver, qmlLabelElement, setMapScaleGetter, trimGeoJsonLine, TRIM_PX_TO_M, linRefSamplesGeojson, splitInterpolatedGeojson, interpolatedSegmentStyle, qmlExpandGeneratedFeatures, qmlSpecHasVisual } from "../shared/qml-2d.js";
 import { markerLayersToCanvas, fillPartsToTile, shapeburstDistanceCanvas, projectPolysWebMercator, rgbaToCss, linRefFormatText } from "../shared/qml-style.js";
@@ -534,8 +534,10 @@ function makeVectorStyleFn(item) {
 // ---- deck.gl（3dtiles: 行専用・初回利用時にCDNから遅延ロード） ----
 // 軽量プレイヤー維持のため 3dtiles を含む .kasc の時だけ読み込む。
 // OL 版と同様に deck.Deck を #map 上のオーバーレイキャンバスとして viewState を
-// 手動同期する（Leaflet は2Dビューのため真俯瞰の 2.5D 表示。キャンバス単位のため
-// 全 Leaflet レイヤより手前に1枚で描かれ、Leaflet レイヤとの相互挿入はしない）
+// 手動同期する（Leaflet は2Dビューだが deck 側は perspective 投影の3D表示を
+// 維持し、高さは deck-ground.js で最下端を z=0 の接地基準へ平行移動する
+// （建物の相対高さは保持）。キャンバス単位のため全 Leaflet レイヤより手前に
+// 1枚で描かれ、Leaflet レイヤとの相互挿入はしない）
 const DECK_CDN = "https://cdn.jsdelivr.net/npm/deck.gl@9.4.1/dist.min.js";
 let deckLoadPromise = null;
 function loadDeck() {
@@ -671,6 +673,13 @@ function syncDeckLayers() {
           //   Google Photorealistic はジオリファレンス済みかつ全球規模の
           //   boundingVolume が接地高推定を狂わせるため対象外）
           if (!isGoogle3dTilesUrl(def.url)) groundDeckTileset(tileset, def.item.opts);
+        } catch (_) {}
+      },
+      // 建物 batch を持つ b3dm はタイル読込直後に建物単位で最下端を z=0 へ揃える。
+      // Tile3DLayer はこのコールバック後にサブレイヤーを作るため、ここでの位置編集が初回描画へ反映される
+      onTileLoad: tile => {
+        try {
+          if (!isGoogle3dTilesUrl(def.url)) groundDeckBuildingBases(tile, def.item.opts);
         } catch (_) {}
       },
       // タイル単位の取得/デコード失敗を可視化（黙って落ちると原因追跡不能のため）
@@ -2910,8 +2919,10 @@ map.on("moveend", () => {
   }, 400);
 });
 
-// ツールモード: ダブルクリック確定とラバーバンドプレビュー
-map.on("dblclick", () => { geoTools.handleDoubleClick(); });
+// ツールモード: 右クリック確定とラバーバンドプレビュー
+map.on("contextmenu", e => {
+  if (geoTools.handleRightClick()) e.originalEvent?.preventDefault();
+});
 map.on("mousemove", e => { geoTools.handleMouseMove(e.latlng); });
 
 // 3D Tiles ドレープ品質: ズーム確定で terrain カバー FBO を現在解像度へ作り直す

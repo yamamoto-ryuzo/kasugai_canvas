@@ -4,7 +4,7 @@
 //
 // initGeoTools({ viewer, requestRender, sampleRouteTerrain, getOrderedLayerItems,
 //   getLayerGeoJson, isVectorLayerItem, isQueryLayerItem }) → api
-// api.handleClick(pos)/handleDoubleClick(pos)/handleMouseMove(pos) は app.js の
+// api.handleClick(pos)/handleRightClick(pos)/handleMouseMove(pos) は app.js の
 // クリックハンドラから呼び、処理したら true を返す（属性ピックを抑止するため）
 import { t } from "../shared/i18n.js";
 import { liveSendFeatures, liveIsActive } from "../shared/live.js";
@@ -13,11 +13,11 @@ import { exportFeatureCollection } from "../shared/export-formats.js";
 import { collectFields } from "../shared/attr-stats.js";
 import {
   selectFeatures, aggregateWithin as aggregateInRegion, bufferGeometry,
-  circlePolygon, rectPolygon, normalizeRegion, geomBbox,
+  circlePolygon, rectPolygon, normalizeRegion, geomBbox, polygonCentroid,
 } from "../shared/spatial-ops.js";
 
 const DEG = 180 / Math.PI;
-const MIN_POINT_SPACING_M = 2; // ダブルクリック終了時に同一点が二重追加されるのを防ぐ間隔
+const MIN_POINT_SPACING_M = 2; // 確定操作時に同一点が二重追加されるのを防ぐ間隔
 
 export function initGeoTools({ viewer, requestRender, sampleRouteTerrain, getOrderedLayerItems, getLayerGeoJson, isVectorLayerItem, isQueryLayerItem, addDataLayer, fitBounds }) {
   const $ = s => document.querySelector(s);
@@ -95,6 +95,9 @@ export function initGeoTools({ viewer, requestRender, sampleRouteTerrain, getOrd
   //       | "sel-rect" | "sel-poly" | "sel-circle"
   //       | "draw-point" | "draw-line" | "draw-poly" | "draw-label"
   let mode = null;
+  let measureResultMode = null;
+  let savedDoubleClickAction = null;
+  let doubleClickSuppressed = false;
   let pts = [];        // 確定頂点 (Cartesian3)
   let hoverPt = null;  // カーソル位置のプレビュー点
   const dyn = [];      // 更新のたびに作り直す点・ラベル entity
@@ -119,6 +122,27 @@ export function initGeoTools({ viewer, requestRender, sampleRouteTerrain, getOrd
   const selResultEl = () => $("#tools-sel-result");
   const aggResultEl = () => $("#tools-agg-result");
   const currentPositions = () => (hoverPt ? [...pts, hoverPt] : pts.slice());
+  const measureOverlayMode = () => mode || measureResultMode;
+  const currentLinePositions = () => {
+    const cur = currentPositions();
+    return cur.length >= 3 && (measureOverlayMode() === "area" || mode === "sel-poly" || mode === "draw-poly") ? [...cur, cur[0]] : cur;
+  };
+
+  function syncDoubleClickSuppression() {
+    const handler = viewer.screenSpaceEventHandler;
+    const type = Cesium.ScreenSpaceEventType.LEFT_DOUBLE_CLICK;
+    if (mode) {
+      if (!doubleClickSuppressed) {
+        savedDoubleClickAction = handler.getInputAction(type) || null;
+        handler.removeInputAction(type);
+        doubleClickSuppressed = true;
+      }
+    } else if (doubleClickSuppressed) {
+      if (savedDoubleClickAction) handler.setInputAction(savedDoubleClickAction, type);
+      savedDoubleClickAction = null;
+      doubleClickSuppressed = false;
+    }
+  }
 
   function updateModeButtons() {
     const map = {
@@ -132,6 +156,7 @@ export function initGeoTools({ viewer, requestRender, sampleRouteTerrain, getOrd
       if (btn) btn.classList.toggle("tool-on", mode === m);
     }
     viewer.canvas.style.cursor = mode ? "crosshair" : "";
+    syncDoubleClickSuppression();
     // ツールドック: 対話モード中はドロップダウンを畳み1行チップへ縮退する
     notifyToolMode(mode);
   }
@@ -146,6 +171,7 @@ export function initGeoTools({ viewer, requestRender, sampleRouteTerrain, getOrd
 
   function clearAll() {
     mode = null;
+    measureResultMode = null;
     pts = [];
     hoverPt = null;
     clearOverlay();
@@ -197,11 +223,12 @@ export function initGeoTools({ viewer, requestRender, sampleRouteTerrain, getOrd
     const el = resultEl();
     if (!el) return;
     const positions = currentPositions();
-    if (mode === "distance") {
+    const measureMode = measureOverlayMode();
+    if (measureMode === "distance") {
       let total = 0;
       for (let i = 1; i < positions.length; i++) total += segDistance(positions[i - 1], positions[i]);
       el.textContent = t("tools.distanceTotal", { value: fmtDist(total) }) + `（${t("tools.points", { count: pts.length })}）`;
-    } else if (mode === "area") {
+    } else if (measureMode === "area") {
       if (positions.length >= 3) {
         let perim = segDistance(positions[positions.length - 1], positions[0]);
         for (let i = 1; i < positions.length; i++) perim += segDistance(positions[i - 1], positions[i]);
@@ -248,8 +275,8 @@ export function initGeoTools({ viewer, requestRender, sampleRouteTerrain, getOrd
     if (!lineEntity) {
       lineEntity = toolDs.entities.add({
         polyline: {
-          positions: new Cesium.CallbackProperty(currentPositions, false),
-          show: new Cesium.CallbackProperty(() => currentPositions().length >= 2, false),
+          positions: new Cesium.CallbackProperty(currentLinePositions, false),
+          show: new Cesium.CallbackProperty(() => currentLinePositions().length >= 2, false),
           width: 3,
           material: mode === "los" ? Cesium.Color.ORANGE : Cesium.Color.YELLOW,
           clampToGround: true,
@@ -257,7 +284,7 @@ export function initGeoTools({ viewer, requestRender, sampleRouteTerrain, getOrd
         },
       });
     }
-    if ((mode === "area" || mode === "sel-poly" || mode === "draw-poly") && !areaEntity) {
+    if ((measureOverlayMode() === "area" || mode === "sel-poly" || mode === "draw-poly") && !areaEntity) {
       const isPick = mode === "sel-poly" || mode === "draw-poly";
       areaEntity = toolDs.entities.add({
         polygon: {
@@ -288,13 +315,15 @@ export function initGeoTools({ viewer, requestRender, sampleRouteTerrain, getOrd
     }
     for (const p of pts) dyn.push(pointEntity(p));
     // 区間ラベル（距離・面積モードのみ）
-    if (mode === "distance" || mode === "area") {
+    if (measureOverlayMode() === "distance" || measureOverlayMode() === "area") {
       for (let i = 1; i < positions.length; i++) {
         const d = segDistance(positions[i - 1], positions[i]);
         if (d >= 1) dyn.push(labelEntity(midPoint(positions[i - 1], positions[i]), fmtDist(d)));
       }
-      if (mode === "area" && positions.length >= 3) {
+      if (measureOverlayMode() === "area" && positions.length >= 3) {
         dyn.push(labelEntity(midPoint(positions[positions.length - 1], positions[0]), fmtDist(segDistance(positions[positions.length - 1], positions[0]))));
+        const center = polygonCentroid(positions.map(c => degOf(c)));
+        if (center) dyn.push(labelEntity(Cesium.Cartesian3.fromDegrees(center.lng, center.lat), fmtArea(polygonArea(positions))));
       }
     }
     updateReadout();
@@ -311,6 +340,7 @@ export function initGeoTools({ viewer, requestRender, sampleRouteTerrain, getOrd
 
   // 距離・面積は測定結果を残したままモードだけ終了する
   function finishInteractive() {
+    if (mode === "distance" || mode === "area" || mode === "bearing") measureResultMode = mode;
     mode = null;
     hoverPt = null;
     updateModeButtons();
@@ -1049,7 +1079,7 @@ export function initGeoTools({ viewer, requestRender, sampleRouteTerrain, getOrd
     return true;
   }
 
-  function handleDoubleClick() {
+  function finishInput() {
     if (!mode) return false;
     if (mode === "sel-poly") {
       if (pts.length >= 3) {
@@ -1101,6 +1131,14 @@ export function initGeoTools({ viewer, requestRender, sampleRouteTerrain, getOrd
       return true;
     }
     return true;
+  }
+
+  function handleRightClick() {
+    return finishInput();
+  }
+
+  function handleDoubleClick() {
+    return finishInput();
   }
 
   function handleMouseMove(screenPos) {
@@ -1333,14 +1371,17 @@ export function initGeoTools({ viewer, requestRender, sampleRouteTerrain, getOrd
     .map(c => Array.isArray(c) ? Cesium.Cartesian3.fromDegrees(Number(c[0]), Number(c[1])) : (c ? Cesium.Cartesian3.fromDegrees(Number(c.lng ?? c.longitude), Number(c.lat ?? c.latitude)) : null))
     .filter(c => c && Number.isFinite(c.x));
 
-  function drawApiLine(cartes, color = Cesium.Color.YELLOW) {
+  function drawApiLine(cartes, resultMode = null) {
+    measureResultMode = resultMode;
     clearOverlay();
     pts = cartes;
+    updateModeButtons();
     updateOverlay();
   }
 
   return {
     handleClick,
+    handleRightClick,
     handleDoubleClick,
     handleMouseMove,
     isActive: () => !!mode,
@@ -1448,10 +1489,8 @@ export function initGeoTools({ viewer, requestRender, sampleRouteTerrain, getOrd
         segments.push(d);
         total += d;
       }
-      mode = "distance";
-      drawApiLine(cartes);
       mode = null;
-      updateModeButtons();
+      drawApiLine(cartes, "distance");
       if (resultEl()) resultEl().textContent = t("tools.distanceTotal", { value: fmtDist(total) });
       return { ok: true, totalMeters: total, segmentsMeters: segments };
     },
@@ -1462,10 +1501,8 @@ export function initGeoTools({ viewer, requestRender, sampleRouteTerrain, getOrd
       let perim = segDistance(cartes[cartes.length - 1], cartes[0]);
       for (let i = 1; i < cartes.length; i++) perim += segDistance(cartes[i - 1], cartes[i]);
       const area = polygonArea(cartes);
-      mode = "area";
-      drawApiLine(cartes);
       mode = null;
-      updateModeButtons();
+      drawApiLine(cartes, "area");
       if (resultEl()) resultEl().textContent = t("tools.areaResult", { area: fmtArea(area), perimeter: fmtDist(perim) });
       return { ok: true, squareMeters: area, perimeterMeters: perim };
     },
@@ -1474,10 +1511,8 @@ export function initGeoTools({ viewer, requestRender, sampleRouteTerrain, getOrd
       const cartes = toCartesians([from, to]);
       if (cartes.length < 2) return { ok: false, reason: "need 2 points" };
       const g = geodesic(cartes[0], cartes[1]);
-      mode = "bearing";
-      drawApiLine(cartes);
       mode = null;
-      updateModeButtons();
+      drawApiLine(cartes, "bearing");
       dyn.push(labelEntity(midPoint(cartes[0], cartes[1]), `${(g.startHeading * DEG).toFixed(1)}°`));
       const result = {
         ok: true,

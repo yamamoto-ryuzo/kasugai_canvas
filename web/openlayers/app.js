@@ -49,7 +49,7 @@ import { coordPins } from "../shared/coord-pins.js";
 import { formatLatLng } from "../shared/coords-format.js";
 import { installLocalCrsUI } from "../shared/coords-local.js";
 
-import { groundDeckTileset } from "../shared/deck-ground.js";
+import { groundDeckTileset, groundDeckBuildingBases } from "../shared/deck-ground.js";
 import { buildDeckDrapeLayers, invalidateDeckTerrainCovers, isGoogle3dTilesUrl, withGoogleTileKey, ensureGoogleTileKeyFetch, parseDeckTile3dOpts, ensureI3sLoader, deckWantsI3s } from "../shared/deck-drape.js";
 import { qmlLegendSwatchDataUrl, defaultVectorLegendSpec } from "../shared/qml-2d.js";
 import Style from "https://cdn.jsdelivr.net/npm/ol@10.11.0/style/Style.js";
@@ -280,8 +280,9 @@ function getViewBounds() {
 // ---- deck.gl（3dtiles: 行専用・初回利用時にCDNから遅延ロード） ----
 // MapLibre 版と同じ UMD バンドルを使い、OL では @deck.gl/openlayers を使わず
 // deck.Deck を #map 上のオーバーレイキャンバスとして viewState を手動同期する
-// （OL は2Dビューのため真俯瞰の 2.5D 表示。キャンバス単位のため全 OL レイヤより
-// 手前に1枚で描かれ、OL レイヤとの相互挿入はしない）
+// （OL は2Dビューだが deck 側は perspective 投影の3D表示を維持し、高さは
+// deck-ground.js で最下端を z=0 の接地基準へ平行移動する（建物の相対高さは保持）。
+// キャンバス単位のため全 OL レイヤより手前に1枚で描かれ、OL レイヤとの相互挿入はしない）
 const DECK_CDN = "https://cdn.jsdelivr.net/npm/deck.gl@9.4.1/dist.min.js";
 let deckLoadPromise = null;
 function loadDeck() {
@@ -381,6 +382,13 @@ function syncDeckLayers() {
           //   Google Photorealistic はジオリファレンス済みかつ全球規模の
           //   boundingVolume が接地高推定を狂わせるため対象外）
           if (!isGoogle3dTilesUrl(def.url)) groundDeckTileset(tileset, def.item.opts);
+        } catch (_) {}
+      },
+      // 建物 batch を持つ b3dm はタイル読込直後に建物単位で最下端を z=0 へ揃える。
+      // Tile3DLayer はこのコールバック後にサブレイヤーを作るため、ここでの位置編集が初回描画へ反映される
+      onTileLoad: tile => {
+        try {
+          if (!isGoogle3dTilesUrl(def.url)) groundDeckBuildingBases(tile, def.item.opts);
         } catch (_) {}
       },
       // タイル単位の取得/デコード失敗を可視化（黙って落ちると原因追跡不能のため）
@@ -2255,8 +2263,15 @@ map.on("moveend", () => {
   }, 400);
 });
 
-// ツールモード: ダブルクリック確定とラバーバンドプレビュー
-map.on("dblclick", e => { if (geoTools.handleDoubleClick()) e.preventDefault(); });
+// ツールモード: 右クリック確定とラバーバンドプレビュー
+map.getViewport().addEventListener("contextmenu", e => {
+  if (geoTools.handleRightClick()) e.preventDefault();
+});
+let lastToolClickAt = 0;
+map.on("click", e => {
+  const ll = toLonLat(e.coordinate);
+  if (geoTools.handleClick({ lng: ll[0], lat: ll[1] })) lastToolClickAt = performance.now();
+});
 map.on("pointermove", e => {
   if (e.dragging) return;
   const ll = toLonLat(e.coordinate);
@@ -2265,6 +2280,7 @@ map.on("pointermove", e => {
 
 // 地物クリック → 属性タブを自動で開いて属性を表示(Cesium 版 attr-panel と同様)
 map.on("singleclick", e => {
+  if (performance.now() - lastToolClickAt < 400) return;
   // 計測・断面・見通しツールのモードがアクティブなら属性ピックより優先して頂点拾いに使う
   {
     const ll = toLonLat(e.coordinate);
