@@ -38,7 +38,7 @@ export function initGeoTools({ viewer, requestRender, sampleRouteTerrain, getOrd
   };
   const geodesic = (a, b) => new Cesium.EllipsoidGeodesic(cartoOf(a), cartoOf(b));
   const segDistance = (a, b) => geodesic(a, b).surfaceDistance;
-  const fmtDist = m => !Number.isFinite(m) ? "-" : m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(2)} km`;
+  const fmtDist = m => !Number.isFinite(m) ? "-" : m < 1000 ? `${m.toFixed(2)} m` : `${(m / 1000).toFixed(2)} km`;
   const fmtArea = m2 => !Number.isFinite(m2) ? "-" : m2 < 1e6 ? `${Math.round(m2).toLocaleString()} m²` : `${(m2 / 1e6).toFixed(2)} km²`;
   const num = (el, fallback) => {
     const v = Number(el && el.value);

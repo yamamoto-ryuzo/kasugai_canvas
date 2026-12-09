@@ -6039,11 +6039,23 @@ function applyDefaultPolygonOutline(entity, polygonDflt, clamp, time) {
 // QML pointDisplacement の移植。QGIS C++(QgsPointDisplacementRenderer)の
 // Ring placement 準拠: tolerance 内の点群をグループ化し、重心に
 // centerSymbol + circleColor の輪郭円を描き、メンバーはリング上等間隔配置。
-// 近似点: グルーピングとリング半径はロード時カメラ縮尺で固定
-// (QGIS はズーム毎にスクリーン単位で再計算する)
+// QGIS と同様にズーム(実 m/px)変化ごとに再計算する: ds._kascDisplacement に
+// 適用済み spec を保持し、installDisplacementRescaler がカメラ停止後に
+// m/px が変わっていたらこの関数を再実行する(関数自体は冪等)
 function applyPointDisplacement(ds, spec, badgeCanvasFn) {
   const v = window._viewer;
   if (!v || !ds || !spec) return;
+  // ズーム再計算の再適用に備えて冪等化する: 前回の輪郭円/グリッド線/
+  // 中心シンボル(_kascDisplacementCenter)を除去し、変位済みメンバーの
+  // position を保存済みの元プロパティ(_kascDispOrigPos)へ戻す
+  {
+    const stale = [];
+    for (const e of ds.entities.values) {
+      if (e._kascDisplacementCenter) stale.push(e);
+      else if (e._kascDispOrigPos) { e.position = e._kascDispOrigPos; delete e._kascDispOrigPos; }
+    }
+    for (const e of stale) { try { ds.entities.remove(e); } catch (_) {} }
+  }
   const tolPx = Math.max(spec.distancePx || 30, 4);
   // 現在カメラでの m/px → 度換算(pitch≈俯瞰前提の近似)
   const h = Math.max(v.camera.positionCartographic.height, 1);
@@ -6135,9 +6147,11 @@ function applyPointDisplacement(ds, spec, badgeCanvasFn) {
       }
       circlePx = r;
     }
-    // メンバーをリング/グリッド配置へ(painter座標 +y=下 → lat では -dy)
+    // メンバーをリング/グリッド配置へ(painter座標 +y=下 → lat では -dy)。
+    // 元 position は _kascDispOrigPos へ退避しズーム再計算で復元できるようにする
     g.members.forEach((m, i) => {
       const [dx, dy] = shifts[i];
+      if (!m.e._kascDispOrigPos) m.e._kascDispOrigPos = m.e.position;
       const lon = g.lon + dx * degPerPx / cosLat;
       const lat = g.lat - dy * degPerPx;
       m.e.position = new Cesium.ConstantPositionProperty(Cesium.Cartesian3.fromDegrees(lon, lat));
@@ -6190,6 +6204,50 @@ function applyPointDisplacement(ds, spec, badgeCanvasFn) {
       be._kascDisplacementCenter = true;
     }
   }
+  // ズーム再計算用に適用 spec を保持(mpp は再計算要否の比較基準)
+  ds._kascDisplacement = { spec, badgeCanvasFn, mpp: mPerPx };
+}
+
+// pointDisplacement のズーム連動。QGIS は縮尺ごとにグルーピング/リングを
+// 再計算するため、カメラ停止後に実 m/px が 1% 超変化していたら対象 ds を
+// 冪等な applyPointDisplacement で再配置する(パンでは変わらないので走らない)。
+// installMapUnitScaler と同じ共有タイマー型の更新パターン
+let _dispInstalled = false;
+let _dispTimer = null;
+let _dispLastRun = 0;
+function installDisplacementRescaler(scene) {
+  if (_dispInstalled || !scene) return;
+  _dispInstalled = true;
+  const update = () => {
+    try {
+      const h = Math.max(scene.camera?.positionCartographic?.height || 0, 1);
+      const fov = scene.camera?.frustum?.fov || Math.PI / 3;
+      const mpp = 2 * h * Math.tan(fov / 2) / Math.max(scene.canvas?.clientHeight || 1, 1);
+      if (!(mpp > 0)) return;
+      const seen = new Set();
+      for (const d of [...vectorDataSources.map(e => e.ds), ...layerRuntimeTargets.values()]) {
+        if (!d || seen.has(d)) continue;
+        seen.add(d);
+        const reg = d._kascDisplacement;
+        if (!reg) continue;
+        if (reg.mpp > 0 && Math.abs(mpp / reg.mpp - 1) < 0.01) continue;
+        applyPointDisplacement(d, reg.spec, reg.badgeCanvasFn);
+        scene.requestRender?.();
+      }
+    } catch (_) { /* 再計算失敗は次回へ */ }
+  };
+  const run = () => {
+    if (_dispTimer) return;
+    _dispTimer = setTimeout(() => { _dispTimer = null; _dispLastRun = Date.now(); update(); }, 150);
+  };
+  try { scene.camera.moveEnd.addEventListener(run); } catch (_) {}
+  try { scene.camera.changed.addEventListener(run); } catch (_) {}
+  // moveEnd が来ない経路(スクリプト setView 等)の取りこぼしに備えた保険
+  try { scene.postRender.addEventListener(() => {
+    if (Date.now() - _dispLastRun > 800) run();
+  }); } catch (_) {}
+  // レイヤ読込が初期カメラ確定前に走った場合の追従(初回1回)
+  setTimeout(update, 800);
 }
 
 // cluster=on: 点 entity を件数バッジのピンでクラスタ表示する。
@@ -6944,6 +7002,7 @@ async function buildStyledGeoJsonDataSource(source, drape, item = null) {
     const cs = item?.qmlStyle?.cluster;
     if (cs?.kind === "displacement") {
       applyPointDisplacement(ds, cs, item?.qmlStyle?.badgeCanvas || null);
+      installDisplacementRescaler(viewer?.scene);
     } else {
       enableLayerClustering(ds, cs?.distancePx, item?.qmlStyle?.badgeCanvas || null);
     }

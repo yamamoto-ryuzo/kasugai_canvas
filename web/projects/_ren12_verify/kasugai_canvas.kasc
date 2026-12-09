@@ -1,0 +1,2 @@
+geojson: ren_embedded | canvas_data/qmltest_ren_embedded.geojson | on | style=canvas_data/qmltest_ren_embedded.qml
+geojson: ren_merged | canvas_data/qmltest_ren_merged.geojson | on | style=canvas_data/qmltest_ren_merged.qml

@@ -34,9 +34,9 @@ export function geodesicInverse(a, b) {
     if (Math.abs(lam - prev) < 1e-12) {
       const u2 = cos2A * (WGS84_A ** 2 - (WGS84_A * (1 - WGS84_F)) ** 2) / (WGS84_A * (1 - WGS84_F)) ** 2;
       const A = 1 + u2 / 16384 * (4096 + u2 * (-768 + u2 * (320 - 175 * u2)));
-      const B = u2 / 1024 * (256 + cos2A * (-128 + u2 * (74 - 47 * u2)));
+      const B = u2 / 1024 * (256 + u2 * (-128 + u2 * (74 - 47 * u2)));
       const dSig = B * sinSig * (cos2Sm + B / 4 * (cosSig * (-1 + 2 * cos2Sm ** 2)
-        - B / 6 * cos2Sm * (-3 + 4 * cos2Sm ** 2) * (-3 + 4 * cos2Sm ** 2)));
+        - B / 6 * cos2Sm * (-3 + 4 * sinSig ** 2) * (-3 + 4 * cos2Sm ** 2)));
       const az1 = Math.atan2(cosU2 * Math.sin(lam), cosU1 * sinU2 - sinU1 * cosU2 * Math.cos(lam));
       const az2 = Math.atan2(cosU1 * Math.sin(lam), -sinU1 * cosU2 + cosU1 * sinU2 * Math.cos(lam));
       return { dist: WGS84_A * (1 - WGS84_F) * A * (sig - dSig), az1: az1 * DEG, az2: az2 * DEG };

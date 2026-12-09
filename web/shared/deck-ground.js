@@ -111,8 +111,11 @@ function tilesetMinGroundHeight(tileset) {
 // opts: .kasc 行の opts（ground=off で無効化、zoffset=<m> で手動補正）
 // groundLevel: 接地先の高さ[m]（MapLibre テレインの queryTerrainElevation =
 //   DEM 標高×誇張を渡す。既定 0 = z=0 平面へ接地）
+// behavior.preserveAbsolute=true の時は自動接地と地形面への持ち上げを行わず、
+// 元の絶対高を保持する（zoffset= だけを適用）。楕円体高 DEM テレイン上では
+// PLATEAU のような測地済み 3D Tiles が既に正しい高さを持つため、このモードを使う
 // 戻り値: 適用した高さシフト[m]（未適用なら null）
-export function groundDeckTileset(tileset, opts = {}, groundLevel = 0) {
+export function groundDeckTileset(tileset, opts = {}, groundLevel = 0, behavior = {}) {
   try {
     if (!tileset) return null;
     const m = tileset.modelMatrix;
@@ -121,8 +124,9 @@ export function groundDeckTileset(tileset, opts = {}, groundLevel = 0) {
     const orig = tileset._kascOrigMatrix;
     const auto = !/^(off|false|0|no)$/i.test(String(opts.ground ?? "on"));
     const zoffset = Number(opts.zoffset ?? 0) || 0;
-    let shift = (Number.isFinite(groundLevel) ? groundLevel : 0) + zoffset;
-    if (auto) {
+    const preserveAbsolute = behavior?.preserveAbsolute === true;
+    let shift = preserveAbsolute ? zoffset : (Number.isFinite(groundLevel) ? groundLevel : 0) + zoffset;
+    if (auto && !preserveAbsolute) {
       const minH = tilesetMinGroundHeight(tileset);
       if (Number.isFinite(minH)) shift -= minH;
     }

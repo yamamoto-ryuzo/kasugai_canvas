@@ -149,7 +149,7 @@
         </div>
         <div class="feature-card">
           <h3>⛰️ 地形（<code>terrain:</code>） <span class="badge" style="background:#fd7e14;">ネイティブ: Cesium 中心</span></h3>
-          <p><code>terrain:</code> 行で地形を制御（<code>url=</code> 任意地形ソース・<code>exaggeration=</code> 垂直誇張・<code>shading=</code> 陰影・<code>generator=flat</code> フラット地形）。Cesium が全オプションに対応。MapLibre も <code>exaggeration=</code>（raster-dem テレイン）・<code>url=</code>+`encoding=`（TileJSON または {z}/{x}/{y} テンプレートの任意 DEM）・<code>shading=on|relief|both</code>（DEM 共有の hillshade/color-relief レイヤ。3D地形OFFでも陰影・段彩だけ表示可）・<code>generator=flat</code> を反映し、表示設定に陰影・段彩トグルとメルカトル/地球儀（globe）投影切替がある。<code>light:</code> 行（az=/el=/intensity=/color=）は setLight へ反映。Navara は誇張・陰影・フラットを反映。2D エンジン（OpenLayers/Leaflet/GSI Maps）では無効</p>
+          <p><code>terrain:</code> 行で地形を制御（<code>url=</code> 任意地形ソース・<code>exaggeration=</code> 垂直誇張・<code>shading=</code> 陰影・<code>generator=flat</code> フラット地形）。Cesium が全オプションに対応。MapLibre は 3D 地形が既定 ON（初期 DEM は Re:Earth Terrain 楕円体高）で、<code>exaggeration=</code>（raster-dem テレイン）・<code>url=</code>+`encoding=`（TileJSON または {z}/{x}/{y} テンプレートの任意 DEM）・<code>shading=on|relief|both</code>（DEM 共有の hillshade/color-relief レイヤ。3D地形OFFでも陰影・段彩だけ表示可）・<code>generator=flat</code> を反映し、表示設定に陰影・段彩トグルとメルカトル/地球儀（globe）投影切替がある。<code>light:</code> 行（az=/el=/intensity=/color=）は setLight へ反映。Navara は誇張・陰影・フラットを反映。2D エンジン（OpenLayers/Leaflet/GSI Maps）では無効</p>
         </div>
       </div>
       <h4>変換・代替経路（低速寄り）</h4>

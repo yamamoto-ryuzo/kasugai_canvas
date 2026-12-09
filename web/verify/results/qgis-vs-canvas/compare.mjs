@@ -5,8 +5,8 @@
 //   node compare.mjs <engine> [bbox4326] [project] [waitLayer] [solo[,solo2,...]]
 //   solo をカンマ区切りで渡すと 1 セッションで複数層を連続ペア撮影
 // 出力: web/verify/results/qgis-vs-canvas/{qgis,canvas}-<engine>[-<layer>].png
-import { resolveLiveDirs, getControlPage, LivePage } from "file:///C:/devin/qgis_live_harness/scripts/live-drive.mjs";
-import { join, dirname } from "node:path";
+import { resolveLiveDirs, LivePage } from "file:///C:/devin/qgis_live_harness/scripts/live-drive.mjs";
+import { join, dirname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ENGINE = process.argv[2] || "cesium";
@@ -36,31 +36,70 @@ let BBOX_ACT = BBOX, vw = 1556, vh = 888;
 if (!SKIPQGIS) {
 const liveDir = process.env.QGIS_LIVE_DIR || join("C:/devin/qgis_live_harness/test-results/live");
 const liveDirs = await resolveLiveDirs(liveDir);
-// 死んだセッションの live dir が残ることがあるため、status が応答する
-// geo_driver を探す(先頭=最新とは限らない)
+// 死んだセッションの live dir が多数残ると、status timeout × dir数の順次
+// スキャンで QGIS 側撮影開始まで数十分停滞する(課題22)。dir 名 qgis-<pid>
+// の pid 生存チェックで死んだ dir を接続前に除外し、生存分は status を
+// 並列に投げて応答があった driver だけスコアリングする。pid 再利用で
+// 別プロセスが居る dir は status timeout で打ち切る(並列なので1回分の
+// 待ちで済む)。応答は results.jsonl をドライバが ~200ms 周期で拾うため、
+// 生きている driver は即応答する
+const STATUS_TIMEOUT_MS = Number(process.env.LIVE_STATUS_TIMEOUT_MS || 6000);
+const livePid = (d) => {
+  const base = basename(d.pluginId ? dirname(d.dir) : d.dir);
+  const m = /^qgis-(\d+)$/.exec(base);
+  return m ? Number(m[1]) : null;
+};
+const pidAlive = (pid) => {
+  if (!pid) return true; // pid が取れない旧レイアウト/dir指定は従来通り試す
+  try { process.kill(pid, 0); return true; }
+  catch (e) { return e.code === "EPERM"; }
+};
+const geoDirs = liveDirs.filter(d => d.pluginId === "geo_driver");
+const candidates = geoDirs.filter(d => pidAlive(livePid(d)));
+console.log(`live driver dirs: ${geoDirs.length} (alive pid: ${candidates.length})`);
 let bestScore = -1;
 // 複数 QGIS が同時起動している場合、目的レイヤ(qmltest_* 等)を持つ
 // プロジェクト側を選ぶ。SOLO_LIST 先頭名でスコアリングする
 const wantName = SOLO_LIST[0] || WAIT_LAYER;
-for (const d of liveDirs.filter(d => d.pluginId === "geo_driver")) {
-  const p = new LivePage(d.dir);
-  const s = await Promise.race([p.status().catch(() => null), new Promise(r => setTimeout(() => r(null), 12000))]);
-  if (!s || !s.pid) continue;
-  let score = 0;
-  try {
-    const nm = await p.pyeval(`
+// status は全候補へ並列に投げ、応答が届いた driver から順にスコアリング。
+// score>=100(目的レイヤ所持)が見つかった時点で、残りプローブの timeout を
+// 待たずに抜ける(pid 再利用で status が応答しない候補が残っていても、
+// 生きた driver の応答 ~0.3s で選択が確定する)
+await new Promise((allDone) => {
+  let remaining = candidates.length;
+  if (!remaining) return allDone();
+  for (const d of candidates) {
+    (async () => {
+      const p = new LivePage(d.dir);
+      const s = await Promise.race([
+        p.status().catch(() => null),
+        new Promise(r => setTimeout(() => r(null), STATUS_TIMEOUT_MS)),
+      ]);
+      if (s && s.pid && bestScore < 100) {
+        let score = 0;
+        try {
+          const nm = await p.pyeval(`
 from qgis.core import QgsProject
 names = [n.layer().name() for n in QgsProject.instance().layerTreeRoot().findLayers()]
 result = str(sum(1 for x in names if x == ${JSON.stringify(wantName)})) + "/" + str(sum(1 for x in names if "qmltest" in x)) + "/" + str(len(names))
 `, { timeoutMs: 15000 });
-    const [hit, qml, total] = String(nm).split("/").map(Number);
-    score = (hit || 0) * 100 + Math.min(qml || 0, 50);
-    console.log("driver", s.pid, "layers:", nm, "score:", score);
-  } catch { score = 0; }
-  if (score > bestScore) { bestScore = score; page = p; st = s; }
-  if (score >= 100) break;
+          const [hit, qml, total] = String(nm).split("/").map(Number);
+          score = (hit || 0) * 100 + Math.min(qml || 0, 50);
+          console.log("driver", s.pid, "layers:", nm, "score:", score);
+        } catch { score = 0; }
+        if (score > bestScore) { bestScore = score; page = p; st = s; }
+      }
+      if (--remaining === 0 || bestScore >= 100) allDone();
+    })();
+  }
+});
+if (!page) {
+  // page 未確定=応答 driver 無し。getControlPage のフォールバックも同じ
+  // 死んだ dir 群を返すだけなので再スキャンせず即中断する
+  // (旧来はここで更に status timeout 分待ってからクラッシュしていた)
+  console.log(`WARN: 応答する geo_driver が無い (live dirs: ${geoDirs.length}, alive pid: ${candidates.length}) — QGIS 未起動として中断`);
+  process.exit(2);
 }
-if (!page) { page = await getControlPage(liveDir); st = await page.status().catch(e => ({ err: String(e) })); }
 if (wantName && bestScore === 0) {
   console.log(`WARN: 対象レイヤ ${wantName} を持つドライバが無い — 全 solo が NOTFOUND になり白画像を量産するため中断`);
   process.exit(2);
@@ -490,13 +529,51 @@ const setCam = `(async ({ bbox, vw, vh }) => {
     v.scene.requestRender();
     return height;
   }
-  // navara: fitBounds 未実装の3D地球。ThreeView.setCamera は Cesium 同様
-  // height をカメラ高度として受け取る(distance は未対応)。適用は次フレームで
-  // 非同期なので、呼出し側の安定化ループで再適用・確認する。
+  // navara: fitBounds 未実装の3D地球。Navara の camera.fov は垂直画角
+  // (水平画角は viewport aspect から派生)なので、Cesium 用の水平60°近似を
+  // そのまま使うと必要高度を大きく過小評価する。垂直/水平の両方向で必要
+  // 高度を求め、さらに Three カメラへ bbox 角を投影してピクセル幅/高さが
+  // viewport に収まるまで反復補正する。適用は次フレームで非同期なので、
+  // 呼出し側の安定化ループでも再適用・確認する。
   if (window.kasugaiApi.engine === "navara") {
     try {
-      if (window.kascView?.setCamera) {
-        window.kascView.setCamera({ lng: midLng, lat: midLat, height, heading: 0, pitch: -90, roll: 0 });
+      const nv = window.kascView;
+      if (nv?.setCamera) {
+        let navMod = null;
+        try { navMod = await import("@navaramap/three"); } catch (_) {}
+        const fovDeg = Number.isFinite(nv.camera?.fov) ? nv.camera.fov : 50;
+        const tanV = Math.tan((fovDeg * Math.PI / 180) / 2);
+        const tanH = tanV * aspect;
+        height = Math.max(hM / (2 * tanV), wM / (2 * tanH));
+        const applyNv = async (h) => {
+          nv.setCamera({ lng: midLng, lat: midLat, height: h, heading: 0, pitch: -90, roll: 0 });
+          try { nv.forceUpdate?.(); } catch (_) {}
+          await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+          if (!navMod?.geodeticToVector3 || !nv.camera?.raw) return null;
+          let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+          const samples = [
+            [bbox[0], bbox[1]], [bbox[0], bbox[3]], [bbox[2], bbox[1]], [bbox[2], bbox[3]],
+            [bbox[0], midLat], [bbox[2], midLat], [midLng, bbox[1]], [midLng, bbox[3]],
+          ];
+          for (const [lng, lat] of samples) {
+            const p = navMod.geodeticToVector3({ lng, lat, height: 0 });
+            p.project(nv.camera.raw);
+            if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return null;
+            const sx = (p.x + 1) * vw / 2, sy = (1 - p.y) * vh / 2;
+            minX = Math.min(minX, sx); maxX = Math.max(maxX, sx);
+            minY = Math.min(minY, sy); maxY = Math.max(maxY, sy);
+          }
+          return { width: maxX - minX, height: maxY - minY };
+        };
+        for (let i = 0; i < 10; i++) {
+          const measured = await applyNv(height);
+          if (!measured || !(measured.width > 0) || !(measured.height > 0)) break;
+          const scale = Math.max(measured.width / vw, measured.height / vh);
+          if (!Number.isFinite(scale) || scale <= 0) break;
+          if (Math.abs(1 - scale) < 0.005) break;
+          height *= scale;
+        }
+        await applyNv(height);
         return height;
       }
       window.kasugaiApi.setView?.({ lng: midLng, lat: midLat, longitude: midLng, latitude: midLat, height, heading: 0, pitch: -85 });

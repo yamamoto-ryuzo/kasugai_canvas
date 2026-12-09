@@ -227,9 +227,9 @@ function focusExtent(env) {
 // 登録時に保存した desc へ show をマージした複製を渡す
 const LAYER_MATERIAL_KEYS = ["point", "polyline", "polygon", "text", "billboard", "raster", "hillshade", "elevationHeatmap", "model", "terrain", "ellipsoid"];
 const DEFAULT_MATERIAL_KEY = { raster: "raster", "3d-tiles": "model", terrain: "terrain" };
-function navaraSetShow(entry, on) {
-  const layer = entry.layer, desc = entry.desc;
-  if (!layer || typeof layer.update !== "function" || !desc) return;
+// desc の全マテリアルへ show をマージした複製を返す。
+// レイヤ追加時の初期 desc へも同じ変換を掛けるため分離(navaraSetShow 参照)
+function descWithShow(desc, on) {
   const next = { ...desc };
   let touched = false;
   for (const k of LAYER_MATERIAL_KEYS) {
@@ -240,8 +240,34 @@ function navaraSetShow(entry, on) {
     const k = DEFAULT_MATERIAL_KEY[next.type];
     if (k) next[k] = { show: on };
   }
-  try { layer.update(next); } catch (e) { console.warn("layer visibility", e); }
+  return next;
+}
+function navaraSetShow(entry, on) {
+  const layer = entry.layer, desc = entry.desc;
+  if (!layer || typeof layer.update !== "function" || !desc) return;
+  try { layer.update(descWithShow(desc, on)); } catch (e) { console.warn("layer visibility", e); }
   if (entry === baseEntries[0]) { basemapShown = !!on; syncEllipsoidLayer(); }
+}
+// featureSet(billboard/点/線/面の実メッシュ)はレイヤ追加・update() 後も
+// 非同期で生成され続ける(タイル再読込・画像 atlas 準備待ち等)。
+// 後から生成されたメッシュには update() の show:false が届かず残存するため、
+// 生成時点で現在の表示状態(レイヤ OFF・縮尺範囲外)を強制する
+function enforceVisibilityOnFeatureCreated(item, layer) {
+  const off = () => item.visible === false || !scaleVisOk(item);
+  const hide = o => {
+    try {
+      if (o?.material && typeof o.material === "object" && "visible" in o.material) o.material.visible = false;
+      if (typeof o?.setActive === "function") o.setActive(false);
+      else if (o) o.visible = false;
+    } catch (_) {}
+  };
+  layer.on("featureCreated", ({ evaluator }) => { if (off()) hide(evaluator?.obj); });
+  // 生成後の featureChanged(LOD/タイル活性化等)が show 未反映の状態で
+  // visible を立て直すことがある。可視化の復活通知を検知して押し戻す
+  layer.on("featureVisibilityChanged", ({ featureSetId, visible }) => {
+    if (!visible || !off()) return;
+    try { hide(layer._getFeatureEvaluator?.(featureSetId)?.obj); } catch (_) {}
+  });
 }
 // 地表透明モード(base: xxx | transparent): Cesium 版の globeHidden に合わせ、
 // 透過中は ① 地表メッシュを透明化(globe.transparent+opacity0)
@@ -542,6 +568,9 @@ async function reloadLiveEntry(entry) {
   try { entry.src?.delete(); } catch (_) {}
   const r = await addKascLayer(entry.item, lastBaseUrl);
   if (r) { entry.src = r.src; entry.layer = r.layer; entry.desc = r.desc; }
+  // 作り直しは新しい desc(既定 show)で追加されるため、非表示レイヤが
+  // 復活しないよう現在の item.visible/縮尺を再適用する
+  navaraSetShow(entry, entry.item.visible !== false && scaleVisOk(entry.item));
 }
 
 // 地物単位の凡例フィルタは Navara 側で未実装（レイヤ単位マテリアルのため）
@@ -1284,7 +1313,11 @@ async function addKascLayer(item, baseUrl) {
   if (item.type === "3dtiles") {
     const src = view.addSource({ type: "3d-tiles", url });
     const desc = { type: "3d-tiles", source: src, model: { color: new Color().setHex(0xffffff), metalness: 0, roughness: 1, castShadow: true, receiveShadow: true } };
-    const layer = view.addLayer(desc);
+    // 非表示状態での追加(作り直し等)は初期 desc へ show:false を焼く。
+    // update() 後出しでは遅れて生成される featureSet(billboard 等)が
+    // show=true で作られ残存するため(addLayer 時点のマテリアルが効く)
+    const layer = view.addLayer(item.visible === false ? descWithShow(desc, false) : desc);
+    enforceVisibilityOnFeatureCreated(item, layer);
     return { src, layer, desc };
   }
   if (RASTER_TYPES.has(item.type) || item.type === "wms" || item.type === "wmts") {
@@ -1293,7 +1326,8 @@ async function addKascLayer(item, baseUrl) {
       : item.type === "wmts" ? buildWmtsTileTemplate(url, item.opts || {}) : url;
     const src = view.addSource({ type: "raster-tile", url: turl, maxZoom: Number(item.opts?.maxzoom) || 18, ...(item.opts?.minzoom ? { minZoom: Number(item.opts.minzoom) } : {}) });
     const desc = { type: "raster", source: src };
-    const layer = view.addLayer(desc);
+    const layer = view.addLayer(item.visible === false ? descWithShow(desc, false) : desc);
+    enforceVisibilityOnFeatureCreated(item, layer);
     return { src, layer, desc };
   }
   if (item.type === "mvt") {
@@ -1309,7 +1343,8 @@ async function addKascLayer(item, baseUrl) {
       polygon: { color: 0x4488cc, clampToGround: true, opacity: 0.5, transparent: true },
       polyline: { color: 0x2266aa, width: 2, clampToGround: true, opacity: 1 },
       point: { color: 0x2266aa, clampToGround: true, opacity: 1, sizeInMeters: false } };
-    const layer = view.addLayer(desc);
+    const layer = view.addLayer(item.visible === false ? descWithShow(desc, false) : desc);
+    enforceVisibilityOnFeatureCreated(item, layer);
     return { src, layer, desc };
   }
   if (VECTOR_TYPES.has(item.type)) {
@@ -1337,10 +1372,11 @@ async function addKascLayer(item, baseUrl) {
         // templated line/arrow)はズームで再配置が必要。compiled.scaleDependent
         // は @map_scale 式専用なので、生成物の有無を別フラグで保持する
         try {
-          const classes = [...(compiled.symbols?.values?.() || [])]
-            .flatMap(sym => (sym?.layers || []).map(l => l.cls));
+          const layers = [...(compiled.symbols?.values?.() || [])].flatMap(sym => sym?.layers || []);
           item._qmlScreenGen = compiled.cluster?.kind === "displacement"
-            || classes.some(c => /^(PointPatternFill|MarkerLine|HashLine|HashedLine|ArrowLine)$/.test(c || ""));
+            || layers.some(l => /^(PointPatternFill|MarkerLine|HashLine|HashedLine|ArrowLine|LinePatternFill)$/.test(l?.cls || "")
+              // 斜線ハッチ系の SimpleFill(style=b_diagonal 等)も生成線を持つ
+              || (l?.cls === "SimpleFill" && /^(horizontal|vertical|cross|b_diagonal|f_diagonal|diagonal_x|dense[1-7])$/i.test(String(l?.props?.style ?? l?.props?.fill_style ?? ""))));
         } catch (_) { item._qmlScreenGen = false; }
         const spec = compiled.evaluate?.(item._geojson?.features?.[0]?.properties || {});
         const s = specToStyle(spec);
@@ -1481,9 +1517,12 @@ async function addKascLayer(item, baseUrl) {
         const dec = spec?.line?.decor;
         if (dec?.kind !== "linref") continue;
         const tf = dec.text || {};
-        let mic = null;
+        let mic = null, micH = 0;
         if (dec.showMarker && dec.markers?.length) {
-          try { mic = markerLayersToCanvas(dec.markers)?.toDataURL() || null; } catch (_) {}
+          try {
+            const cv = markerLayersToCanvas(dec.markers);
+            if (cv) { mic = cv.toDataURL() || null; micH = cv.height || 0; }
+          } catch (_) {}
         }
         for (const smp of linRefSamplesGeojson(f.geometry, dec)) {
           lrPts.push({ type: "Feature", properties: {
@@ -1494,10 +1533,23 @@ async function addKascLayer(item, baseUrl) {
             __kasc_lrc: rgbaToCss(tf.fill || [0, 0, 0, 1]),
             __kasc_lrf: tf.family || "sans-serif",
             __kasc_lrm: mic,
+            __kasc_lmh: micH,
           }, geometry: { type: "Point", coordinates: smp.coord } });
         }
       }
       if (lrPts.length) geoData.features = [...geoData.features, ...lrPts];
+      // linref 標点マーカー: 線のみのレイヤでは hasPointGeoms/hasQmlPointGen が
+      // 偽で billboardMat が作られず __kasc_lrm の標点画像が捨てられる。
+      // 標点を持つ生成点があれば QML マーカー経路と同じ billboard を補う
+      if (!billboardMat && lrPts.some(p => p.properties?.__kasc_lrm)) {
+        billboardMat = {
+          url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+          sizeInMeters: false, size: 1,
+          geometryTypes: ["point"], transparent: true, opacity: pointO,
+          clampToGround: true, billboardFacing: "upright", rotateWithCamera: true,
+          declutter: false,
+        };
+      }
     }
     // InterpolatedLine/Lineburst: セグメント分割地物へ展開(Navara も
     // 1地物1マテリアルのため弧長分割の近似で色・幅を再現)
@@ -1527,7 +1579,7 @@ async function addKascLayer(item, baseUrl) {
         item._qmlGenSpecs = qmlExpandGeneratedFeatures(geoData, item._qml, {
           useIds: true,
           decor: { markerline: true, hashline: true, arrow: true },
-          displacement: true, metersPerPx: mpp, pointPattern: true, triangulateArrow: true, arrowCenterline: true, arrowPolygons: false, gradientMosaic: true });
+          displacement: true, metersPerPx: mpp, pointPattern: true, triangulateArrow: true, arrowCenterline: true, arrowPolygons: false, gradientMosaic: true, linePattern: true });
         item._qmlGenStats = { mpp, before: beforeGen, after: geoData.features.length,
           specs: item._qmlGenSpecs?.size || 0 };
       } catch (e) { item._qmlGenStats = { error: String(e?.message || e) }; }
@@ -1624,7 +1676,8 @@ async function addKascLayer(item, baseUrl) {
       ...(billboardMat ? { billboard: billboardMat }
         : { point: { color: css2hex(markerCss || "#d94f3d"), clampToGround: true, opacity: item._qml ? 1 : pointO, transparent: item._qml ? true : pointO < 1 } }),
       ...(textMat ? { text: textMat } : {}) };
-    const layer = view.addLayer(desc);
+    const layer = view.addLayer(item.visible === false ? descWithShow(desc, false) : desc);
+    enforceVisibilityOnFeatureCreated(item, layer);
     // QML の地物別スタイル・ラベルは FeatureEvaluator で焼き込む。
     // メッシュ種別(meshGeomType)ごとに適用キーを切り替える:
     //   polygon → color/opacity/extrudedHeight
@@ -1653,8 +1706,23 @@ async function addKascLayer(item, baseUrl) {
                 if (props.__kasc_lrs) v.size = props.__kasc_lrs;
                 if (props.__kasc_lrc) v.color = navColor(props.__kasc_lrc);
                 if (props.__kasc_lrr) v.rotation = props.__kasc_lrr;
+                // 標点マーカー併用時はラベルをマーカー右隣へ逃がす(QGIS 同様)。
+                // center 配置のラベル箱は標点を覆いマーカーが見えなくなるため
+                const lmh = Number(props.__kasc_lmh) || 0;
+                if (props.__kasc_lrm && lmh > 0) {
+                  const pad = lmh / 2 + 2;
+                  if (props.__kasc_lrr) {
+                    // 回転ラベルは線方向へずらす(__kasc_lrr の画面系角度)
+                    const rr = Number(props.__kasc_lrr) * Math.PI / 180;
+                    v.offset = { x: pad * Math.cos(rr), y: pad * Math.sin(rr) };
+                  } else {
+                    v.anchor = "left";
+                    v.offset = { x: pad, y: 0 };
+                  }
+                }
               } else if (props.__kasc_lrm && billboardMat) {
                 v.image = props.__kasc_lrm;
+                if (props.__kasc_lmh) v.size = Math.max(props.__kasc_lmh, 1);
               } else {
                 v.show = false;
               }
@@ -1705,8 +1773,15 @@ async function addKascLayer(item, baseUrl) {
               const fp0 = spec.fillParts?.[0];
               // PointPattern/RandomMarkerFill は格子・乱数点の生成 billboard が
               // 本体表現。マーカー代表色で面を塗ると生成点が埋もれるため塗らない
-              let solid = spec.fillParts?.find(pt => pt.solid)?.solid || fp0?.hatch?.color
-                || fp0?.linePattern?.color || fp0?.gradient?.color1 || null;
+              // LinePatternFill/斜線 hatch は生成線地物(qmlExpandGeneratedFeatures
+              // の linePattern 展開)が本体表現。代表色で面を塗ると斜線が
+              // 埋もれるため、ハッチ系のみの塗りでは面塗りを抑える(QGIS 準拠)
+              const hatchOnlyFill = !!spec.fillParts?.length
+                && !spec.fillParts.some(pt => pt.solid)
+                && spec.fillParts.every(pt => pt?.linePattern || pt?.hatch);
+              let solid = hatchOnlyFill ? null
+                : spec.fillParts?.find(pt => pt.solid)?.solid || fp0?.hatch?.color
+                  || fp0?.linePattern?.color || fp0?.gradient?.color1 || null;
               // グラデーションを単色へ落とす場合、始端色そのままだと
               // 全面が端部色へ偏る。Navara は面内テクスチャを持たないため
               // 両端の中間色を代表色にする(明暗差の少ない近似)
@@ -2510,6 +2585,9 @@ async function reloadEntryData(entry) {
   try { entry.src?.delete(); } catch (_) {}
   const r = await addKascLayer(entry.item, lastBaseUrl);
   if (r) { entry.src = r.src; entry.layer = r.layer; entry.desc = r.desc; }
+  // 作り直しは新しい desc(既定 show)で追加されるため、非表示レイヤが
+  // 復活しないよう現在の item.visible/縮尺を再適用する
+  navaraSetShow(entry, entry.item.visible !== false && scaleVisOk(entry.item));
 }
 
 // クエリ系レイヤーの絞り込み条件を対話的に変更し、item とインスペクタ行を
@@ -2705,7 +2783,9 @@ configureFollow({
           try { e.layer.delete(); } catch (_) {}
           try { e.src?.delete(); } catch (_) {}
           e.layer = e.src = e.desc = null;
-          void addKascLayer(e.item, lastBaseUrl).then(r => { if (r) { e.src = r.src; e.layer = r.layer; e.desc = r.desc; } });
+          // 再マウントは新しい desc(既定 show)で追加されるため、非表示レイヤが
+          // 復活しないよう追加後に現在の item.visible/縮尺を再適用する
+          void addKascLayer(e.item, lastBaseUrl).then(r => { if (r) { e.src = r.src; e.layer = r.layer; e.desc = r.desc; navaraSetShow(e, e.item.visible !== false && scaleVisOk(e.item)); } });
         }
       }, 400);
     });

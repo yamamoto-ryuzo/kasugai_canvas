@@ -2,7 +2,7 @@
 // shared/qml-style.js の compileQmlStyle が返す spec:
 //   evaluate(props) → { markers, line:{color,widthPx,dash}, fillParts:[{solid|rgba|hatch}],
 //                       outline:{color,widthPx,dash}, centroid, scale, label }
-import { loadQmlStyle, rgbaToCss, markerLayersToCanvas, fillPartsToTile, qmlLabelCanvas, setLayerVisibilityResolver, setExprFeatureResolver, setMapScaleGetter, setEvalScale, evalScaleDenom, linRefFormatText, clampMapUnitsPerPixel, MUP_PER_SCALE_DENOM, interpolatedColorAt, sizeToPx, blankCheckForPart, evalGeomExpr, qmlSpecHasVisual } from "./qml-style.js";
+import { loadQmlStyle, warnQmlStyleToConsole, rgbaToCss, markerLayersToCanvas, fillPartsToTile, shapeburstDistanceCanvas, qmlLabelCanvas, setLayerVisibilityResolver, setExprFeatureResolver, setMapScaleGetter, setEvalScale, evalScaleDenom, linRefFormatText, clampMapUnitsPerPixel, MUP_PER_SCALE_DENOM, interpolatedColorAt, sizeToPx, blankCheckForPart, evalGeomExpr, geomExpressionParts, fillPartsForGeometryPart, qmlSpecHasVisual } from "./qml-style.js";
 import { resolveKascUrl } from "./kasc.js";
 import { pointInPolygonGeom, geomBbox, isWorldMaskRing } from "./spatial-ops.js";
 
@@ -239,11 +239,15 @@ export function qmlLabelElement(compiled, props) {
 
 export async function loadCompiledQml(urlOrPath, baseUrl, engine = null) {
   const url = resolveKascUrl(urlOrPath, baseUrl);
-  return loadQmlStyle(url, async u => {
+  const compiled = await loadQmlStyle(url, async u => {
     const res = await fetch(u);
     if (!res.ok) throw new Error(`QML 取得失敗: ${u} (${res.status})`);
     return res.text();
   }, engine);
+  // 未対応/近似項目は compiled.warnings に集約される。Cesium 以外は
+  // エンジン側が警告を console へ出さないため、ここで1回だけ出す
+  warnQmlStyleToConsole(`${engine || ""}|${url}`, compiled, url);
+  return compiled;
 }
 
 function fillColorOf(spec) {
@@ -864,13 +868,97 @@ export function geomInteriorPointGeo(geom, { forceInterior = true } = {}) {
   return bestPt || [ring[0][0], ring[0][1]];
 }
 
+// --- CentroidFill の配置点(QGIS QgsCentroidFillSymbolLayer 準拠) ---
+// 外周リングだけの shoelace 面積重心(QGIS polygonCentroid は穴を引かない)
+function extRingCentroid(ring) {
+  let a2 = 0, sx = 0, sy = 0;
+  for (let i = 0; i < (ring?.length || 0) - 1; i++) {
+    const cr = ring[i][0] * ring[i + 1][1] - ring[i + 1][0] * ring[i][1];
+    a2 += cr; sx += (ring[i][0] + ring[i + 1][0]) * cr; sy += (ring[i][1] + ring[i + 1][1]) * cr;
+  }
+  if (Math.abs(a2) <= 1e-15) return null;
+  return { area: Math.abs(a2) / 2, pt: [sx / (3 * a2), sy / (3 * a2)] };
+}
+
+// 単一リングに対する内外判定(外周リングだけに使う。QGIS pointInPolygon 相当)
+function pointInRing(ring, x, y) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i], b = ring[j];
+    if ((a[1] < y && b[1] >= y) || (b[1] < y && a[1] >= y)) {
+      if (a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) <= x) inside = !inside;
+    }
+  }
+  return inside;
+}
+
+// GEOS InteriorPointArea 相当(QGIS pointOnSurface): 頂点Y の中央区間中点を
+// スキャンラインY とし、その水平線と全リング(外周+穴)の交差 x 区間で
+// 最大幅セグメントの中点を返す
+function geosPointOnSurfaceRings(rings) {
+  let minY = Infinity, maxY = -Infinity;
+  for (const r of rings) for (const p of r || []) {
+    if (p[1] < minY) minY = p[1];
+    if (p[1] > maxY) maxY = p[1];
+  }
+  if (!Number.isFinite(minY)) return null;
+  let loY = minY, hiY = maxY;
+  const centreY = (minY + maxY) / 2;
+  for (const r of rings) for (const p of r || []) {
+    const y = p[1];
+    if (y <= centreY) { if (y > loY) loY = y; }
+    else if (y < hiY) hiY = y;
+  }
+  const scanY = (loY + hiY) / 2;
+  const xs = [];
+  for (const r of rings) {
+    for (let i = 1; i < (r?.length || 0); i++) {
+      const a = r[i - 1], b = r[i];
+      if ((a[1] > scanY && b[1] > scanY) || (a[1] < scanY && b[1] < scanY)) continue;
+      if (a[1] === b[1]) continue;
+      if (a[1] === scanY && b[1] < scanY) continue;
+      if (b[1] === scanY && a[1] < scanY) continue;
+      xs.push(a[0] + (scanY - a[1]) * (b[0] - a[0]) / (b[1] - a[1]));
+    }
+  }
+  xs.sort((u, v) => u - v);
+  let best = 0, mx = null;
+  for (let i = 0; i + 1 < xs.length; i += 2) {
+    const w = xs[i + 1] - xs[i];
+    if (w > best) { best = w; mx = (xs[i] + xs[i + 1]) / 2; }
+  }
+  return mx == null ? null : [mx, scanY];
+}
+
+// CentroidFill の配置点列。QGIS 準拠:
+// - allParts=false → 最大外周パートのみ、true → 全パート
+// - onSurface=false → 外周リングの shoelace 重心(穴は無視)
+// - onSurface=true  → 穴あり or 重心が外周の外 → GEOS 式 pointOnSurface、
+//   それ以外は外周重心
+export function centroidFillPointsGeo(geom, { onSurface = false, allParts = false } = {}) {
+  const polys = geom?.type === "Polygon" ? [geom.coordinates]
+    : geom?.type === "MultiPolygon" ? (geom.coordinates || []) : [];
+  const parts = [];
+  for (const rings of polys) {
+    const ec = extRingCentroid(rings?.[0] || []);
+    if (ec) parts.push({ rings, ...ec });
+  }
+  if (!parts.length) return [];
+  const targets = allParts ? parts
+    : [parts.reduce((m, p) => (p.area > m.area ? p : m))];
+  return targets.map(({ rings, pt }) =>
+    (onSurface && (rings.length > 1 || !pointInRing(rings[0], pt[0], pt[1])))
+      ? (geosPointOnSurfaceRings(rings) || pt)
+      : pt);
+}
+
 // GeometryGenerator(spec.gg)/CentroidFill(spec.centroid) の生成地物展開。
 // Cesium(qml-render.js applyGeometryGenerators)の 2D 版として全2Dエンジン
 // で共有する。生成地物には合成 spec を __qmlSpec(feature オブジェクト自身)と
 // __kasc_gspec(properties、embedProps 時。OL/navara 等の props 参照経路用)へ
 // 埋め込む。MapLibre は properties がタイルへ直列化されるため embedProps:false
 // にして feature.__qmlSpec のみ参照する
-export function qmlExpandGeneratedFeatures(geojson, compiled, { geomGen = true, centroid = true, embedProps = true, useIds = false, decor = null, displacement = false, metersPerPx = TRIM_PX_TO_M, pointPattern = false, triangulateArrow = false, arrowCenterline = false, arrowPolygons = true, gradientMosaic = false } = {}) {
+export function qmlExpandGeneratedFeatures(geojson, compiled, { geomGen = true, centroid = true, embedProps = true, useIds = false, decor = null, displacement = false, metersPerPx = TRIM_PX_TO_M, pointPattern = false, triangulateArrow = false, arrowCenterline = false, arrowPolygons = true, gradientMosaic = false, linePattern = false } = {}) {
   if (!compiled?.evaluate || !geojson?.features?.length) return null;
   // 再適用(maplibre の @map_scale 再焼き込み等)で生成地物が増殖しないよう
   // 既存の生成地物を除去してから展開する(冪等)。識別は feature.__qmlSpec
@@ -902,8 +990,8 @@ export function qmlExpandGeneratedFeatures(geojson, compiled, { geomGen = true, 
       if (Math.abs(aby) < 1e-15) { cx = ab2x; cy = bc2y - (cx - bc2x) * bcx / bcy; }
       else if (Math.abs(bcy) < 1e-15) { cx = bc2x; cy = ab2y - (cx - ab2x) * abx / aby; }
       else {
-        cx = (ab2y - bc2y + bcx * bc2x / bcy - abx * ab2x / aby) / (bcx / bcy - abx / aby);
-        cy = ab2y - (cx - ab2x) * abx / aby;
+        cx = (bc2y - ab2y + bcx * bc2x / bcy - abx * ab2x / aby) / (bcx / bcy - abx / aby);
+        cy = bc2y - (cx - bc2x) * bcx / bcy;
       }
       return { cx, cy, r: Math.hypot(a[0] - cx, a[1] - cy) };
     };
@@ -986,7 +1074,17 @@ export function qmlExpandGeneratedFeatures(geojson, compiled, { geomGen = true, 
         if (!gen?.type) continue;
         const isPoly = /Polygon/.test(gen.type);
         if (part.kind === "fill" && isPoly) {
-          push(f, { fillParts: part.fillParts || [{ solid: null }], outline: part.outline || null }, gen);
+          const baseFillParts = part.fillParts || [{ solid: null }];
+          // @geometry_part_num 参照の色 DD(25dRenderer 壁面陰影)は
+          // MultiPolygon をパート単位の地物へ分け、生成後ジオメトリで再評価する
+          const needsPartColors = baseFillParts.some(fp => fp?.ddFillColor?.expression);
+          const pieces = needsPartColors
+            ? geomExpressionParts(gen).filter(p2 => /Polygon/.test(p2.geometry?.type || ""))
+            : [{ geometry: gen, partNum: 1 }];
+          for (const piece of pieces) {
+            const fillParts = fillPartsForGeometryPart(baseFillParts, gen, piece.partNum, f.properties || {}, compiled.vars || {});
+            push(f, { fillParts, outline: part.outline || null }, piece.geometry);
+          }
         } else if (part.kind === "line") {
           if (isPoly) {
             // 生成ポリゴンへラインシンボルは境界線として描く(QGIS 準拠)
@@ -1007,8 +1105,12 @@ export function qmlExpandGeneratedFeatures(geojson, compiled, { geomGen = true, 
       }
     }
     if (centroid && spec.centroid?.length && /Polygon/.test(f.geometry?.type || "")) {
-      const pt = geomInteriorPointGeo(f.geometry, { forceInterior: !!spec.centroid.opts?.onSurface });
-      if (pt) push(f, { markers: spec.centroid }, { type: "Point", coordinates: pt });
+      for (const pt of centroidFillPointsGeo(f.geometry, {
+        onSurface: !!spec.centroid.opts?.onSurface,
+        allParts: !!spec.centroid.opts?.allParts,
+      })) {
+        push(f, { markers: spec.centroid }, { type: "Point", coordinates: pt });
+      }
     }
     // PointPatternFill: テクスチャ fill を持たないエンジン(Navara)向けに、
     // 規則格子点を実地物として生成する経路。2D エンジンは CanvasPattern を
@@ -1037,6 +1139,81 @@ export function qmlExpandGeneratedFeatures(geojson, compiled, { geomGen = true, 
               if (!inside) continue;
               push(f, { markers: pp.markers }, { type: "Point", coordinates: [x, yy] });
               made++;
+            }
+          }
+        }
+      }
+    }
+    // LinePatternFill/斜線 SimpleFill(hatch): 実 texture fill を持たない
+    // エンジン(Navara/gsimaps)向けに、ハッチ線をポリゴン内へクリップした
+    // 線地物として生成する経路。間隔・角度は画面 px 基準のため現 m/px で
+    // 度換算する(pointPattern 経路と同規約・再生成で縮尺に追従)
+    if (linePattern && /Polygon/.test(f.geometry?.type || "")) {
+      const bb0 = geomBbox(f.geometry);
+      if (bb0 && bb0[2] > bb0[0] && bb0[3] > bb0[1]) {
+        const lat0 = (bb0[1] + bb0[3]) / 2;
+        const mpp0 = Number(metersPerPx) || TRIM_PX_TO_M;
+        const degLonPx = mpp0 / Math.max(111319.9 * Math.cos(lat0 * Math.PI / 180), 1e-6);
+        const degLatPx = mpp0 / 111319.9;
+        // 角度規約は共有タイルの drawHatch と同じ(画面 y 下向きの px 空間で
+        // θ 回転した縦線群)。度座標→(東x+, 南y+)px へ写してクリップする
+        const toPx = p => [(p[0] - bb0[0]) / degLonPx, (bb0[3] - p[1]) / degLatPx];
+        const toDeg = p => [bb0[0] + p[0] * degLonPx, bb0[3] - p[1] * degLatPx];
+        const ringsPx = (f.geometry.type === "Polygon" ? f.geometry.coordinates
+          : (f.geometry.coordinates || []).flat()).map(r => (r || []).map(toPx));
+        let segBudget = 600; // 巨大ポリゴン×細間隔の際の地物爆発を抑える上限
+        for (const fp of spec.fillParts || []) {
+          if (segBudget <= 0) break;
+          // [角度deg, 色, 幅px] の組を fill part 種別ごとに展開
+          const sets = fp?.linePattern
+            ? [[fp.linePattern.angleDeg ?? 45, fp.linePattern.color, fp.linePattern.widthPx, fp.linePattern.spacingPx]]
+            : fp?.hatch ? (fp.hatch.angles || []).map(a => [a, fp.hatch.color, 1, fp.hatch.spacingPx]) : null;
+          if (!sets?.length) continue;
+          const off = fp.offsetPx || null;
+          for (const [deg0, color, widthPx, spacing0] of sets) {
+            const spacingPx = Math.max(spacing0 || 4, 2);
+            const th = (Number(deg0) || 0) * Math.PI / 180;
+            // drawHatch は rotate(θ) した縦線 → 原点 k·s·(cosθ,sinθ)・
+            // 方向 (−sinθ,cosθ) の直線群。法線 n=(cosθ,sinθ) で p·n=c と表す
+            const nx = Math.cos(th), ny = Math.sin(th);
+            const dx = -Math.sin(th), dy = Math.cos(th);
+            const cOff = (off?.[0] || 0) * nx + (off?.[1] || 0) * ny;
+            let pMin = Infinity, pMax = -Infinity;
+            for (const ring of ringsPx) for (const p of ring) {
+              const v = p[0] * nx + p[1] * ny;
+              if (v < pMin) pMin = v;
+              if (v > pMax) pMax = v;
+            }
+            if (!Number.isFinite(pMin)) continue;
+            const k0 = Math.ceil((pMin - cOff) / spacingPx), k1 = Math.floor((pMax - cOff) / spacingPx);
+            for (let k = k0; k <= k1 && segBudget > 0; k++) {
+              const c = k * spacingPx + cOff; // 直線 {p·n = c}、点 p(t)=c·n+t·d
+              const ts = [];
+              for (const ring of ringsPx) {
+                for (let i = 0; i < ring.length - 1; i++) {
+                  const a = ring[i], b = ring[i + 1];
+                  const ex = b[0] - a[0], ey = b[1] - a[1];
+                  const den = dx * ey - dy * ex;
+                  if (Math.abs(den) < 1e-9) continue;
+                  const t = ((a[0] - c * nx) * ey - (a[1] - c * ny) * ex) / den;
+                  const u = ((c * nx + t * dx - a[0]) * ex + (c * ny + t * dy - a[1]) * ey) / (ex * ex + ey * ey);
+                  if (u < -1e-9 || u > 1 + 1e-9) continue;
+                  if (!ts.some(v => Math.abs(v - t) < 1e-4)) ts.push(t);
+                }
+              }
+              if (ts.length < 2) continue;
+              ts.sort((a, b) => a - b);
+              // 交点区間ごとに中点の包含判定(穴・MultiPolygon・頂点接触を吸収)
+              for (let i = 0; i + 1 < ts.length && segBudget > 0; i++) {
+                const tm = (ts[i] + ts[i + 1]) / 2;
+                const md = toDeg([c * nx + tm * dx, c * ny + tm * dy]);
+                if (!pointInPolygonGeom(md[0], md[1], f.geometry)) continue;
+                const p0 = toDeg([c * nx + ts[i] * dx, c * ny + ts[i] * dy]);
+                const p1 = toDeg([c * nx + ts[i + 1] * dx, c * ny + ts[i + 1] * dy]);
+                push(f, { line: { color, widthPx: Math.max(widthPx || 1, 0.5), cap: "butt" } },
+                  { type: "LineString", coordinates: [p0, p1] });
+                segBudget--;
+              }
             }
           }
         }
@@ -1248,6 +1425,7 @@ export function qmlExpandGeneratedFeatures(geojson, compiled, { geomGen = true, 
               ...(f.properties || {}), __kasc_ggen: 1, __kasc_lronly: 1,
               __kasc_lrt: linRefFormatText(smp.dist, d.num),
               __kasc_lrr: d.rotate ? -(smp.angle * 180 / Math.PI) : 0,
+              __kasc_lro: (d.labelOffsetPx || [0, 0]).join(","),
             }, geometry: { type: "Point", coordinates: smp.coord } };
             nf.__qmlSpec = d.showMarker && d.markers?.length ? { markers: d.markers } : { markers: [] };
             if (useIds) { nf.properties.__kasc_gspec = ++nextId; specMap.set(nextId, nf.__qmlSpec); }
@@ -1757,8 +1935,8 @@ export function arrowLinePolygonRings(lines, decor, px) {
     if (aby === 0) { cx = ab2x; cy = bc2y - (cx - bc2x) * bcx / bcy; }
     else if (bcy === 0) { cx = bc2x; cy = ab2y - (cx - ab2x) * abx / aby; }
     else {
-      cx = (ab2y - bc2y + bcx * bc2x / bcy - abx * ab2x / aby) / (bcx / bcy - abx / aby);
-      cy = ab2y - (cx - ab2x) * abx / aby;
+      cx = (bc2y - ab2y + bcx * bc2x / bcy - abx * ab2x / aby) / (bcx / bcy - abx / aby);
+      cy = bc2y - (cx - bc2x) * bcx / bcy;
     }
     return { cx, cy, r: Math.hypot(a[0] - cx, a[1] - cy) };
   };
@@ -1986,7 +2164,7 @@ export function applyInvertedMaskGeojson(geojson) {
 
 // --- OpenLayers: feature → ol.style.Style のスタイル関数を生成
 export function olQmlStyleFunction(compiled, OL, viewInfo = null) {
-  const { Style, Fill, Stroke, Circle: CircleStyle, Icon, Text, Point, MultiLineString, LineString, Polygon } = OL;
+  const { Style, Fill, Stroke, Circle: CircleStyle, Icon, Text, Point, MultiPoint, MultiLineString, LineString, Polygon } = OL;
   const strokeOf = (line) => new Stroke({
     color: rgbaToCss(line.color), width: line.widthPx ?? 1.5,
     lineDash: line.dash || undefined,
@@ -2016,6 +2194,28 @@ export function olQmlStyleFunction(compiled, OL, viewInfo = null) {
       }
     }
     return maxX > minX && maxY > minY ? [minX, minY, maxX, maxY] : null;
+  };
+  // Shapeburst の距離場は地物形状依存。useWholeShape 正規化はズームに依存しないため、
+  // feature+geometry revision 単位でキャッシュして再レンダリング毎の再計算を避ける
+  const shapeburstCache = new WeakMap();
+  const cachedShapeburstTile = (feature, geom, gp, mpp) => {
+    try {
+      const type = geom?.getType?.() || "";
+      const rev = geom?.getRevision?.() || 0;
+      const key = JSON.stringify([type, rev, gp?.color1, gp?.color2, gp?.useWholeShape, gp?.maxDistancePx, gp?.blurRadiusPx, gp?.ignoreRings]);
+      let ent = shapeburstCache.get(feature);
+      // use_whole_shape=0 の max_distance と blur_radius は画面 px 指定のため、
+      // 描画解像度が5%以上変わったら距離場を現在の m/px で再生成して追随させる
+      const mppDep = !gp?.useWholeShape || (Number(gp?.blurRadiusPx) > 0);
+      const mppOk = mppDep && Number.isFinite(mpp) && mpp > 0;
+      if (ent?.key === key && ent.tile && (!mppOk || (ent.mpp > 0 && Math.abs(mpp - ent.mpp) / ent.mpp <= 0.05))) return ent.tile;
+      const coords = geom?.getCoordinates?.();
+      const polys = type === "Polygon" ? [coords] : type === "MultiPolygon" ? coords : null;
+      const tile = shapeburstDistanceCanvas(polys, gp, mppOk ? { mpp } : undefined);
+      ent = { key, tile, mpp: mppOk ? mpp : 0 };
+      shapeburstCache.set(feature, ent);
+      return tile;
+    } catch (_) { return null; }
   };
   const clippedTileStyle = (tile, stretch, zIndex) => new Style({
     zIndex,
@@ -2095,7 +2295,14 @@ export function olQmlStyleFunction(compiled, OL, viewInfo = null) {
         const ext = geom?.getExtent?.();
         if (ext && ext[2] > ext[0] && ext[3] > ext[1]) fillAspect = (ext[2] - ext[0]) / (ext[3] - ext[1]);
       } catch (_) {}
-      const { solidBase, tile } = fillPartsToTile(spec.fillParts, { includeRandom: false, aspect: fillAspect });
+      // ShapeburstFill は bbox 近似タイルではなく、地物リングから距離場を作る。
+      // 複合シンボル(単色下地+shapeburst等)では従来の共有タイルへフォールバックする
+      const shapeGp = spec.fillParts.length === 1 ? spec.fillParts[0]?.gradient : null;
+      // resolution は projection units/px(EPSG:3857 ならメルカトル m/px)で
+      // ポリゴン座標と同単位のため、そのまま画面px換算の mpp として渡せる
+      const shapeTile = shapeGp?.shapeburst ? cachedShapeburstTile(feature, geom, shapeGp, resolution) : null;
+      const { solidBase, tile: sharedTile } = fillPartsToTile(spec.fillParts, { includeRandom: false, aspect: fillAspect });
+      const tile = shapeTile || sharedTile;
       const isFeatureGradient = spec.fillParts.some(pt => pt.gradient);
       if (tile) {
         // Gradient/Shapeburst は bbox 全体の1枚絵、反復パターンは画面原点基準の
@@ -2181,38 +2388,19 @@ export function olQmlStyleFunction(compiled, OL, viewInfo = null) {
     const interiorPtOf = gg => gg?.getInteriorPoint ? gg.getInteriorPoint()
       : gg?.getInteriorPoints ? new Point(gg.getInteriorPoints().getCoordinates()[0])
       : null;
-    // CentroidFill は QGIS 同様に面積重心を使う(OL の getInteriorPoint は
-    // 内部代表点で、四角形でも配置がずれる)。最大外周パート+穴の符号付き
-    // shoelace 合成で平面近似する
-    const centroidPtOf = (gg, forceInterior = false) => {
+    // CentroidFill は QGIS 同様の配置点を使う(OL の getInteriorPoint は
+    // 内部代表点で、四角形でも配置がずれる)。外周 shoelace 重心 /
+    // onSurface+穴あり時は GEOS 式 pointOnSurface(centroidFillPointsGeo)
+    const centroidPtOf = (gg, onSurface = false, allParts = false) => {
       if (!gg) return null;
-      const polys = gg.getType?.() === "Polygon" ? [gg.getCoordinates()]
-        : gg.getType?.() === "MultiPolygon" ? gg.getCoordinates() : [];
-      // 全パート面積重み付き + 穴差し引きの shoelace 重心。
-      // リング向きに依存しないよう絶対面積へ外周/穴の符号を掛ける
-      let totalA = 0, sumX = 0, sumY = 0;
-      for (const rings of polys) {
-        for (let ri = 0; ri < (rings?.length || 0); ri++) {
-          const ring = rings[ri];
-          let a = 0, x = 0, y = 0;
-          for (let i = 0; i < (ring?.length || 0) - 1; i++) {
-            const cr = ring[i][0] * ring[i + 1][1] - ring[i + 1][0] * ring[i][1];
-            a += cr;
-            x += (ring[i][0] + ring[i + 1][0]) * cr;
-            y += (ring[i][1] + ring[i + 1][1]) * cr;
-          }
-          if (Math.abs(a) <= 1e-12) continue;
-          const area = Math.abs(a) / 2;
-          const sign = ri === 0 ? 1 : -1;
-          totalA += sign * area;
-          sumX += (x / (3 * a)) * sign * area;
-          sumY += (y / (3 * a)) * sign * area;
-        }
-      }
-      if (Math.abs(totalA) <= 1e-12) return interiorPtOf(gg);
-      const pt = [sumX / totalA, sumY / totalA];
-      if (forceInterior && gg.intersectsCoordinate && !gg.intersectsCoordinate(pt)) return interiorPtOf(gg);
-      return new Point(pt);
+      const type = gg.getType?.();
+      const polys = type === "Polygon" ? [gg.getCoordinates()]
+        : type === "MultiPolygon" ? gg.getCoordinates() : [];
+      const pts = centroidFillPointsGeo(
+        { type: polys.length > 1 ? "MultiPolygon" : "Polygon", coordinates: polys.length > 1 ? polys : polys[0] },
+        { onSurface, allParts });
+      if (!pts.length) return interiorPtOf(gg);
+      return pts.length === 1 ? new Point(pts[0]) : (MultiPoint ? new MultiPoint(pts) : new Point(pts[0]));
     };
     // 線端トリム: 描画ごとの resolution で画面px→地図単位へ正確換算し
     // geometry を切断して返す(基準縮尺近似ではなく実縮尺で再現できる)
@@ -2334,9 +2522,12 @@ export function olQmlStyleFunction(compiled, OL, viewInfo = null) {
       }
     }
     // CentroidFill: ポリゴン内部点へマーカーを描く
-    if (spec.centroid?.length && /Polygon/.test(geomType) && centroidPtOf(geom, !!spec.centroid.opts?.onSurface)) {
+    const cPt = spec.centroid?.length && /Polygon/.test(geomType)
+      ? centroidPtOf(geom, !!spec.centroid.opts?.onSurface, !!spec.centroid.opts?.allParts)
+      : null;
+    if (cPt) {
       extra.push(new Style({
-        geometry: centroidPtOf(geom, !!spec.centroid.opts?.onSurface),
+        geometry: cPt,
         image: new Icon({ img: markerLayersToCanvas(spec.centroid), anchor: [0.5, 0.5] }),
       }));
     }
@@ -2502,9 +2693,11 @@ const MLB_MAP = { multiply: "multiply", screen: "screen", overlay: "overlay", li
 export function maplibreApplyQml(geojson, compiled, { metersPerPx = TRIM_PX_TO_M } = {}) {
   if (compiled.inverted) applyInvertedMaskGeojson(geojson);
   // GeometryGenerator 生成地物を展開(__qmlSpec は feature オブジェクトへ。
-  // centroid は __kasc_cicon 経路が既にあるため展開しない。
-  // arrow はポリゴン生成で対応、displacement は座標変位で対応)
-  qmlExpandGeneratedFeatures(geojson, compiled, { centroid: false, embedProps: false,
+  // centroid も展開する: MapLibre ネイティブのポリゴン symbol 配置
+  // (__kasc_cicon)は polylabel 系アンカーで面積重心にならず、非対称・穴あき
+  // 形状で QGIS とずれるため、生成点地物へ __kasc_icon で配置する
+  // (arrow はポリゴン生成で対応、displacement は座標変位で対応)
+  qmlExpandGeneratedFeatures(geojson, compiled, { centroid: true, embedProps: false,
     decor: { arrow: true, filledline: true }, displacement: true, metersPerPx });
   // このQMLで使う画像レジストリ(map.addImage する canvas/dataURL → id)
   const icons = new Map();  // id → canvas (点シンボル・centroid)
@@ -2515,13 +2708,6 @@ export function maplibreApplyQml(geojson, compiled, { metersPerPx = TRIM_PX_TO_M
     const cv = spec.markers?.length ? markerLayersToCanvas(spec.markers) : null;
     if (!cv) return null;
     const key = `qi${uid}_${icons.size}`;
-    icons.set(key, cv);
-    return key;
-  };
-  const centroidIconId = spec => {
-    const cv = spec.centroid?.length ? markerLayersToCanvas(spec.centroid) : null;
-    if (!cv) return null;
-    const key = `qc${uid}_${icons.size}`;
     icons.set(key, cv);
     return key;
   };
@@ -2593,7 +2779,11 @@ export function maplibreApplyQml(geojson, compiled, { metersPerPx = TRIM_PX_TO_M
     if (compiled.symbolLevels && Number.isFinite(spec.zRank)) {
       feature.properties.__kasc_zkey = spec.zRank;
     }
-    if (s.fill && !(spec.fillParts?.some(pt => pt.pointPattern?.random) && !spec.fillParts?.some(pt => pt.solid))) {
+    // ShapeburstFill は app.js 側で地物 bbox へ貼る image source overlay が
+    // 描画を担う。fill 色/近似 fill-pattern を下地へ残すと、アルファ付き
+    // shapeburst で二重描画になり縁色が濃くなるため、単独 shapeburst では焼かない
+    const pureShapeburstFill = spec.fillParts?.length === 1 && !!spec.fillParts[0]?.gradient?.shapeburst;
+    if (s.fill && !pureShapeburstFill && !(spec.fillParts?.some(pt => pt.pointPattern?.random) && !spec.fillParts?.some(pt => pt.solid))) {
       feature.properties.__kasc_fill = s.fill;
       feature.properties.__kasc_fill_opaque = cssOpaque(s.fill);
     }
@@ -2662,11 +2852,11 @@ export function maplibreApplyQml(geojson, compiled, { metersPerPx = TRIM_PX_TO_M
       const id = iconId(spec);
       if (id) feature.properties.__kasc_icon = id;
     }
-    // CentroidFill: ポリゴン中心へのアイコン
-    const cid = spec.centroid?.length ? centroidIconId(spec) : null;
-    if (cid) feature.properties.__kasc_cicon = cid;
+    // CentroidFill: ポリゴン中心へのアイコン(生成点地物経路へ移行済み。
+    // ポリゴン symbol 配置は polylabel 系アンカーで QGIS の面積重心と
+    // ずれるため __kasc_cicon は焼かない)
     // 塗りパターン(ハッチ・ラインパターン・点パターン・画像・グラデーション)
-    const fid = spec.fillParts?.length ? fillPatId(spec) : null;
+    const fid = (spec.fillParts?.length && !pureShapeburstFill) ? fillPatId(spec) : null;
     if (fid) feature.properties.__kasc_fillpat = fid;
     // 破線: line-dasharray はデータ駆動不可のためパターンIDでグルーピング
     const _ls = spec.line ?? spec.outline;

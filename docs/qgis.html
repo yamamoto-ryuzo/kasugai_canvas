@@ -190,7 +190,8 @@
       <code>centerSymbol</code> は Cesium の件数バッジへ適用）・
       pointDisplacement（Cesium は QGIS C++ 準拠の Ring/ConcentricRings/Grid
       配置・輪郭円・centerSymbol を再現。他エンジンは共有の座標変位で
-      リング/グリッド配置を近似し、グルーピング距離は基準縮尺固定）・
+      リング/グリッド配置を近似する。グルーピング距離・リング半径は
+      QGIS と同様にズームごと現在縮尺で再計算される）・
       invertedPolygonRenderer（地物を穴とした世界矩形マスクで再現）・
       25dRenderer（固定高さの押出し近似）・
       RandomMarkerFill（count_method=面積密度時は間隔を
@@ -312,7 +313,9 @@
       <tr>
       <td>シンボルが参照する画像（SVG/ラスタ）</td>
       <td><code>canvas_data/</code> へ複製し .qml 内の参照を書き換え
-      （QGIS 内蔵 SVG や絶対パスも拾う）</td>
+      （QGIS 内蔵 SVG や絶対パスも拾う）。Canvas で読めない画像は
+      QGIS の欠損プレースホルダと同じ「?」グリフで代替
+      （マーカー・塗りパターン・ラスタ線すべてで統一）</td>
       </tr>
       <tr>
       <td>GPKG への「スタイルをデータベースに保存」</td>
@@ -348,7 +351,10 @@
       canvas 画像を <code>billboard</code> マテリアルの地物別
       <code>image</code>（dataURL→テクスチャアトラス）で描画し、
       invertedPolygonRenderer は世界矩形−地物穴マスク、25d/押出しは
-      <code>extrudedHeight</code> で再現。<code>&lt;labeling&gt;</code> は
+      <code>extrudedHeight</code> で再現。LinePatternFill・斜線ハッチは
+      ポリゴン内へクリップした生成線地物（現縮尺へ追従して再配置）、
+      PointPatternFill は格子点・GradientFill は矩形モザイクの生成地物で
+      近似する。<code>&lt;labeling&gt;</code> は
       <code>text</code> マテリアル＋FeatureEvaluator で地物ごとラベル
       文字列・サイズ・declutter 優先度を評価（フォントは Google Fonts CSS
       から unicode-range 分割で登録し、取得失敗時はラベル非表示）。
@@ -363,7 +369,9 @@
       <code>&lt;labeling&gt;</code> は iframe 内 Leaflet の permanent tooltip
       で描画する。invertedPolygonRenderer・GeometryGenerator・CentroidFill・
       線装飾（MarkerLine/HashLine/ArrowLine/LinearReferencing/InterpolatedLine）・
-      pointDisplacement も共有の生成地物/マスク変換で近似する。パターン塗り・
+      pointDisplacement も共有の生成地物/マスク変換で近似する。LinePatternFill・
+      斜線ハッチはポリゴン内へクリップした生成線地物で再現する（Globe モードも
+      同じ生成線が Cesium ポリラインとして出る）。それ以外のパターン塗り・
       heatmapRenderer・pointCluster は未対応またはフォールバック、Globe モードは
       点・線・面の簡易色近似（実機検証: <code>web/verify/results/qml-gaps/gsimaps.png</code>）。</p>
       <p>MapLibre のベクター拡張: <code>extrude=&lt;m&gt;</code>/<code>z=&lt;m&gt;</code>

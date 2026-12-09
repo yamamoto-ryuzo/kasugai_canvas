@@ -31,6 +31,7 @@ import { initUiConfig } from "../shared/ui-config.js";
 import { groundDeckTileset } from "../shared/deck-ground.js";
 import { buildDeckDrapeLayers, invalidateDeckTerrainCovers, isGoogle3dTilesUrl, withGoogleTileKey, ensureGoogleTileKeyFetch, parseDeckTile3dOpts, ensureI3sLoader, deckWantsI3s } from "../shared/deck-drape.js";
 import { qmlLegendSwatchDataUrl, defaultVectorLegendSpec, installLayerVisibilityResolver, installExprFeatureResolver, bakeQmlLabels, maplibreApplyQml, setMapScaleGetter } from "../shared/qml-2d.js";
+import { shapeburstDistanceCanvas, projectPolysWebMercator } from "../shared/qml-style.js";
 import { renderLayerLegendPicker } from "../shared/legend-tab.js";
 import { createPanelHost, attachPanelApi } from "../shared/plugin-panels.js";
 import { renderLayerView, bindLayerView } from "../shared/layer-view.js";
@@ -186,6 +187,12 @@ function currentMetersPerPx() {
   const lat = map.getCenter().lat;
   return (156543.03392 * Math.cos(lat * Math.PI / 180)) / Math.pow(2, map.getZoom() + 1);
 }
+// メルカトル投影座標→画面 px の m/px。use_whole_shape=0 の ShapeburstFill の
+// max_distance/blur_radius は画面 px 指定なので、投影座標の距離場画像へ
+// 換算する mpp として返す(メルカトル m/px は緯度に依らず zoom のみで決まる)
+function currentMercatorMpp() {
+  return 156543.03392 / Math.pow(2, map.getZoom() + 1);
+}
 
 // markerCanvas/fill tile の画像を map.addImage で登録する。
 // MapLibre 系は HTMLCanvasElement 非対応の版があるため
@@ -204,6 +211,245 @@ function registerQmlImages(applied) {
     }
   }
 }
+
+// QML pointCluster centerSymbol を MapLibre の style image として登録する。
+// shared/qml-style.js の badgeCanvas(count) は @cluster_size を埋め込んだ
+// canvas を返す。MapLibre クラスタ件数はズーム/範囲で動的に変わるため、
+// 小さい件数は事前登録し、読み込まれたクラスタタイルの point_count は
+// sourcedata ごとに scan して不足分だけ追加登録する。
+function registerQmlClusterBadgeRenderer(item, sid, pointFeatureCount) {
+  if (!item?._qml?.badgeCanvas) return null;
+  const prefix = `${sid}-qmlcluster-badge-`;
+  const seen = new Set();
+  const registerCount = n => {
+    n = Math.floor(Number(n));
+    if (!Number.isFinite(n) || n < 2 || seen.has(n)) return;
+    seen.add(n);
+    try {
+      const cv = item._qml.badgeCanvas(n);
+      const id = `${prefix}${n}`;
+      if (!cv || map.hasImage(id)) return;
+      const ctx = cv.getContext?.("2d");
+      if (!ctx) return;
+      map.addImage(id, {
+        width: cv.width,
+        height: cv.height,
+        data: ctx.getImageData(0, 0, cv.width, cv.height).data,
+      });
+    } catch (e) { console.warn("QML cluster badge 登録失敗:", n, e); }
+  };
+  // 実用上ほぼ全ての小規模クラスタを初回描画から表示できる範囲だけ先に登録。
+  // これを超える件数は下記 scan で実際に生成された point_count だけを拾う
+  for (let n = 2, end = Math.min(Math.max(pointFeatureCount || 0, 2), 64); n <= end; n++) registerCount(n);
+  let scanScheduled = false;
+  const scan = () => {
+    scanScheduled = false;
+    if (!map.getSource(sid)) {
+      map.off("sourcedata", onSourceData);
+      return;
+    }
+    let feats = [];
+    try { feats = map.querySourceFeatures(sid) || []; } catch (_) { feats = []; }
+    for (const f of feats) {
+      const p = f?.properties || {};
+      if (p.cluster || p.point_count != null) registerCount(p.point_count);
+    }
+  };
+  const onSourceData = e => {
+    if (e?.sourceId && e.sourceId !== sid) return;
+    if (scanScheduled) return;
+    scanScheduled = true;
+    requestAnimationFrame(scan);
+  };
+  map.on("sourcedata", onSourceData);
+  scan();
+  return {
+    imageExpression: ["concat", prefix, ["to-string", ["get", "point_count"]]],
+  };
+}
+// ShapeburstFill を MapLibre の fill-pattern ではなく image source として重ねる。
+// fill-pattern は地物 bbox 基準へ変形できずタイル反復になるため、地物 bbox に
+// 正確に貼る透明マスク付き距離場画像を fill の上・line の下へ挿入する。
+// 1地物1ソースだと多数地物で MapLibre の source 数・GPU texture・レイヤ数が
+// 線形増加するため、地物を空間的にグループ化し、グループの union bbox へ
+// 各地物の距離場を投影位置で合成した集約 canvas を1ソースとして使う
+// (上限 SHAPEBURST_MAX_SOURCES)。各地物の距離場は自身の形状で作ったものを
+// その投影位置へ描くだけなので見た目は1地物1ソースと同等。地物数が上限以下
+// なら全て単地物グループ=従来通り地物ごとのソースになる
+const SHAPEBURST_MAX_SOURCES = 16;
+// 集約 canvas の総ピクセル上限(GPU テクスチャメモリの暴走防止)
+const SHAPEBURST_TOTAL_PX_CAP = 16_000_000;
+// projectPolysWebMercator の逆変換。集約ソースの角座標は投影 union bbox
+// から復元する(canvas 画素↔投影座標の線形対応を保つため lon/lat 直スキャンではなく
+// メルカトル座標で bbox を持ち、ここで四隅だけ 4326 へ戻す)
+function unprojectWebMercator(x, y) {
+  const R = 6378137;
+  return [x / R * 180 / Math.PI, (2 * Math.atan(Math.exp(y / R)) - Math.PI / 2) * 180 / Math.PI];
+}
+function addShapeburstImageOverlays(geojson, compiled, sid, beforeLid, item, zoomRange, lids, opas) {
+  const extraSids = [];
+  if (item) item._shapeburstRegen = null;
+  if (!compiled?.evaluate || !beforeLid || !map.getLayer(beforeLid)) return extraSids;
+  // 1) 地物ごとの距離場 canvas と投影 bbox を集める
+  // use_whole_shape=0 の max_distance/blur_radius は画面 px 指定なので、
+  // 投影座標→画面 px のメルカトル m/px を距離場生成へ渡す(zoomend で再生成)
+  const mpp = currentMercatorMpp();
+  const mppOpt = mpp > 0 ? { mpp } : undefined;
+  const feats = [];
+  for (const f of geojson?.features || []) {
+    try {
+      const gt = f?.geometry?.type || "";
+      if (!/Polygon/.test(gt)) continue;
+      const spec = f.__qmlSpec || compiled.evaluate(f.properties || {});
+      const gp = spec?.fillParts?.length === 1 ? spec.fillParts[0]?.gradient : null;
+      if (!gp?.shapeburst) continue;
+      const rawPolys = gt === "Polygon" ? [f.geometry.coordinates] : f.geometry.coordinates;
+      const proj = projectPolysWebMercator(rawPolys);
+      const tile = shapeburstDistanceCanvas(proj, gp, mppOpt);
+      if (!tile) continue;
+      let px0 = Infinity, py0 = Infinity, px1 = -Infinity, py1 = -Infinity;
+      const scan = v => {
+        if (!Array.isArray(v)) return;
+        if (typeof v[0] === "number" && typeof v[1] === "number") {
+          px0 = Math.min(px0, v[0]); px1 = Math.max(px1, v[0]);
+          py0 = Math.min(py0, v[1]); py1 = Math.max(py1, v[1]);
+        } else for (const q of v) scan(q);
+      };
+      scan(proj);
+      if (!(px1 > px0) || !(py1 > py0)) continue;
+      feats.push({ f, proj, gp, tile, px0, py0, px1, py1, cx: (px0 + px1) / 2, cy: (py0 + py1) / 2 });
+    } catch (_) { /* 1地物の失敗でレイヤ全体を止めない */ }
+  }
+  if (!feats.length) return extraSids;
+  // 2) グループ bbox の長軸方向を重心の中央値で再帰二分し、source 数を
+  //    SHAPEBURST_MAX_SOURCES 以下へ抑える。分割できなくなれば打ち切り
+  const groups = [feats];
+  while (groups.length < SHAPEBURST_MAX_SOURCES) {
+    let bi = -1, bn = 1;
+    groups.forEach((g, i) => { if (g.length > bn) { bn = g.length; bi = i; } });
+    if (bi < 0) break;
+    const g = groups[bi];
+    let gx0 = Infinity, gy0 = Infinity, gx1 = -Infinity, gy1 = -Infinity;
+    for (const j of g) {
+      gx0 = Math.min(gx0, j.cx); gx1 = Math.max(gx1, j.cx);
+      gy0 = Math.min(gy0, j.cy); gy1 = Math.max(gy1, j.cy);
+    }
+    const key = gx1 - gx0 >= gy1 - gy0 ? "cx" : "cy";
+    g.sort((a, b) => a[key] - b[key]);
+    groups.splice(bi, 1, g.slice(0, g.length >> 1), g.slice(g.length >> 1));
+  }
+  // 3) グループごとの集約 canvas サイズを決め、総ピクセル上限を超えたら一律縮小する
+  const dims = groups.map(g => {
+    let ux0 = Infinity, uy0 = Infinity, ux1 = -Infinity, uy1 = -Infinity;
+    for (const j of g) {
+      ux0 = Math.min(ux0, j.px0); uy0 = Math.min(uy0, j.py0);
+      ux1 = Math.max(ux1, j.px1); uy1 = Math.max(uy1, j.py1);
+    }
+    const aspect = (ux1 - ux0) / Math.max(uy1 - uy0, 1e-9);
+    // グループ内の地物が √n × √n の格子に並ぶ想定で、1地物あたり旧来の
+    // 256px 相当を確保できる最長辺を目安にする
+    const side = Math.min(1536, Math.max(256, 256 * Math.ceil(Math.sqrt(g.length))));
+    const W = aspect >= 1 ? side : Math.max(32, Math.round(side * aspect));
+    const H = aspect >= 1 ? Math.max(32, Math.round(side / aspect)) : side;
+    return { ux0, uy0, ux1, uy1, W, H };
+  });
+  const totalPx = dims.reduce((s, d) => s + d.W * d.H, 0);
+  if (totalPx > SHAPEBURST_TOTAL_PX_CAP) {
+    const s = Math.sqrt(SHAPEBURST_TOTAL_PX_CAP / totalPx);
+    for (const d of dims) { d.W = Math.max(64, Math.round(d.W * s)); d.H = Math.max(64, Math.round(d.H * s)); }
+  }
+  // 4) 集約 canvas へ各地物の距離場を投影位置へ描き、1 image source + raster layer にする
+  const regenGroups = [];
+  groups.forEach((g, gi) => {
+    try {
+      const d = dims[gi];
+      let cv = g[0].tile;
+      if (g.length > 1) {
+        cv = document.createElement("canvas");
+        cv.width = d.W; cv.height = d.H;
+        const ctx = cv.getContext("2d");
+        const uw = d.ux1 - d.ux0, uh = d.uy1 - d.uy0;
+        for (const j of g) {
+          ctx.drawImage(j.tile,
+            (j.px0 - d.ux0) / uw * d.W, (d.uy1 - j.py1) / uh * d.H,
+            (j.px1 - j.px0) / uw * d.W, (j.py1 - j.py0) / uh * d.H);
+        }
+      }
+      const [west, north] = unprojectWebMercator(d.ux0, d.uy1);
+      const [east, south] = unprojectWebMercator(d.ux1, d.uy0);
+      const srcid = `${sid}-shapeburst-src-${gi}`;
+      regenGroups.push({ srcid, coords: [[west, north], [east, north], [east, south], [west, south]], d, feats: g });
+      const lid = `${sid}-shapeburst-${gi}`;
+      map.addSource(srcid, {
+        type: "image",
+        url: cv.toDataURL(),
+        coordinates: [[west, north], [east, north], [east, south], [west, south]],
+      });
+      const def = {
+        id: lid, type: "raster", source: srcid,
+        paint: { "raster-opacity": 1 },
+        layout: { visibility: item.visible ? "visible" : "none" },
+      };
+      if (zoomRange) { def.minzoom = zoomRange.minzoom; def.maxzoom = zoomRange.maxzoom; }
+      map.addLayer(applyVisZoom(def, item), beforeLid);
+      lids.push(lid);
+      opas.set(lid, { prop: "raster-opacity", base: 1 });
+      extraSids.push(srcid);
+    } catch (_) { /* 1グループの失敗で他グループを止めない */ }
+  });
+  // ズーム追随用の再生成レコード(rebakeShapeburstZoom が updateImage で差し替える)。
+  // mppDep=false(全地物 use_whole_shape=1 かつ blur 無し)ならズーム不変のため保持しない
+  item._shapeburstRegen = regenGroups.length && feats.some(j => !j.gp?.useWholeShape || (Number(j.gp?.blurRadiusPx) > 0))
+    ? { mpp, compiled, groups: regenGroups } : null;
+  return extraSids;
+}
+// ShapeburstFill image overlay のズーム追随: use_whole_shape=0 の
+// max_distance/blur_radius は画面 px 指定なので、ズーム確定時に m/px が 5% 以上
+// 変わっていれば地物距離場を再生成して image source へ updateImage する
+function rebakeShapeburstZoom() {
+  const mpp = currentMercatorMpp();
+  if (!(mpp > 0)) return;
+  for (const entry of layerEntries) {
+    const regen = entry.item?._shapeburstRegen;
+    if (!regen?.groups?.length) continue;
+    if (regen.mpp > 0 && Math.abs(mpp - regen.mpp) / regen.mpp <= 0.05) continue;
+    try {
+      const mppOpt = { mpp };
+      for (const g of regen.groups) {
+        const src = map.getSource(g.srcid);
+        if (!src?.updateImage) continue;
+        const gpOf = j => {
+          try {
+            const spec = j.f.__qmlSpec || regen.compiled.evaluate(j.f.properties || {});
+            const gp = spec?.fillParts?.length === 1 ? spec.fillParts[0]?.gradient : null;
+            return gp?.shapeburst ? gp : null;
+          } catch (_) { return null; }
+        };
+        let cv = null;
+        if (g.feats.length === 1) {
+          const gp = gpOf(g.feats[0]);
+          cv = gp ? shapeburstDistanceCanvas(g.feats[0].proj, gp, mppOpt) : null;
+        } else {
+          cv = document.createElement("canvas");
+          cv.width = g.d.W; cv.height = g.d.H;
+          const ctx = cv.getContext("2d");
+          const uw = g.d.ux1 - g.d.ux0, uh = g.d.uy1 - g.d.uy0;
+          for (const j of g.feats) {
+            const gp = gpOf(j);
+            const t = gp ? shapeburstDistanceCanvas(j.proj, gp, mppOpt) : null;
+            if (!t) continue;
+            ctx.drawImage(t,
+              (j.px0 - g.d.ux0) / uw * g.d.W, (g.d.uy1 - j.py1) / uh * g.d.H,
+              (j.px1 - j.px0) / uw * g.d.W, (j.py1 - j.py0) / uh * g.d.H);
+          }
+        }
+        if (cv) src.updateImage({ url: cv.toDataURL(), coordinates: g.coords });
+      }
+      regen.mpp = mpp;
+    } catch (_) { /* 再生成失敗時は旧画像のまま維持 */ }
+  }
+}
+
 // simplestyle marker-symbol の画像値(Maki ID/URL)を白抜き PNG にラスタライズして
 // map.addImage へ登録する(1文字値は text-field で描くため対象外)。
 // 登録名は icon-image 式 `kasc-ssym-<生値>` と一致させる
@@ -310,6 +556,7 @@ function rebakeQmlScaleStyles() {
   }
 }
 map.on("zoomend", rebakeQmlScaleStyles);
+map.on("zoomend", rebakeShapeburstZoom);
 let lastBaseUrl = "";
 // ?kasc= で読み込んだ .kasc の URL。設定中は URL 書き換え時に
 // project= を書かず ?kasc= を維持する(実プロジェクト選択で空に戻る)
@@ -567,7 +814,11 @@ function regroundDeckDef(def) {
   // boundingVolume からの接地高推定が巨大な誤シフトを起こすため接地しない
   if (!tileset || isGoogle3dTilesUrl(def.url)) return;
   const c = tileset.cartographicCenter;
-  groundDeckTileset(tileset, def.item.opts, Array.isArray(c) ? deckGroundLevel(c[0], c[1]) : 0);
+  // Re:Earth 楕円体高テレインは PLATEAU 等の測地済み 3D Tiles と同じ
+  // 高さ基準なので、自動接地/中心DEMへの持ち上げをすると二重補正で浮く。
+  // この組合せでは元の絶対高を保持し、zoffset= の手動補正だけを残す
+  const preserveAbsolute = terrainEnabled && !!map.getTerrain?.() && terrainDemKey === "reearth-ellipsoid";
+  groundDeckTileset(tileset, def.item.opts, Array.isArray(c) ? deckGroundLevel(c[0], c[1]) : 0, { preserveAbsolute });
 }
 
 // テレインの ON/OFF・DEM ソース/誇張変更・DEM タイル読込後に全 3D Tiles を再接地する
@@ -922,6 +1173,7 @@ function applyClientWhere(item, geojson) {
 async function addKascLayer(item, baseUrl, preloaded, beforeIdFn) {
   const sid = `kasc-${++sidSeq}`;
   const lids = [];
+  const extraSids = [];
   let viewportQuery = false;
   let filters = null;
   const opas = new Map(); // lid → {prop, base}（レイヤー透過度スライダの基準値）
@@ -1189,6 +1441,7 @@ async function addKascLayer(item, baseUrl, preloaded, beforeIdFn) {
     const kindCount = {};
     for (const [k] of kinds) kindCount[k] = (kindCount[k] || 0) + 1;
     const kindSeen = {};
+    let firstLineLid = null;
     for (const [kind, filter, paint, layout] of kinds) {
       kindSeen[kind] = (kindSeen[kind] || 0) + 1;
       const lid = kindCount[kind] > 1
@@ -1203,17 +1456,35 @@ async function addKascLayer(item, baseUrl, preloaded, beforeIdFn) {
       }
       map.addLayer(applyVisZoom(def, item), before);
       lids.push(lid);
+      if (!firstLineLid && kind === "line") firstLineLid = lid;
       if (!filters) filters = new Map();
       filters.set(lid, filter);
       // symbol レイヤに symbol-opacity は無いため text-opacity を使う
       const opaProp = kind === "symbol" ? "text-opacity" : `${kind}-opacity`;
       opas.set(lid, { prop: opaProp, base: typeof paint?.[opaProp] === "number" ? paint[opaProp] : 1 });
     }
-    // cluster=on: 件数バッジのクラスタ円 + 件数テキスト + 非クラスタ点
+    // ShapeburstFill は fill-pattern のタイル反復では地物形状距離場を作れない。
+    // fill 群の上・line/アウトライン群の下へ、bbox 貼り付けの image source を挿入する
+    extraSids.push(...addShapeburstImageOverlays(geojson, item._qml, sid, firstLineLid, item, zoomRange, lids, opas));
+    // cluster=on: QML centerSymbol 指定時は shared QML badgeCanvas を icon-image で描き、
+    // 無指定時だけ従来の件数バッジ円 + 件数テキストを使う。非クラスタ点は共通
     if (wantCluster) {
       const vis = item.visible ? "visible" : "none";
       const circlePaint = circleKind ? circleKind[2] : { "circle-color": pointColor, "circle-radius": pointRadius };
-      const defs = [
+      const pointFeatureCount = geojson.features?.filter(f => /point/i.test(f?.geometry?.type || "")).length || 0;
+      const qmlBadge = registerQmlClusterBadgeRenderer(item, sid, pointFeatureCount);
+      const defs = qmlBadge ? [
+        [`${sid}-clusters`, "symbol", ["has", "point_count"], {
+          "icon-opacity": 1,
+        }, "icon-opacity", {
+          "icon-image": qmlBadge.imageExpression,
+          "icon-size": 1,
+          "icon-anchor": "center",
+          "icon-allow-overlap": true,
+          "icon-ignore-placement": true,
+        }],
+        [`${sid}-unclustered`, "circle", ["!", ["has", "point_count"]], circlePaint, "circle-opacity"],
+      ] : [
         [`${sid}-clusters`, "circle", ["has", "point_count"], {
           "circle-color": ["step", ["get", "point_count"], "#3a7bd5", 10, "#e67e22", 100, "#c0392b"],
           "circle-radius": ["step", ["get", "point_count"], 16, 10, 20, 100, 26],
@@ -1229,7 +1500,8 @@ async function addKascLayer(item, baseUrl, preloaded, beforeIdFn) {
         lids.push(lid);
         if (!filters) filters = new Map();
         filters.set(lid, filter);
-        opas.set(lid, { prop: opaProp, base: typeof paint?.[opaProp] === "number" ? paint[opaProp] : 1 });
+        const effectiveOpaProp = opaProp || (kind === "symbol" ? "text-opacity" : `${kind}-opacity`);
+        opas.set(lid, { prop: effectiveOpaProp, base: typeof paint?.[effectiveOpaProp] === "number" ? paint[effectiveOpaProp] : 1 });
       }
     }
     // OGC 24-050 Portrayal: gpkgext_styles の mbstyle/symbols/fonts を
@@ -1245,7 +1517,7 @@ async function addKascLayer(item, baseUrl, preloaded, beforeIdFn) {
     lids.push(sid);
     opas.set(sid, { prop: "raster-opacity", base: paint["raster-opacity"] ?? 1 });
   }
-  managedSources.push(sid);
+  managedSources.push(sid, ...extraSids);
   managedLayers.push(...lids);
   // opacity=(0-1): レイヤ透過度。ベクター描画の *-opacity へ乗算する(#58)
   const lop = Number(item.opts?.opacity);
@@ -1258,7 +1530,7 @@ async function addKascLayer(item, baseUrl, preloaded, beforeIdFn) {
       } catch (_) {}
     }
   }
-  return { lids, sid, viewportQuery, filters, opas };
+  return { lids, sid, viewportQuery, filters, opas, extraSids };
 }
 
 function applyEntryVisibility(entry) {
@@ -1728,6 +2000,7 @@ async function ensureEntryLoaded(entry) {
     entry.sid = r.sid;
     entry.filters = r.filters;
     entry.opas = r.opas;
+    entry.extraSids = r.extraSids || [];
     entry.item._viewportQuery = r.viewportQuery;
     entry.deferred = false;
   } catch (err) {
@@ -2344,6 +2617,7 @@ async function renderProject(loadedId, baseUrl, doc, manifest) {
       entry.sid = r.sid;
       entry.filters = r.filters;
       entry.opas = r.opas;
+      entry.extraSids = r.extraSids || [];
       item._viewportQuery = r.viewportQuery;
     } catch (err) {
       if (seq !== renderSeq) return;
@@ -2818,6 +3092,7 @@ map.on("load", () => {
     try { await loadProject(); } catch (err) {
       panel.unsupported.textContent = String(err.message || err);
     }
+    applyTerrain();
   })();
 });
 
@@ -2920,8 +3195,8 @@ const terrainDemSources = {
   },
   maplibre: { url: "https://demotiles.maplibre.org/terrain-tiles/tiles.json" },
 };
-let terrainEnabled = false;
-let terrainDemKey = "none"; // "none" = DEMなし。初期値は DEMソース選択肢の既定と一致させる
+let terrainEnabled = true;
+let terrainDemKey = "reearth-ellipsoid"; // 既定は楕円体高 DEM を ON。terrain: 行や UI 操作で明示的に OFF/別ソースへ切替できる
 let terrainExaggeration = 1;
 let appliedTerrainDemKey = null;
 // 陰影・標高段彩レイヤ(テレインと同じ DEM ソースを共有。3D 地形 OFF でも
@@ -3288,14 +3563,14 @@ async function applyKascThemeStyles(theme) {
     item._qml = null;
     try {
       for (const lid of e.lids || []) { if (deckDefs.has(lid)) deckDefs.delete(lid); else if (map.getLayer(lid)) map.removeLayer(lid); }
-      if (e.sid && map.getSource(e.sid)) map.removeSource(e.sid);
+      for (const src of [e.sid, ...(e.extraSids || [])]) if (src && map.getSource(src)) map.removeSource(src);
       e.lids = []; e.sid = null;
       syncDeckLayers();
       if (item.visible !== false && !e.unsupported) {
         const idx = layerEntries.indexOf(e);
         const r = await addKascLayer(item, lastBaseUrl, item._preloaded,
           () => findInsertBeforeId(idx < 0 ? layerEntries.length : idx));
-        e.lids = r.lids; e.sid = r.sid; e.filters = r.filters; e.opas = r.opas;
+        e.lids = r.lids; e.sid = r.sid; e.filters = r.filters; e.opas = r.opas; e.extraSids = r.extraSids || [];
         item._viewportQuery = r.viewportQuery;
         applyEntryVisibility(e);
       }
@@ -3704,7 +3979,7 @@ window.kasugaiApi = createPlayerApi({
     const idx = layerEntries.indexOf(entry);
     const r = await addKascLayer(entry.item, lastBaseUrl, preloaded || entry.item._preloaded,
       () => findInsertBeforeId(idx < 0 ? layerEntries.length : idx));
-    entry.lids = r.lids; entry.sid = r.sid; entry.filters = r.filters; entry.opas = r.opas;
+    entry.lids = r.lids; entry.sid = r.sid; entry.filters = r.filters; entry.opas = r.opas; entry.extraSids = r.extraSids || [];
     entry.item._viewportQuery = r.viewportQuery;
     applyEntryVisibility(entry);
     updateMapAttribution();
@@ -3714,7 +3989,7 @@ window.kasugaiApi = createPlayerApi({
       if (deckDefs.has(lid)) { deckDefs.delete(lid); continue; }
       if (map.getLayer(lid)) map.removeLayer(lid);
     }
-    if (entry.sid && map.getSource(entry.sid)) map.removeSource(entry.sid);
+    for (const src of [entry.sid, ...(entry.extraSids || [])]) if (src && map.getSource(src)) map.removeSource(src);
     syncDeckLayers();
     updateMapAttribution();
   },

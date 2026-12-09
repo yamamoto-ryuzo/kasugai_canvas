@@ -33,7 +33,7 @@ import {
 
 const MIN_POINT_SPACING_M = 2; // ダブルクリック終了時に同一点が二重追加されるのを防ぐ間隔
 
-const fmtDist = m => !Number.isFinite(m) ? "-" : m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(2)} km`;
+const fmtDist = m => !Number.isFinite(m) ? "-" : m < 1000 ? `${m.toFixed(2)} m` : `${(m / 1000).toFixed(2)} km`;
 const fmtArea = m2 => !Number.isFinite(m2) ? "-" : m2 < 1e6 ? `${Math.round(m2).toLocaleString()} m²` : `${(m2 / 1e6).toFixed(2)} km²`;
 const num = (el, fallback) => {
   const v = Number(el && el.value);

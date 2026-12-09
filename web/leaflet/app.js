@@ -31,7 +31,7 @@ import { mvtStyle, loadMvtDecoder, loadPmtiles } from "../shared/mvt.js";
 import { groundDeckTileset } from "../shared/deck-ground.js";
 import { buildDeckDrapeLayers, invalidateDeckTerrainCovers, isGoogle3dTilesUrl, withGoogleTileKey, ensureGoogleTileKeyFetch, parseDeckTile3dOpts, ensureI3sLoader, deckWantsI3s } from "../shared/deck-drape.js";
 import { qmlLegendSwatchDataUrl, defaultVectorLegendSpec, specToStyle, loadCompiledQml, compiledScaleToResRange, resToZoom, installLayerVisibilityResolver, installExprFeatureResolver, qmlLabelElement, setMapScaleGetter, trimGeoJsonLine, TRIM_PX_TO_M, linRefSamplesGeojson, splitInterpolatedGeojson, interpolatedSegmentStyle, qmlExpandGeneratedFeatures, qmlSpecHasVisual } from "../shared/qml-2d.js";
-import { markerLayersToCanvas, fillPartsToTile, rgbaToCss, linRefFormatText } from "../shared/qml-style.js";
+import { markerLayersToCanvas, fillPartsToTile, shapeburstDistanceCanvas, projectPolysWebMercator, rgbaToCss, linRefFormatText } from "../shared/qml-style.js";
 import { applyInvertedMaskGeojson } from "../shared/qml-2d.js";
 import { renderLayerLegendPicker } from "../shared/legend-tab.js";
 import { createPanelHost, attachPanelApi } from "../shared/plugin-panels.js";
@@ -1139,22 +1139,45 @@ async function addKascLayer(item, baseUrl, preloaded, paneName) {
             if (/^(off|none|false|0)$/i.test(String(cOpts.clusterspiderfy ?? ""))) mcOpts.spiderfyOnMaxZoom = false;
             if (kascOptOn(cOpts.clustersingle)) mcOpts.singleMarkerMode = true;
             if (kascOptOn(cOpts.clusterchunked)) mcOpts.chunkedLoading = true;
-            // 件数バッジ: QML マーカー色があればその色、無ければ件数階調の divIcon
+            // 件数バッジ: QML pointCluster centerSymbol があれば shared/qml-style.js の
+            // badgeCanvas(count) を使う。@cluster_size 込みで FontMarker/形状/色/サイズが
+            // 焼かれた canvas なので、Leaflet 側は中心アンカーと原寸表示だけを担保する。
+            // 無指定時だけ従来の件数階調 divIcon へフォールバックする
             let badgeColor = null;
-            if (item._qml) {
+            if (item._qml && !item._qml.badgeCanvas) {
               try {
                 const mk = item._qml.evaluate(pointFeatures[0]?.properties || {})?.markers?.[0];
                 const c = mk?.fill ?? mk?.color;
                 badgeColor = c ? rgbaToCss(c) : null;
               } catch (_) {}
             }
+            const qmlBadgeIcons = new Map();
             mcOpts.iconCreateFunction = c => {
               const n = c.getChildCount();
+              if (item._qml?.badgeCanvas) {
+                let ic = qmlBadgeIcons.get(n);
+                if (!ic) {
+                  try {
+                    const cv = item._qml.badgeCanvas(n);
+                    if (cv) {
+                      const w = cv.width || 16, h = cv.height || w;
+                      ic = L.icon({
+                        iconUrl: cv.toDataURL(),
+                        iconSize: [w, h],
+                        iconAnchor: [w / 2, h / 2],
+                        className: "kasc-cluster-qml",
+                      });
+                      qmlBadgeIcons.set(n, ic);
+                    }
+                  } catch (_) { /* badge 生成失敗時は従来バッジ */ }
+                }
+                if (ic) return ic;
+              }
               const color = badgeColor || (n < 10 ? "#3a7bd5" : n < 100 ? "#e67e22" : "#c0392b");
               const d = Math.min(30 + Math.floor(Math.log10(Math.max(n, 1)) * 8), 52);
               return L.divIcon({
                 html: `<div style="width:${d}px;height:${d}px;border-radius:50%;background:${color};opacity:.92;border:2px solid #fff;box-sizing:border-box;color:#fff;display:flex;align-items:center;justify-content:center;font:700 ${Math.max(11, d * 0.36)}px/1 sans-serif;text-shadow:0 0 2px rgba(0,0,0,.5)">${n}</div>`,
-                className: "kasc-cluster", iconSize: [d, d],
+                className: "kasc-cluster", iconSize: [d, d], iconAnchor: [d / 2, d / 2],
               });
             };
             const group = L.markerClusterGroup(mcOpts);
@@ -1411,12 +1434,23 @@ async function addKascLayer(item, baseUrl, preloaded, paneName) {
     let patSeq = 0;
     const gradIds = new Map();
     const shapePatIds = new Map();
+    const shapeTileCache = new WeakMap();
     const applyPatternFills = () => {
       if (!item._qml) return;
       const renderer = map.getRenderer(layer);
       const svgRoot = renderer?._root || renderer?._container;
       if (!svgRoot) return;
       let defs = svgRoot.querySelector("defs");
+      // メルカトル投影座標→画面 px の m/px。use_whole_shape=0 の
+      // max_distance/blur_radius を画面 px へ換算するために使う
+      // (経度1°=111319.49 メルカトル m がコンテナ上で何 px かから逆算)
+      let shapeMpp = 0;
+      try {
+        const pa = map.latLngToContainerPoint([0, 0]);
+        const pb = map.latLngToContainerPoint([0, 1]);
+        const dx = Math.abs(pb.x - pa.x);
+        if (dx > 1e-6) shapeMpp = 111319.49079327357 / dx;
+      } catch (_) {}
       layer.eachLayer(sub => {
         try {
           const f = sub.feature;
@@ -1434,7 +1468,27 @@ async function addKascLayer(item, baseUrl, preloaded, paneName) {
             const aspect = env && env.east > env.west && env.north > env.south
               ? ((env.east - env.west) * Math.cos(midLat * Math.PI / 180)) / (env.north - env.south)
               : 1;
-            const { tile } = fillPartsToTile(spec.fillParts, { includeRandom: false, aspect });
+            // QGIS 相当の距離場はポリゴン形状依存。lon/lat を Web メルカトル相当へ
+            // 射影してから縁距離を計算し、bbox へ伸ばす1枚画像として SVG pattern に埋める
+            let tile = null;
+            let ent = null;
+            try {
+              const rawPolys = f.geometry?.type === "Polygon" ? [f.geometry.coordinates]
+                : f.geometry?.type === "MultiPolygon" ? f.geometry.coordinates : null;
+              const ck = JSON.stringify([gp.color1, gp.color2, gp.useWholeShape, gp.maxDistancePx, gp.blurRadiusPx, gp.ignoreRings]);
+              ent = shapeTileCache.get(f);
+              // use_whole_shape=0(blur 含む)は画面 px 指定なので、描画 m/px が
+              // 5% 以上変わったら距離場を現在ズームの m/px で再生成する
+              const mppDep = !gp.useWholeShape || (Number(gp.blurRadiusPx) > 0);
+              if (ent?.key !== ck || !ent.tile ||
+                  (mppDep && shapeMpp > 0 && (!ent.mpp || Math.abs(shapeMpp - ent.mpp) / ent.mpp > 0.05))) {
+                ent = { key: ck, mpp: mppDep ? shapeMpp : 0,
+                        tile: shapeburstDistanceCanvas(projectPolysWebMercator(rawPolys), gp, shapeMpp > 0 ? { mpp: shapeMpp } : undefined) };
+                shapeTileCache.set(f, ent);
+              }
+              tile = ent.tile;
+            } catch (_) { tile = null; }
+            if (!tile) tile = fillPartsToTile(spec.fillParts, { includeRandom: false, aspect }).tile;
             if (!tile) return;
             let x = 0, y = 0, w = 1, h = 1;
             try {
@@ -1446,7 +1500,9 @@ async function addKascLayer(item, baseUrl, preloaded, paneName) {
                 w = Math.max(se.x - nw.x, 1); h = Math.max(se.y - nw.y, 1);
               }
             } catch (_) {}
-            const pkey = `${tile.width}x${tile.height}:${x.toFixed(1)},${y.toFixed(1)},${w.toFixed(1)},${h.toFixed(1)}`;
+            // タイルはズームごとの m/px で再生成され得るため、生成時 mpp も
+            // パターンキーへ含める(同画面 bbox でも距離場が変われば新パターン)
+            const pkey = `${ent?.mpp || 0}:${tile.width}x${tile.height}:${x.toFixed(1)},${y.toFixed(1)},${w.toFixed(1)},${h.toFixed(1)}`;
             let pid = shapePatIds.get(pkey);
             if (!pid) {
               pid = `${patPrefix}_${patSeq++}`;
