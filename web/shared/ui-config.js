@@ -44,14 +44,22 @@ export function applyUrlPanelState(search = window.location.search, root = docum
   if (!/^(collapsed|minimized|minimised)$/i.test(String(mode || ""))) return false;
   const panel = root.querySelector(".control-panel") || root.querySelector("#panel");
   if (!panel) return false;
-  panel.classList.add("collapsed");
-  const toggle = panel.querySelector("#layer-panel-toggle, #panel-toggle");
-  if (toggle) {
-    const label = String(navigator.language || "").toLowerCase().startsWith("ja") ? "展開" : "Expand";
-    toggle.textContent = "+";
-    toggle.setAttribute("aria-label", label);
-    toggle.title = label;
-  }
+  const label = String(navigator.language || "").toLowerCase().startsWith("ja") ? "展開" : "Expand";
+  const collapseWithToggle = (el, toggleSelector) => {
+    if (!el) return;
+    el.classList.add("collapsed");
+    const tg = el.querySelector(toggleSelector);
+    if (tg) {
+      tg.textContent = "+";
+      tg.setAttribute("aria-label", label);
+      tg.title = label;
+    }
+  };
+  collapseWithToggle(panel, "#layer-panel-toggle, #panel-toggle");
+  collapseWithToggle(root.querySelector(".basemap-control"), "#basemap-toggle");
+  const navToolbar = root.querySelector(".navigation-toolbar");
+  if (navToolbar) navToolbar.classList.remove("compass-only");
+  collapseWithToggle(navToolbar, "#navigation-toggle");
   return true;
 }
 
