@@ -58,12 +58,35 @@ export function applyUrlPanelState(search = window.location.search, root = docum
   collapseWithToggle(panel, "#layer-panel-toggle, #panel-toggle");
   collapseWithToggle(root.querySelector(".basemap-control"), "#basemap-toggle");
   const navToolbar = root.querySelector(".navigation-toolbar");
-  if (navToolbar) navToolbar.classList.remove("compass-only");
-  collapseWithToggle(navToolbar, "#navigation-toggle");
+  if (navToolbar) {
+    navToolbar.classList.remove("collapsed");
+    navToolbar.classList.add("compass-only");
+  }
   return true;
 }
 
 if (typeof document !== "undefined") {
+  document.addEventListener("click", event => {
+    const toggle = event.target?.closest?.("#navigation-toggle");
+    if (!toggle) return;
+    const bar = toggle.closest(".navigation-toolbar") || document.querySelector(".navigation-toolbar");
+    if (!bar) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (bar.classList.contains("collapsed")) {
+      bar.classList.remove("collapsed");
+    } else if (bar.classList.contains("compass-only")) {
+      bar.classList.replace("compass-only", "collapsed");
+    } else {
+      bar.classList.add("compass-only");
+    }
+    const collapsed = bar.classList.contains("collapsed");
+    const ja = String(navigator.language || "").toLowerCase().startsWith("ja");
+    const label = collapsed ? (ja ? "展開" : "Expand") : (ja ? "最小化" : "Minimize");
+    toggle.textContent = collapsed ? "+" : "−";
+    toggle.setAttribute("aria-label", label);
+    toggle.title = label;
+  }, true);
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", () => applyUrlPanelState(), { once: true });
   } else {

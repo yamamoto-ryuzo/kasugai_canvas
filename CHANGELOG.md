@@ -4,6 +4,13 @@
 
 形式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に準拠し、バージョン番号は [Semantic Versioning](https://semver.org/lang/ja/) を使用します。
 
+## [7.3.2] - 2026-12-12
+
+- **`?panel=collapsed` 起動オプションを追加・拡張** — QGIS geo_webview の Open Canvas Main View 埋め込み向けに、レイヤパネルとベースマップコントロールを起動時から最小化する。全エンジン共通で `panel=minimized` / `panel=minimised` も同義として扱う
+- **`?panel=collapsed` のナビゲーションを方位コンパス表示へ変更** — レイヤパネルとベースマップコントロールは従来どおり最小化するが、ナビゲーションツールバーは完全折りたたみせず `compass-only`（方位コンパス＋最小化ボタン）で起動する。QGIS geo_webview の Open Canvas Main View などメインモニタ用途で現在方位を常時確認できる。最小化ボタンは `compass-only` → 完全折りたたみ → 全表示 の順に切り替わる
+- **GSI Maps エンジンに方位コンパスを追加** — vendored 地理院地図の上部バーと重ならない位置へ Canvas 側コンパスを表示。2D は北固定、Globe 表示中は Cesium カメラ heading を反映しクリックで北へ戻す。`panel=collapsed` でも他エンジンと同じ `compass-only` 初期状態になる
+- **QGIS 連携ドキュメントを整理** — `panel=collapsed` の用途と qgisdisp 撤去後の配布・連携手順へ記述を更新
+
 ## [7.3.1] - 2026-12-10
 
 - **計測・作図系の確定操作を右クリックへ統一** — ダブルクリック確定がブラウザ/地図エンジンのズームや Cesium の標準操作と競合し、確定時にスケール・視点が変わる問題を修正。距離・面積・方位・選択集計ポリゴン・作図ライン/ポリゴン・標高断面・見通しを全6エンジンで右クリック確定に統一し、Cesium ではツール実行中だけ標準ダブルクリック動作を抑止

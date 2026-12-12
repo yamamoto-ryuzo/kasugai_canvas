@@ -238,6 +238,36 @@
     border: 1px solid #31564f; border-radius: 6px; background: #31564f;
     color: #fff; font-size: 16px; font-weight: 600; cursor: pointer; }
   #globe-back[hidden] { display: none; }
+  /* ナビゲーションコンパス。vendored 地理院地図の上部バーと重ならないよう下げる */
+  .navigation-toolbar { position: absolute; z-index: 1004; top: 52px; right: 14px;
+    display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 7px 5px;
+    border: 1px solid rgba(14,32,64,.12); border-radius: 10px;
+    background: rgba(255,255,255,.6); box-shadow: 0 8px 18px rgba(10,20,40,.16); }
+  .navigation-toolbar button { min-width: 42px; min-height: 29px; padding: 5px 7px;
+    border: 1px solid rgba(0,0,0,.08); border-radius: 7px;
+    background: linear-gradient(#fff, #f1f4f8); color: #263643; cursor: pointer; font-size: 13px; }
+  .navigation-toolbar button:hover { background: #e7f3f0; }
+  .navigation-toolbar.collapsed button:not(.navigation-toggle) { display: none; }
+  .navigation-toolbar.compass-only > :not(.nav-item):not(.navigation-toggle) { display: none; }
+  .navigation-toolbar.collapsed { width: 40px; height: 40px; padding: 7px; box-sizing: border-box; gap: 0; }
+  .navigation-toolbar.collapsed .navigation-toggle { width: 26px; min-width: 26px; min-height: 26px; padding: 1px 4px; }
+  .navigation-toggle { font-size: 17px !important; line-height: 1; }
+  .compass-button { position: relative; width: 64px; height: 64px; min-width: 64px !important;
+    min-height: 64px !important; border-radius: 50% !important; transition: transform 180ms ease; }
+  .compass-button strong { position: absolute; left: 50%; top: 15px; transform: translateX(-50%);
+    color: #222; font-size: 19px; }
+  .compass-needle { position: absolute; left: 50%; top: 50%; width: 0; height: 0;
+    border-left: 7px solid transparent; border-right: 7px solid transparent;
+    border-bottom: 27px solid #e33d3d; transform: translate(-7px, -27px); transform-origin: 7px 27px; }
+  .compass-needle::after { content: ""; position: absolute; left: 0; top: 27px;
+    border-left: 7px solid transparent; border-right: 7px solid transparent; border-top: 27px solid #a82020; }
+  .navigation-toolbar .nav-item { position: relative; display: flex; }
+  .navigation-toolbar .nav-hint { position: absolute; right: calc(100% + 8px); top: 50%;
+    transform: translateY(-50%); padding: 4px 8px; border-radius: 6px;
+    background: rgba(20,30,40,.85); color: #fff; font-size: 11px; white-space: nowrap;
+    pointer-events: none; opacity: 0; transition: opacity .15s; }
+  .navigation-toolbar .nav-item:hover .nav-hint,
+  .navigation-toolbar .nav-item:focus-within .nav-hint { opacity: 1; }
   /* ポータル(portal:/html:/view:/link: 行の開始画面)。Cesium 版 styles.css と同型 */
   .portal-open { flex: 0 0 auto; width: 32px; min-height: 28px !important; padding: 2px !important; border: 1px solid rgba(49,86,79,.35) !important; border-radius: 4px !important; background: rgba(49,86,79,.08) !important; color: #31564f !important; cursor: pointer; font-size: 20px !important; line-height: 1; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
 .portal-open span { line-height: 1; }
@@ -372,6 +402,10 @@
 </div>
 <div id="map-wrap">
 <iframe id="gsi-frame" title="地理院地図" allow="geolocation" data-ui-bridge></iframe>
+<aside class="navigation-toolbar" aria-label="Navigation toolbar">
+  <span class="nav-item"><button id="nav-compass" class="compass-button" type="button" title="北をリセット" aria-label="北をリセット"><span class="compass-needle"></span><strong>N</strong></button><span class="nav-hint" role="tooltip">2Dは常に北が上です。Globeではクリックで北へ戻します</span></span>
+  <button id="navigation-toggle" class="navigation-toggle" type="button" title="最小化" aria-label="最小化">−</button>
+</aside>
 <div id="minimap" hidden></div>
 <div id="gsi-missing" hidden>
   <div>地理院地図を初期化できませんでした。<br>

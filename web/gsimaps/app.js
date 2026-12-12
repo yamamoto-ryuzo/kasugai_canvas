@@ -3286,6 +3286,37 @@ document.getElementById("gsi-import-layers")?.addEventListener("click", async ()
   const r = await importGsiLayers().catch(err => ({ ok: false, message: String(err?.message || err) }));
   setInspectorStatus(r.message || "", !r.ok);
 });
+
+// ナビゲーションコンパス。2D の地理院地図は常に北固定、Globe 表示中は
+// Cesium カメラ heading を反映し、クリックで北へ戻す
+(() => {
+  const compass = document.querySelector("#nav-compass");
+  const bar = document.querySelector(".navigation-toolbar");
+  compass?.addEventListener("click", () => {
+    if (globeMode) globeFlyTo({ heading: 0 });
+  });
+  const syncCompass = () => {
+    if (!compass) return;
+    const heading = globeMode ? Number(globeViewInfo()?.heading || 0) : 0;
+    compass.style.transform = `rotateZ(${-heading}deg)`;
+  };
+  window.setInterval(syncCompass, 500);
+  syncCompass();
+  document.querySelector("#navigation-toggle")?.addEventListener("click", event => {
+    if (!bar) return;
+    if (bar.classList.contains("collapsed")) {
+      bar.classList.remove("collapsed");
+    } else if (bar.classList.contains("compass-only")) {
+      bar.classList.replace("compass-only", "collapsed");
+    } else {
+      bar.classList.add("compass-only");
+    }
+    const collapsed = bar.classList.contains("collapsed");
+    event.currentTarget.textContent = collapsed ? "+" : "−";
+    event.currentTarget.setAttribute("aria-label", collapsed ? "展開" : "最小化");
+    event.currentTarget.title = collapsed ? "展開" : "最小化";
+  });
+})();
 mountEngineSwitcher(document.querySelector("#engines"), "gsimaps");
 // 🏠ボタン・「地図を開く」・Esc・「ビュー解除」の配線(共有ポータルモジュール)
 kascPortal().bindEvents();
