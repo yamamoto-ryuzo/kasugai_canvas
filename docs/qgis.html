@@ -387,7 +387,7 @@
       <code>tilepointsize</code>/<code>sse</code>/<code>edl</code> で
       Cesium3DTileStyle と点群描画を制御。URL スロットの予約値
       <code>osm</code> は Cesium ion の OSM Buildings を読み込み、
-      <code>ionkey=</code> でアクセストークンを指定できる。<code>scene3d:</code> 行は
+      <code>ionkey=</code> でアクセストークンを指定できる。geo_webview が出力する <code>provider=quantizedmesh</code> は QGIS 側で quantized-mesh terrain へ再利用するためのヒントで、Canvas 側の描画分岐は変えない。<code>scene3d:</code> 行は
       <code>fxaa</code>/<code>bloom</code>/<code>ao</code>/<code>tonemap</code>/
       <code>blur</code>/<code>brightness</code>/<code>depthview</code>/
       <code>silhouette</code>（クリック地物の縁取り）/
@@ -403,6 +403,11 @@
       Cesium 固有の後処理・大気・環境マップ・カメラ制御を
       同一行で指定できる。<code>terrain:</code> 行の <code>url=</code> は
       任意の CesiumTerrainProvider エンドポイントを直接指定でき、
+      QGIS geo_webview の KASC Import では Canvas の公開 DEM プリセットを
+      <code>DEM</code> グループの非表示 URL レイヤとして登録し、
+      Re:Earth Terrain は quantized-mesh terrain elevation、地理院標高
+      タイル PNG は参考用 XYZ ラスタとして扱う（<code>register_dem=False</code>
+      で登録抑止）。
       <code>model:</code> 行の <code>modelopts=</code> は ModelGraphics の
       残り全引数（色・シルエット・IBL・ノード変換・アーティキュレーション・
       カスタムシェーダ等）を JSON で一括指定する。<code>wms:</code> レイヤーはクリック時に

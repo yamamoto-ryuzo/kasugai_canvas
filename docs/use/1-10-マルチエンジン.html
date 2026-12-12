@@ -124,6 +124,7 @@
       <h3>🔀 エンジン選択と切替</h3>
       <ul>
         <li><strong><code>?engine=</code> リダイレクト</strong>: ルートの <code>web/index.html</code> は <code>?engine=cesium|maplibre|openlayers|leaflet|gsimaps|navara</code>（既定 cesium）を読み、対象エンジンの <code>index.html</code> へリダイレクトします。<code>engine</code> 以外のクエリ（<code>project=</code>・<code>kasc=</code>）とハッシュ（ビュー状態）はそのまま引き継ぐため、同じ URL をエンジンを変えて開き直せます</li>
+        <li><strong><code>?panel=collapsed</code></strong>: Canvas 本体のレイヤパネルを起動時に最小化します。全エンジン共通で、パネル左上の <code>+</code> から通常通り展開できます。QGIS の Open Canvas Main View はこのクエリを付けて埋め込み、QGIS 側のパネルではなく Canvas 本体のパネルだけを畳みます</li>
         <li><strong>切替 UI</strong>: 各エンジンのパネルにある「engine:」リンク（<code>shared/engine-switch.js</code>）から別エンジンへ遷移します。現在のクエリとハッシュを引き継ぐため、プロジェクトとカメラ位置を保ったまま切り替えられます（リンクは <code>../?engine=…</code> の相対パスで、GitHub Pages 等のパスプレフィックス配信でも動作）</li>
       <h2>設定方法・内部構成</h2>
 

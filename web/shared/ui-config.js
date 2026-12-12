@@ -39,6 +39,30 @@
 
 const DEFAULT_CONFIG_URL = "./ui.config.json";
 
+export function applyUrlPanelState(search = window.location.search, root = document) {
+  const mode = new URLSearchParams(search).get("panel");
+  if (!/^(collapsed|minimized|minimised)$/i.test(String(mode || ""))) return false;
+  const panel = root.querySelector(".control-panel") || root.querySelector("#panel");
+  if (!panel) return false;
+  panel.classList.add("collapsed");
+  const toggle = panel.querySelector("#layer-panel-toggle, #panel-toggle");
+  if (toggle) {
+    const label = String(navigator.language || "").toLowerCase().startsWith("ja") ? "展開" : "Expand";
+    toggle.textContent = "+";
+    toggle.setAttribute("aria-label", label);
+    toggle.title = label;
+  }
+  return true;
+}
+
+if (typeof document !== "undefined") {
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => applyUrlPanelState(), { once: true });
+  } else {
+    applyUrlPanelState();
+  }
+}
+
 // auth-selector.js と同じく // ・/* */ コメントを許容する。
 // 文字列リテラル内の // /* (URL 値等)は除去対象外とし、
 // ユーザーが手編集するファイルのため末尾カンマも取り除いて寛容に読む
