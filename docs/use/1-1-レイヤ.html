@@ -37,7 +37,7 @@
         <li><code>xyz:</code> XYZ/TMS タイル / <code>wms:</code>・<code>wmts:</code> OGC タイル / <code>3dtiles:</code> 3D Tiles</li>
         <li><code>geojson:</code>・<code>geoparquet:</code>・<code>flatgeobuf:</code>・<code>kml:</code>・<code>wfs:</code>・<code>shp:</code>・<code>csv:</code>・<code>cms:</code>（Re:Earth CMS Public API）全件読み込みベクター</li>
         <li><code>gpkg:</code> GeoPackage / <code>duckdb:</code>・<code>sql:</code>・<code>ogrsql:</code> SQL 絞り込み（既定で表示範囲連動 <code>bbox=auto</code>）</li>
-        <li><code>image:</code> 画像オーバーレイ / <code>geotiff:</code> COG ラスタ / <code>model:</code> 3D モデル / <code>mvt:</code>・<code>pmtiles:</code> ベクトルタイル</li>
+        <li><code>image:</code> 画像オーバーレイ / <code>geotiff:</code> COG ラスタ / <code>model:</code> 3D モデル / <code>mvt:</code>・<code>pmtiles:</code> ベクトルタイル（<code>pmtiles:</code> は PNG/JPEG/WebP/AVIF のラスタアーカイブも自動判別して描画。詳細は <a href="../data-optional.html">データ形式（オプション）</a>）</li>
       </ul>
       <pre class="text"><code>geojson: 東京都/行政区域 | canvas_data/kuiki.geojson | on
 3dtiles: 建築物（LOD1） | https://example.com/tileset.json | off
