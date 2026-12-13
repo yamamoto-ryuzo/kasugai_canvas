@@ -27,7 +27,7 @@ import { installLocalCrsUI } from "../shared/coords-local.js";
 import { initPrint, compositeDomMap } from "../shared/print.js";
 import { initUiConfig } from "../shared/ui-config.js";
 
-import { mvtStyle, loadMvtDecoder, loadPmtiles } from "../shared/mvt.js";
+import { mvtStyle, loadMvtDecoder, stripPmtilesScheme, readPmtilesArchive } from "../shared/mvt.js";
 import { groundDeckTileset, groundDeckBuildingBases } from "../shared/deck-ground.js";
 import { buildDeckDrapeLayers, invalidateDeckTerrainCovers, isGoogle3dTilesUrl, withGoogleTileKey, ensureGoogleTileKeyFetch, parseDeckTile3dOpts, ensureI3sLoader, deckWantsI3s } from "../shared/deck-drape.js";
 import { qmlLegendSwatchDataUrl, defaultVectorLegendSpec, specToStyle, loadCompiledQml, compiledScaleToResRange, resToZoom, installLayerVisibilityResolver, installExprFeatureResolver, qmlLabelElement, setMapScaleGetter, trimGeoJsonLine, TRIM_PX_TO_M, linRefSamplesGeojson, splitInterpolatedGeojson, interpolatedSegmentStyle, qmlExpandGeneratedFeatures, qmlSpecHasVisual } from "../shared/qml-2d.js";
@@ -826,6 +826,14 @@ function kascVectorGridClass() {
             try {
               Object.defineProperty(feat.properties, "__gtype", { value: feat.type, enumerable: false, configurable: true });
               Object.defineProperty(feat.properties, "__lname", { value: name, enumerable: false, configurable: true });
+              // クリック後の選択ハイライト用。vectorgrid がイベントへ渡すのは
+              // Symbolizer(Path)で元 feature ではないため、tile x/y/z 束縛済みの
+              // GeoJSON 変換関数を properties へ非列挙でぶら下げる
+              const tx = coords.x, ty = data.y, tz = coords.z;
+              Object.defineProperty(feat.properties, "__kascToGeoJSON", {
+                value: () => feat.toGeoJSON(tx, ty, tz),
+                enumerable: false, configurable: true,
+              });
             } catch (_) { feat.properties.__gtype = feat.type; feat.properties.__lname = name; }
             feats.push(feat);
           }
@@ -837,6 +845,47 @@ function kascVectorGridClass() {
   });
 }
 
+// raster PMTiles(PNG/JPEG/WebP/AVIF)用の GridLayer。pmtiles.js 同梱
+// leafletRasterLayer と同じ構造だが、header 確定済みの MIME を受け取るのと、
+// x 座標の世界周回正規化・blob URL の確実な解放を行う点が異なる
+function createPmtilesRasterGridLayer(pm, mime, options) {
+  const Cls = L.GridLayer.extend({
+    createTile(coords, done) {
+      const el = document.createElement("img");
+      el.alt = "";
+      const controller = new AbortController();
+      el.cancel = () => controller.abort();
+      const n = 1 << coords.z;
+      const x = ((coords.x % n) + n) % n;
+      pm.getZxy(coords.z, x, coords.y, controller.signal).then(r => {
+        if (r?.data?.byteLength) {
+          el.src = URL.createObjectURL(new Blob([r.data], { type: mime }));
+        } else {
+          el.style.display = "none";
+        }
+        el.cancel = undefined;
+        done(undefined, el);
+      }).catch(e => {
+        if (e?.name !== "AbortError") done(e, el);
+      });
+      return el;
+    },
+    _removeTile(key) {
+      const tile = this._tiles[key];
+      if (!tile) return;
+      if (tile.el.cancel) tile.el.cancel();
+      if (tile.el.src?.startsWith("blob:")) URL.revokeObjectURL(tile.el.src);
+      tile.el.width = 0;
+      tile.el.height = 0;
+      tile.el.deleted = true;
+      L.DomUtil.remove(tile.el);
+      delete this._tiles[key];
+      this.fire("tileunload", { tile: tile.el, coords: this._keyToTileCoords(key) });
+    },
+  });
+  return new Cls(options);
+}
+
 // mvt:/vectortile:/pmtiles: 行 → L.vectorGrid.protobuf 派生レイヤ。
 // URL は {z}/{x}/{y} テンプレート・TileJSON(.json)・.pmtiles アーカイブの
 // いずれか。行オプションは shared/mvt.js の mvtStyle() spec と共通:
@@ -845,9 +894,8 @@ function kascVectorGridClass() {
 // 追加 opts: tms=on/subdomains=/tilesize=/renderer=canvas/interactive=off
 async function buildMvtGridLayer(item, baseUrl, pane) {
   const opts = item.opts || {};
-  const url = resolveKascUrl(item.url, baseUrl);
+  const url = resolveKascUrl(item.type === "pmtiles" ? stripPmtilesScheme(item.url) : item.url, baseUrl);
   const { style, layerNames } = mvtStyle(opts);
-  const [, dec] = await Promise.all([loadVectorGrid(), loadMvtDecoder()]);
   let attribution = layerAttribution(item) || undefined;
   let template = url;
   let fetchTile;
@@ -856,22 +904,45 @@ async function buildMvtGridLayer(item, baseUrl, pane) {
   let env = null;
   if (item.type === "pmtiles") {
     // pmtiles: Range リクエストで部分読み出しする単一ファイルアーカイブ。
-    // getZxy(z,x,y) → Pbf デコードを _getVectorTilePromise 経路へ載せる
-    const m = await loadPmtiles();
-    const pm = new m.PMTiles(url);
-    try {
-      const meta = await pm.getMetadata();
-      if (!Number.isFinite(srcMin) && meta?.minzoom != null) srcMin = Number(meta.minzoom);
-      if (!Number.isFinite(srcMax) && meta?.maxzoom != null) srcMax = Number(meta.maxzoom);
-      if (!item.attr && meta?.attribution) item.attr = String(meta.attribution);
-      if (!item.attr && meta?.attribution) attribution = String(meta.attribution);
-      const b = meta?.bounds;
-      if (Array.isArray(b) && b.length === 4 && b.every(Number.isFinite)) {
-        env = { west: b[0], south: b[1], east: b[2], north: b[3] };
+    // header.tileType で MVT/raster を分岐し、min/maxzoom・bounds は header、
+    // vector_layers/attribution は JSON metadata から使う
+    const info = await readPmtilesArchive(url);
+    const pm = info.archive;
+    item._pmtiles = { tileType: info.header.tileType, kind: info.kind, vectorLayers: info.vectorLayers };
+    if (info.kind === "mlt") throw new Error("pmtiles: tileType=MLT(MapLibre Vector Tile) は現行デコーダ未対応です");
+    if (info.kind === "unknown") throw new Error("pmtiles: tileType=Unknown で MVT/raster を判定できません");
+    if (!Number.isFinite(srcMin)) srcMin = Number(info.header.minZoom);
+    if (!Number.isFinite(srcMax)) srcMax = Number(info.header.maxZoom);
+    if (!item.attr && info.attribution) item.attr = info.attribution;
+    if (!attribution && info.attribution) attribution = info.attribution;
+    if (info.bounds) env = { west: info.bounds[0], south: info.bounds[1], east: info.bounds[2], north: info.bounds[3] };
+    if (info.kind === "raster") {
+      const ro = {
+        pane,
+        tileSize: Number(opts.tilesize) || 256,
+        maxZoom: 24,
+        opacity: opts.opacity !== undefined ? Number(opts.opacity) : 1,
+        attribution,
+      };
+      if (Number.isFinite(srcMin)) ro.minZoom = srcMin;
+      if (Number.isFinite(srcMax)) ro.maxNativeZoom = srcMax;
+      const bb0 = String(opts.bbox || "").split(",").map(v => Number(v.trim()));
+      if (bb0.length === 4 && bb0.every(Number.isFinite)) {
+        ro.bounds = [[bb0[1], bb0[0]], [bb0[3], bb0[2]]];
+        env = { west: bb0[0], south: bb0[1], east: bb0[2], north: bb0[3] };
+      } else if (env) {
+        ro.bounds = [[env.south, env.west], [env.north, env.east]];
       }
-    } catch (_) { /* メタデータ無しでも描画は試行 */ }
+      const layer = createPmtilesRasterGridLayer(pm, info.mime, ro);
+      if (env) item._env = env;
+      return { layer, baseOpacity: ro.opacity };
+    }
     template = null;
-    fetchTile = coords => pm.getZxy(coords.z, coords.x, coords.y).then(r => r?.data || null);
+    fetchTile = coords => {
+      const n = 1 << coords.z;
+      const x = ((coords.x % n) + n) % n;
+      return pm.getZxy(coords.z, x, coords.y).then(r => r?.data || null);
+    };
   } else {
     if (/\.json($|[?#])/i.test(url)) {
       // TileJSON 参照: tiles[0] へ展開し min/maxzoom/attribution/bounds を補完
@@ -893,6 +964,7 @@ async function buildMvtGridLayer(item, baseUrl, pane) {
     }
     fetchTile = (coords, tileUrl) => fetch(tileUrl).then(r => r.ok ? r.arrayBuffer() : null);
   }
+  const [, dec] = await Promise.all([loadVectorGrid(), loadMvtDecoder()]);
   // ジオメトリ種別(__gtype)で mvtStyle spec を Path options へ分岐。
   // layers= 指定時は該当ソースレイヤ以外を空配列スタイルで描画対象から外す
   const styleFor = props => {
@@ -924,6 +996,8 @@ async function buildMvtGridLayer(item, baseUrl, pane) {
   if (bb.length === 4 && bb.every(Number.isFinite)) {
     vgOpts.bounds = [[bb[1], bb[0]], [bb[3], bb[2]]];
     env = { west: bb[0], south: bb[1], east: bb[2], north: bb[3] };
+  } else if (item.type === "pmtiles" && env) {
+    vgOpts.bounds = [[env.south, env.west], [env.north, env.east]];
   }
   const KascVg = kascVectorGridClass();
   const layer = new KascVg(template, vgOpts, fetchTile, dec);
@@ -933,10 +1007,13 @@ async function buildMvtGridLayer(item, baseUrl, pane) {
     const src = e.propagatedFrom || e.layer;
     const props = src?.properties || src?.feature?.properties;
     if (!props) return;
-    // 選択ハイライト(ベクタタイル地物は Path から GeoJSON を再構成)
-    {
-      const gjson = src?.toGeoJSON?.();
+    // 選択ハイライト(ベクタタイル地物は Path から GeoJSON を再構成)。
+    // 変換に失敗しても属性表示を止めない
+    try {
+      const gjson = props.__kascToGeoJSON?.() || src?.toGeoJSON?.();
       updateLocalSelection(gjson?.geometry ? [{ feature: gjson, baseCss: leafletLayerBaseCss(src) }] : []);
+    } catch (_) {
+      updateLocalSelection([]);
     }
     try {
       const fid = props.id;

@@ -1,0 +1,2520 @@
+{
+  "base": "http://127.0.0.1:8510",
+  "kasc": "http://127.0.0.1:8510/verify/pmtiles-spec/pmtiles-spec.kasc",
+  "startedAt": "2026-12-13T06:42:38.469Z",
+  "checks": {
+    "rangeServer": {
+      "ok": true,
+      "status": 206,
+      "bytes": 127,
+      "contentRange": "bytes 0-126/25103",
+      "acceptRanges": "bytes"
+    },
+    "archiveApi": {
+      "vector-gzip": {
+        "ok": true,
+        "kind": "mvt",
+        "tileType": 1,
+        "internalCompression": 2,
+        "tileCompression": 2,
+        "minZoom": 14,
+        "maxZoom": 14,
+        "bounds": [
+          139.5922852,
+          35.6037187,
+          139.6142578,
+          35.6215819
+        ],
+        "vectorLayers": 12,
+        "attribution": "PMTiles fixture / 地理院タイル",
+        "tileBytes": 60787
+      },
+      "raster-none": {
+        "ok": true,
+        "kind": "raster",
+        "tileType": 2,
+        "internalCompression": 1,
+        "tileCompression": 1,
+        "minZoom": 14,
+        "maxZoom": 14,
+        "bounds": [
+          139.5922852,
+          35.6037187,
+          139.6142578,
+          35.6215819
+        ],
+        "vectorLayers": 0,
+        "attribution": "PMTiles raster fixture",
+        "tileBytes": 142456
+      },
+      "raster-brotli": {
+        "ok": true,
+        "kind": "raster",
+        "tileType": 2,
+        "internalCompression": 3,
+        "tileCompression": 3,
+        "minZoom": 14,
+        "maxZoom": 14,
+        "bounds": [
+          139.5922852,
+          35.6037187,
+          139.6142578,
+          35.6215819
+        ],
+        "vectorLayers": 0,
+        "attribution": "PMTiles raster fixture",
+        "tileBytes": 142456
+      },
+      "raster-zstd": {
+        "ok": true,
+        "kind": "raster",
+        "tileType": 2,
+        "internalCompression": 4,
+        "tileCompression": 4,
+        "minZoom": 14,
+        "maxZoom": 14,
+        "bounds": [
+          139.5922852,
+          35.6037187,
+          139.6142578,
+          35.6215819
+        ],
+        "vectorLayers": 0,
+        "attribution": "PMTiles raster fixture",
+        "tileBytes": 142456
+      },
+      "raster-jpeg": {
+        "ok": true,
+        "kind": "raster",
+        "tileType": 3,
+        "internalCompression": 2,
+        "tileCompression": 2,
+        "minZoom": 14,
+        "maxZoom": 14,
+        "bounds": [
+          139.5922852,
+          35.6037187,
+          139.6142578,
+          35.6215819
+        ],
+        "vectorLayers": 0,
+        "attribution": "PMTiles raster fixture",
+        "tileBytes": 23039
+      },
+      "raster-webp": {
+        "ok": true,
+        "kind": "raster",
+        "tileType": 4,
+        "internalCompression": 3,
+        "tileCompression": 3,
+        "minZoom": 14,
+        "maxZoom": 14,
+        "bounds": [
+          139.5922852,
+          35.6037187,
+          139.6142578,
+          35.6215819
+        ],
+        "vectorLayers": 0,
+        "attribution": "PMTiles raster fixture",
+        "tileBytes": 10382
+      },
+      "raster-avif": {
+        "ok": true,
+        "kind": "raster",
+        "tileType": 5,
+        "internalCompression": 4,
+        "tileCompression": 4,
+        "minZoom": 14,
+        "maxZoom": 14,
+        "bounds": [
+          139.5922852,
+          35.6037187,
+          139.6142578,
+          35.6215819
+        ],
+        "vectorLayers": 0,
+        "attribution": "PMTiles raster fixture",
+        "tileBytes": 6283
+      }
+    }
+  },
+  "engines": {
+    "maplibre": {
+      "layers": {
+        "pm-vector": {
+          "state": {
+            "layer": "pm-vector",
+            "unsupported": "",
+            "record": {
+              "id": "kasc-1",
+              "index": 0,
+              "title": "pm-vector",
+              "group": "",
+              "visible": true,
+              "type": "pmtiles",
+              "filter": "",
+              "options": {}
+            },
+            "maplibre": {
+              "zoom": 15.74992124693754,
+              "source": {
+                "type": "vector",
+                "attribution": "PMTiles fixture / 地理院タイル",
+                "url": "pmtiles://http://127.0.0.1:8510/verify/pmtiles-spec/canvas_data/vector-gzip.pmtiles"
+              },
+              "runtime": {
+                "minzoom": 14,
+                "maxzoom": 14,
+                "bounds": [
+                  139.5922852,
+                  35.6037187,
+                  139.6142578,
+                  35.6215819
+                ],
+                "attribution": "PMTiles fixture / 地理院タイル"
+              },
+              "layerCount": 36,
+              "vectorFeatures": 415,
+              "sourceLayers": [
+                "WA",
+                "TpgphLine",
+                "SpcfArea",
+                "RvrCL",
+                "RdCL",
+                "PwrTrnsmL",
+                "Cntr",
+                "BldA",
+                "Anno",
+                "AdmBdry",
+                "AdmArea"
+              ]
+            }
+          },
+          "metric": {
+            "w": 1000,
+            "h": 700,
+            "colorRatio": 0.9997709627329192,
+            "nonwhiteRatio": 0.9998680124223602,
+            "mean": 212.29115295088246,
+            "variance": 197.9459269596773,
+            "uniq": 61
+          },
+          "rangeRequestsAfterEnable": 4,
+          "rendered": true,
+          "attributeClick": {
+            "ok": true,
+            "method": "mouse",
+            "x": 500,
+            "y": 350,
+            "text": "▾pm-vectorvt_code1104"
+          }
+        },
+        "pm-vector-scheme": {
+          "state": {
+            "layer": "pm-vector-scheme",
+            "unsupported": "",
+            "record": {
+              "id": "kasc-2",
+              "index": 1,
+              "title": "pm-vector-scheme",
+              "group": "",
+              "visible": true,
+              "type": "pmtiles",
+              "filter": "",
+              "options": {
+                "layers": "WA",
+                "fill": "#ffcc00",
+                "stroke": "#ff0000",
+                "width": "2"
+              }
+            },
+            "maplibre": {
+              "zoom": 15.74992124693754,
+              "source": {
+                "type": "vector",
+                "attribution": "PMTiles fixture / 地理院タイル",
+                "url": "pmtiles://http://127.0.0.1:8510/verify/pmtiles-spec/canvas_data/vector-gzip.pmtiles"
+              },
+              "runtime": {
+                "minzoom": 14,
+                "maxzoom": 14,
+                "bounds": [
+                  139.5922852,
+                  35.6037187,
+                  139.6142578,
+                  35.6215819
+                ],
+                "attribution": "PMTiles fixture / 地理院タイル"
+              },
+              "layerCount": 3,
+              "vectorFeatures": 22,
+              "sourceLayers": [
+                "WA"
+              ]
+            }
+          },
+          "metric": {
+            "w": 1000,
+            "h": 700,
+            "colorRatio": 0.15627717391304347,
+            "nonwhiteRatio": 0.15638975155279503,
+            "mean": 249.93215320908973,
+            "variance": 238.28337039789767,
+            "uniq": 38
+          },
+          "rangeRequestsAfterEnable": 4,
+          "rendered": true,
+          "onlyWA": true
+        },
+        "pm-raster-none": {
+          "state": {
+            "layer": "pm-raster-none",
+            "unsupported": "",
+            "record": {
+              "id": "kasc-3",
+              "index": 2,
+              "title": "pm-raster-none",
+              "group": "",
+              "visible": true,
+              "type": "pmtiles",
+              "filter": "",
+              "options": {}
+            },
+            "maplibre": {
+              "zoom": 15.74992124693754,
+              "source": {
+                "type": "raster",
+                "url": "pmtiles://http://127.0.0.1:8510/verify/pmtiles-spec/canvas_data/raster-none.pmtiles",
+                "tileSize": 256,
+                "attribution": "PMTiles raster fixture"
+              },
+              "runtime": {
+                "minzoom": 14,
+                "maxzoom": 14,
+                "bounds": [
+                  139.5922852,
+                  35.6037187,
+                  139.6142578,
+                  35.6215819
+                ],
+                "attribution": "PMTiles raster fixture"
+              },
+              "layerCount": 1,
+              "vectorFeatures": 0,
+              "sourceLayers": []
+            }
+          },
+          "metric": {
+            "w": 1000,
+            "h": 700,
+            "colorRatio": 0.9462034161490683,
+            "nonwhiteRatio": 1,
+            "mean": 148.46236154244153,
+            "variance": 200.0433021123754,
+            "uniq": 261
+          },
+          "rangeRequestsAfterEnable": 1,
+          "rendered": true
+        },
+        "pm-raster-brotli": {
+          "state": {
+            "layer": "pm-raster-brotli",
+            "unsupported": "",
+            "record": {
+              "id": "kasc-4",
+              "index": 3,
+              "title": "pm-raster-brotli",
+              "group": "",
+              "visible": true,
+              "type": "pmtiles",
+              "filter": "",
+              "options": {}
+            },
+            "maplibre": {
+              "zoom": 15.74992124693754,
+              "source": {
+                "type": "raster",
+                "url": "pmtiles://http://127.0.0.1:8510/verify/pmtiles-spec/canvas_data/raster-brotli.pmtiles",
+                "tileSize": 256,
+                "attribution": "PMTiles raster fixture"
+              },
+              "runtime": {
+                "minzoom": 14,
+                "maxzoom": 14,
+                "bounds": [
+                  139.5922852,
+                  35.6037187,
+                  139.6142578,
+                  35.6215819
+                ],
+                "attribution": "PMTiles raster fixture"
+              },
+              "layerCount": 1,
+              "vectorFeatures": 0,
+              "sourceLayers": []
+            }
+          },
+          "metric": {
+            "w": 1000,
+            "h": 700,
+            "colorRatio": 0.9462034161490683,
+            "nonwhiteRatio": 1,
+            "mean": 148.46236154244153,
+            "variance": 200.0433021123754,
+            "uniq": 261
+          },
+          "rangeRequestsAfterEnable": 1,
+          "rendered": true
+        },
+        "pm-raster-zstd": {
+          "state": {
+            "layer": "pm-raster-zstd",
+            "unsupported": "",
+            "record": {
+              "id": "kasc-5",
+              "index": 4,
+              "title": "pm-raster-zstd",
+              "group": "",
+              "visible": true,
+              "type": "pmtiles",
+              "filter": "",
+              "options": {}
+            },
+            "maplibre": {
+              "zoom": 15.74992124693754,
+              "source": {
+                "type": "raster",
+                "url": "pmtiles://http://127.0.0.1:8510/verify/pmtiles-spec/canvas_data/raster-zstd.pmtiles",
+                "tileSize": 256,
+                "attribution": "PMTiles raster fixture"
+              },
+              "runtime": {
+                "minzoom": 14,
+                "maxzoom": 14,
+                "bounds": [
+                  139.5922852,
+                  35.6037187,
+                  139.6142578,
+                  35.6215819
+                ],
+                "attribution": "PMTiles raster fixture"
+              },
+              "layerCount": 1,
+              "vectorFeatures": 0,
+              "sourceLayers": []
+            }
+          },
+          "metric": {
+            "w": 1000,
+            "h": 700,
+            "colorRatio": 0.9462034161490683,
+            "nonwhiteRatio": 1,
+            "mean": 148.46236154244153,
+            "variance": 200.0433021123754,
+            "uniq": 261
+          },
+          "rangeRequestsAfterEnable": 1,
+          "rendered": true
+        },
+        "pm-raster-jpeg": {
+          "state": {
+            "layer": "pm-raster-jpeg",
+            "unsupported": "",
+            "record": {
+              "id": "kasc-6",
+              "index": 5,
+              "title": "pm-raster-jpeg",
+              "group": "",
+              "visible": true,
+              "type": "pmtiles",
+              "filter": "",
+              "options": {}
+            },
+            "maplibre": {
+              "zoom": 15.74992124693754,
+              "source": {
+                "type": "raster",
+                "url": "pmtiles://http://127.0.0.1:8510/verify/pmtiles-spec/canvas_data/raster-jpeg.pmtiles",
+                "tileSize": 256,
+                "attribution": "PMTiles raster fixture"
+              },
+              "runtime": {
+                "minzoom": 14,
+                "maxzoom": 14,
+                "bounds": [
+                  139.5922852,
+                  35.6037187,
+                  139.6142578,
+                  35.6215819
+                ],
+                "attribution": "PMTiles raster fixture"
+              },
+              "layerCount": 1,
+              "vectorFeatures": 0,
+              "sourceLayers": []
+            }
+          },
+          "metric": {
+            "w": 1000,
+            "h": 700,
+            "colorRatio": 0.9267934782608696,
+            "nonwhiteRatio": 1,
+            "mean": 148.46355201862806,
+            "variance": 283.91965411553974,
+            "uniq": 479
+          },
+          "rangeRequestsAfterEnable": 1,
+          "rendered": true
+        },
+        "pm-raster-webp": {
+          "state": {
+            "layer": "pm-raster-webp",
+            "unsupported": "",
+            "record": {
+              "id": "kasc-7",
+              "index": 6,
+              "title": "pm-raster-webp",
+              "group": "",
+              "visible": true,
+              "type": "pmtiles",
+              "filter": "",
+              "options": {}
+            },
+            "maplibre": {
+              "zoom": 15.74992124693754,
+              "source": {
+                "type": "raster",
+                "url": "pmtiles://http://127.0.0.1:8510/verify/pmtiles-spec/canvas_data/raster-webp.pmtiles",
+                "tileSize": 256,
+                "attribution": "PMTiles raster fixture"
+              },
+              "runtime": {
+                "minzoom": 14,
+                "maxzoom": 14,
+                "bounds": [
+                  139.5922852,
+                  35.6037187,
+                  139.6142578,
+                  35.6215819
+                ],
+                "attribution": "PMTiles raster fixture"
+              },
+              "layerCount": 1,
+              "vectorFeatures": 0,
+              "sourceLayers": []
+            }
+          },
+          "metric": {
+            "w": 1000,
+            "h": 700,
+            "colorRatio": 0.9151203416149069,
+            "nonwhiteRatio": 1,
+            "mean": 148.30720367494843,
+            "variance": 273.1859308495186,
+            "uniq": 389
+          },
+          "rangeRequestsAfterEnable": 1,
+          "rendered": true
+        },
+        "pm-raster-avif": {
+          "state": {
+            "layer": "pm-raster-avif",
+            "unsupported": "",
+            "record": {
+              "id": "kasc-8",
+              "index": 7,
+              "title": "pm-raster-avif",
+              "group": "",
+              "visible": true,
+              "type": "pmtiles",
+              "filter": "",
+              "options": {}
+            },
+            "maplibre": {
+              "zoom": 15.74992124693754,
+              "source": {
+                "type": "raster",
+                "url": "pmtiles://http://127.0.0.1:8510/verify/pmtiles-spec/canvas_data/raster-avif.pmtiles",
+                "tileSize": 256,
+                "attribution": "PMTiles raster fixture"
+              },
+              "runtime": {
+                "minzoom": 14,
+                "maxzoom": 14,
+                "bounds": [
+                  139.5922852,
+                  35.6037187,
+                  139.6142578,
+                  35.6215819
+                ],
+                "attribution": "PMTiles raster fixture"
+              },
+              "layerCount": 1,
+              "vectorFeatures": 0,
+              "sourceLayers": []
+            }
+          },
+          "metric": {
+            "w": 1000,
+            "h": 700,
+            "colorRatio": 0.930430900621118,
+            "nonwhiteRatio": 1,
+            "mean": 148.37829968943657,
+            "variance": 263.46867160269903,
+            "uniq": 340
+          },
+          "rangeRequestsAfterEnable": 1,
+          "rendered": true
+        }
+      },
+      "screenshots": {
+        "pm-vector": "maplibre-pm-vector.png",
+        "pm-vector-scheme": "maplibre-pm-vector-scheme.png",
+        "pm-raster-none": "maplibre-pm-raster-none.png",
+        "pm-raster-brotli": "maplibre-pm-raster-brotli.png",
+        "pm-raster-zstd": "maplibre-pm-raster-zstd.png",
+        "pm-raster-jpeg": "maplibre-pm-raster-jpeg.png",
+        "pm-raster-webp": "maplibre-pm-raster-webp.png",
+        "pm-raster-avif": "maplibre-pm-raster-avif.png"
+      },
+      "watch": {
+        "consoleErrors": [
+          "Failed to load resource: the server responded with a status of 404 (Not Found)",
+          "Failed to load resource: the server responded with a status of 403 (Forbidden)",
+          "Failed to load resource: the server responded with a status of 404 (Not Found)",
+          "Failed to load resource: the server responded with a status of 404 (Not Found)"
+        ],
+        "pageErrors": [],
+        "requests": [
+          {
+            "url": "vector-gzip.pmtiles",
+            "range": "bytes=0-16383"
+          },
+          {
+            "url": "vector-gzip.pmtiles",
+            "range": "bytes=0-16383"
+          },
+          {
+            "url": "raster-none.pmtiles",
+            "range": "bytes=0-16383"
+          },
+          {
+            "url": "raster-brotli.pmtiles",
+            "range": "bytes=0-16383"
+          },
+          {
+            "url": "raster-zstd.pmtiles",
+            "range": "bytes=0-16383"
+          },
+          {
+            "url": "raster-jpeg.pmtiles",
+            "range": "bytes=0-16383"
+          },
+          {
+            "url": "raster-webp.pmtiles",
+            "range": "bytes=0-16383"
+          },
+          {
+            "url": "raster-avif.pmtiles",
+            "range": "bytes=0-16383"
+          },
+          {
+            "url": "vector-gzip.pmtiles",
+            "range": "bytes=158-397"
+          },
+          {
+            "url": "raster-none.pmtiles",
+            "range": "bytes=138-244"
+          },
+          {
+            "url": "vector-gzip.pmtiles",
+            "range": "bytes=158-397"
+          },
+          {
+            "url": "raster-jpeg.pmtiles",
+            "range": "bytes=157-253"
+          },
+          {
+            "url": "raster-none.pmtiles",
+            "range": "bytes=138-244"
+          },
+          {
+            "url": "vector-gzip.pmtiles",
+            "range": "bytes=158-397"
+          },
+          {
+            "url": "raster-jpeg.pmtiles",
+            "range": "bytes=157-253"
+          },
+          {
+            "url": "vector-gzip.pmtiles",
+            "range": "bytes=158-397"
+          },
+          {
+            "url": "raster-zstd.pmtiles",
+            "range": "bytes=147-235"
+          },
+          {
+            "url": "raster-avif.pmtiles",
+            "range": "bytes=146-234"
+          },
+          {
+            "url": "raster-zstd.pmtiles",
+            "range": "bytes=147-235"
+          },
+          {
+            "url": "raster-avif.pmtiles",
+            "range": "bytes=146-234"
+          },
+          {
+            "url": "raster-brotli.pmtiles",
+            "range": "bytes=142-227"
+          },
+          {
+            "url": "raster-webp.pmtiles",
+            "range": "bytes=141-226"
+          },
+          {
+            "url": "raster-brotli.pmtiles",
+            "range": "bytes=142-227"
+          },
+          {
+            "url": "raster-webp.pmtiles",
+            "range": "bytes=141-226"
+          },
+          {
+            "url": "vector-gzip.pmtiles",
+            "range": "bytes=398-25102"
+          },
+          {
+            "url": "vector-gzip.pmtiles",
+            "range": "bytes=398-25102"
+          },
+          {
+            "url": "vector-gzip.pmtiles",
+            "range": "bytes=398-25102"
+          },
+          {
+            "url": "vector-gzip.pmtiles",
+            "range": "bytes=398-25102"
+          },
+          {
+            "url": "vector-gzip.pmtiles",
+            "range": "bytes=398-25102"
+          },
+          {
+            "url": "vector-gzip.pmtiles",
+            "range": "bytes=398-25102"
+          },
+          {
+            "url": "vector-gzip.pmtiles",
+            "range": "bytes=398-25102"
+          },
+          {
+            "url": "vector-gzip.pmtiles",
+            "range": "bytes=398-25102"
+          },
+          {
+            "url": "raster-none.pmtiles",
+            "range": "bytes=245-142700"
+          },
+          {
+            "url": "raster-brotli.pmtiles",
+            "range": "bytes=228-99643"
+          },
+          {
+            "url": "raster-zstd.pmtiles",
+            "range": "bytes=236-124439"
+          },
+          {
+            "url": "raster-jpeg.pmtiles",
+            "range": "bytes=254-4551"
+          },
+          {
+            "url": "raster-webp.pmtiles",
+            "range": "bytes=227-10521"
+          },
+          {
+            "url": "raster-avif.pmtiles",
+            "range": "bytes=235-6527"
+          }
+        ]
+      },
+      "initialUnsupported": ""
+    },
+    "openlayers": {
+      "layers": {
+        "pm-vector": {
+          "state": {
+            "layer": "pm-vector",
+            "unsupported": "",
+            "record": {
+              "id": "pm-vector",
+              "index": 0,
+              "title": "pm-vector",
+              "group": "",
+              "visible": true,
+              "type": "pmtiles",
+              "filter": "",
+              "options": {}
+            },
+            "openlayers": {
+              "vectorTileLayers": [
+                {
+                  "visible": false
+                },
+                {
+                  "visible": true
+                }
+              ],
+              "rasterTileLayers": [
+                {
+                  "visible": false,
+                  "opacity": 1
+                },
+                {
+                  "visible": false,
+                  "opacity": 1
+                },
+                {
+                  "visible": false,
+                  "opacity": 1
+                },
+                {
+                  "visible": false,
+                  "opacity": 1
+                },
+                {
+                  "visible": false,
+                  "opacity": 1
+                },
+                {
+                  "visible": false,
+                  "opacity": 1
+                }
+              ],
+              "hitCount": 67
+            }
+          },
+          "metric": {
+            "w": 1000,
+            "h": 700,
+            "colorRatio": 0.999751552795031,
+            "nonwhiteRatio": 0.9998253105590063,
+            "mean": 211.42294901710216,
+            "variance": 196.10967039196112,
+            "uniq": 26
+          },
+          "rangeRequestsAfterEnable": 1,
+          "rendered": true,
+          "attributeClick": {
+            "ok": true,
+            "method": "mouse",
+            "x": 500,
+            "y": 350,
+            "text": "重なった地物 2 件▸1. pm-vectorvt_code1104layerAdmArea▸2. pm-vectorvt_code2701vt_rdctg市区町村道等vt_lvorder0vt_drworder43vt_rnkwidth3m-5.5m未満vt_width646vt_tollsect無料vt_motorway0layerRdCL"
+          }
+        },
+        "pm-vector-scheme": {
+          "state": {
+            "layer": "pm-vector-scheme",
+            "unsupported": "",
+            "record": {
+              "id": "pm-vector-scheme",
+              "index": 1,
+              "title": "pm-vector-scheme",
+              "group": "",
+              "visible": true,
+              "type": "pmtiles",
+              "filter": "",
+              "options": {
+                "layers": "WA",
+                "fill": "#ffcc00",
+                "stroke": "#ff0000",
+                "width": "2"
+              }
+            },
+            "openlayers": {
+              "vectorTileLayers": [
+                {
+                  "visible": true
+                },
+                {
+                  "visible": false
+                }
+              ],
+              "rasterTileLayers": [
+                {
+                  "visible": false,
+                  "opacity": 1
+                },
+                {
+                  "visible": false,
+                  "opacity": 1
+                },
+                {
+                  "visible": false,
+                  "opacity": 1
+                },
+                {
+                  "visible": false,
+                  "opacity": 1
+                },
+                {
+                  "visible": false,
+                  "opacity": 1
+                },
+                {
+                  "visible": false,
+                  "opacity": 1
+                }
+              ],
+              "hitCount": 50
+            }
+          },
+          "metric": {
+            "w": 1000,
+            "h": 700,
+            "colorRatio": 0.978167701863354,
+            "nonwhiteRatio": 0.9781715838509317,
+            "mean": 230.70114777511196,
+            "variance": 99.48493403721659,
+            "uniq": 56
+          },
+          "rangeRequestsAfterEnable": 1,
+          "rendered": true
+        },
+        "pm-raster-none": {
+          "state": {
+            "layer": "pm-raster-none",
+            "unsupported": "",
+            "record": {
+              "id": "pm-raster-none",
+              "index": 2,
+              "title": "pm-raster-none",
+              "group": "",
+              "visible": true,
+              "type": "pmtiles",
+              "filter": "",
+              "options": {}
+            },
+            "openlayers": {
+              "vectorTileLayers": [
+                {
+                  "visible": false
+                },
+                {
+                  "visible": false
+                }
+              ],
+              "rasterTileLayers": [
+                {
+                  "visible": false,
+                  "opacity": 1
+                },
+                {
+                  "visible": false,
+                  "opacity": 1
+                },
+                {
+                  "visible": false,
+                  "opacity": 1
+                },
+                {
+                  "visible": false,
+                  "opacity": 1
+                },
+                {
+                  "visible": false,
+                  "opacity": 1
+                },
+                {
+                  "visible": true,
+                  "opacity": 1
+                }
+              ],
+              "hitCount": 49
+            }
+          },
+          "metric": {
+            "w": 1000,
+            "h": 700,
+            "colorRatio": 1,
+            "nonwhiteRatio": 1,
+            "mean": 153.24529373705516,
+            "variance": 128.08383503052028,
+            "uniq": 161
+          },
+          "rangeRequestsAfterEnable": 1,
+          "rendered": true
+        },
+        "pm-raster-brotli": {
+          "state": {
+            "layer": "pm-raster-brotli",
+            "unsupported": "",
+            "record": {
+              "id": "pm-raster-brotli",
+              "index": 3,
+              "title": "pm-raster-brotli",
+              "group": "",
+              "visible": true,
+              "type": "pmtiles",
+              "filter": "",
+              "options": {}
+            },
+            "openlayers": {
+              "vectorTileLayers": [
+                {
+                  "visible": false
+                },
+                {
+                  "visible": false
+                }
+              ],
+              "rasterTileLayers": [
+                {
+                  "visible": false,
+                  "opacity": 1
+                },
+                {
+                  "visible": false,
+                  "opacity": 1
+                },
+                {
+                  "visible": false,
+                  "opacity": 1
+                },
+                {
+                  "visible": false,
+                  "opacity": 1
+                },
+                {
+                  "visible": true,
+                  "opacity": 1
+                },
+                {
+                  "visible": false,
+                  "opacity": 1
+                }
+              ],
+              "hitCount": 49
+            }
+          },
+          "metric": {
+            "w": 1000,
+            "h": 700,
+            "colorRatio": 1,
+            "nonwhiteRatio": 1,
+            "mean": 153.24529373705516,
+            "variance": 128.08383503052028,
+            "uniq": 161
+          },
+          "rangeRequestsAfterEnable": 1,
+          "rendered": true
+        },
+        "pm-raster-zstd": {
+          "state": {
+            "layer": "pm-raster-zstd",
+            "unsupported": "",
+            "record": {
+              "id": "pm-raster-zstd",
+              "index": 4,
+              "title": "pm-raster-zstd",
+              "group": "",
+              "visible": true,
+              "type": "pmtiles",
+              "filter": "",
+              "options": {}
+            },
+            "openlayers": {
+              "vectorTileLayers": [
+                {
+                  "visible": false
+                },
+                {
+                  "visible": false
+                }
+              ],
+              "rasterTileLayers": [
+                {
+                  "visible": false,
+                  "opacity": 1
+                },
+                {
+                  "visible": false,
+                  "opacity": 1
+                },
+                {
+                  "visible": false,
+                  "opacity": 1
+                },
+                {
+                  "visible": true,
+                  "opacity": 1
+                },
+                {
+                  "visible": false,
+                  "opacity": 1
+                },
+                {
+                  "visible": false,
+                  "opacity": 1
+                }
+              ],
+              "hitCount": 49
+            }
+          },
+          "metric": {
+            "w": 1000,
+            "h": 700,
+            "colorRatio": 1,
+            "nonwhiteRatio": 1,
+            "mean": 153.24529373705516,
+            "variance": 128.08383503052028,
+            "uniq": 161
+          },
+          "rangeRequestsAfterEnable": 1,
+          "rendered": true
+        },
+        "pm-raster-jpeg": {
+          "state": {
+            "layer": "pm-raster-jpeg",
+            "unsupported": "",
+            "record": {
+              "id": "pm-raster-jpeg",
+              "index": 5,
+              "title": "pm-raster-jpeg",
+              "group": "",
+              "visible": true,
+              "type": "pmtiles",
+              "filter": "",
+              "options": {}
+            },
+            "openlayers": {
+              "vectorTileLayers": [
+                {
+                  "visible": false
+                },
+                {
+                  "visible": false
+                }
+              ],
+              "rasterTileLayers": [
+                {
+                  "visible": false,
+                  "opacity": 1
+                },
+                {
+                  "visible": false,
+                  "opacity": 1
+                },
+                {
+                  "visible": true,
+                  "opacity": 1
+                },
+                {
+                  "visible": false,
+                  "opacity": 1
+                },
+                {
+                  "visible": false,
+                  "opacity": 1
+                },
+                {
+                  "visible": false,
+                  "opacity": 1
+                }
+              ],
+              "hitCount": 49
+            }
+          },
+          "metric": {
+            "w": 1000,
+            "h": 700,
+            "colorRatio": 1,
+            "nonwhiteRatio": 1,
+            "mean": 153.21668219460702,
+            "variance": 169.7838252170186,
+            "uniq": 293
+          },
+          "rangeRequestsAfterEnable": 1,
+          "rendered": true
+        },
+        "pm-raster-webp": {
+          "state": {
+            "layer": "pm-raster-webp",
+            "unsupported": "",
+            "record": {
+              "id": "pm-raster-webp",
+              "index": 6,
+              "title": "pm-raster-webp",
+              "group": "",
+              "visible": true,
+              "type": "pmtiles",
+              "filter": "",
+              "options": {}
+            },
+            "openlayers": {
+              "vectorTileLayers": [
+                {
+                  "visible": false
+                },
+                {
+                  "visible": false
+                }
+              ],
+              "rasterTileLayers": [
+                {
+                  "visible": false,
+                  "opacity": 1
+                },
+                {
+                  "visible": true,
+                  "opacity": 1
+                },
+                {
+                  "visible": false,
+                  "opacity": 1
+                },
+                {
+                  "visible": false,
+                  "opacity": 1
+                },
+                {
+                  "visible": false,
+                  "opacity": 1
+                },
+                {
+                  "visible": false,
+                  "opacity": 1
+                }
+              ],
+              "hitCount": 49
+            }
+          },
+          "metric": {
+            "w": 1000,
+            "h": 700,
+            "colorRatio": 1,
+            "nonwhiteRatio": 1,
+            "mean": 153.0740929089042,
+            "variance": 163.42737298027714,
+            "uniq": 239
+          },
+          "rangeRequestsAfterEnable": 1,
+          "rendered": true
+        },
+        "pm-raster-avif": {
+          "state": {
+            "layer": "pm-raster-avif",
+            "unsupported": "",
+            "record": {
+              "id": "pm-raster-avif",
+              "index": 7,
+              "title": "pm-raster-avif",
+              "group": "",
+              "visible": true,
+              "type": "pmtiles",
+              "filter": "",
+              "options": {}
+            },
+            "openlayers": {
+              "vectorTileLayers": [
+                {
+                  "visible": false
+                },
+                {
+                  "visible": false
+                }
+              ],
+              "rasterTileLayers": [
+                {
+                  "visible": true,
+                  "opacity": 1
+                },
+                {
+                  "visible": false,
+                  "opacity": 1
+                },
+                {
+                  "visible": false,
+                  "opacity": 1
+                },
+                {
+                  "visible": false,
+                  "opacity": 1
+                },
+                {
+                  "visible": false,
+                  "opacity": 1
+                },
+                {
+                  "visible": false,
+                  "opacity": 1
+                }
+              ],
+              "hitCount": 49
+            }
+          },
+          "metric": {
+            "w": 1000,
+            "h": 700,
+            "colorRatio": 1,
+            "nonwhiteRatio": 1,
+            "mean": 153.13586050723947,
+            "variance": 157.37828492610788,
+            "uniq": 226
+          },
+          "rangeRequestsAfterEnable": 1,
+          "rendered": true
+        }
+      },
+      "screenshots": {
+        "pm-vector": "openlayers-pm-vector.png",
+        "pm-vector-scheme": "openlayers-pm-vector-scheme.png",
+        "pm-raster-none": "openlayers-pm-raster-none.png",
+        "pm-raster-brotli": "openlayers-pm-raster-brotli.png",
+        "pm-raster-zstd": "openlayers-pm-raster-zstd.png",
+        "pm-raster-jpeg": "openlayers-pm-raster-jpeg.png",
+        "pm-raster-webp": "openlayers-pm-raster-webp.png",
+        "pm-raster-avif": "openlayers-pm-raster-avif.png"
+      },
+      "watch": {
+        "consoleErrors": [
+          "Failed to load resource: the server responded with a status of 404 (Not Found)",
+          "Failed to load resource: the server responded with a status of 403 (Forbidden)",
+          "Failed to load resource: the server responded with a status of 404 (Not Found)",
+          "Failed to load resource: the server responded with a status of 404 (Not Found)"
+        ],
+        "pageErrors": [],
+        "requests": [
+          {
+            "url": "vector-gzip.pmtiles",
+            "range": "bytes=0-16383"
+          },
+          {
+            "url": "vector-gzip.pmtiles",
+            "range": "bytes=0-16383"
+          },
+          {
+            "url": "raster-none.pmtiles",
+            "range": "bytes=0-16383"
+          },
+          {
+            "url": "raster-brotli.pmtiles",
+            "range": "bytes=0-16383"
+          },
+          {
+            "url": "raster-zstd.pmtiles",
+            "range": "bytes=0-16383"
+          },
+          {
+            "url": "raster-jpeg.pmtiles",
+            "range": "bytes=0-16383"
+          },
+          {
+            "url": "raster-webp.pmtiles",
+            "range": "bytes=0-16383"
+          },
+          {
+            "url": "raster-avif.pmtiles",
+            "range": "bytes=0-16383"
+          },
+          {
+            "url": "vector-gzip.pmtiles",
+            "range": "bytes=158-397"
+          },
+          {
+            "url": "raster-none.pmtiles",
+            "range": "bytes=138-244"
+          },
+          {
+            "url": "vector-gzip.pmtiles",
+            "range": "bytes=158-397"
+          },
+          {
+            "url": "raster-jpeg.pmtiles",
+            "range": "bytes=157-253"
+          },
+          {
+            "url": "raster-zstd.pmtiles",
+            "range": "bytes=147-235"
+          },
+          {
+            "url": "raster-avif.pmtiles",
+            "range": "bytes=146-234"
+          },
+          {
+            "url": "raster-brotli.pmtiles",
+            "range": "bytes=142-227"
+          },
+          {
+            "url": "raster-webp.pmtiles",
+            "range": "bytes=141-226"
+          },
+          {
+            "url": "vector-gzip.pmtiles",
+            "range": "bytes=398-25102"
+          },
+          {
+            "url": "vector-gzip.pmtiles",
+            "range": "bytes=398-25102"
+          },
+          {
+            "url": "raster-none.pmtiles",
+            "range": "bytes=245-142700"
+          },
+          {
+            "url": "raster-brotli.pmtiles",
+            "range": "bytes=228-99643"
+          },
+          {
+            "url": "raster-zstd.pmtiles",
+            "range": "bytes=236-124439"
+          },
+          {
+            "url": "raster-jpeg.pmtiles",
+            "range": "bytes=254-4551"
+          },
+          {
+            "url": "raster-webp.pmtiles",
+            "range": "bytes=227-10521"
+          },
+          {
+            "url": "raster-avif.pmtiles",
+            "range": "bytes=235-6527"
+          }
+        ]
+      },
+      "initialUnsupported": ""
+    },
+    "leaflet": {
+      "layers": {
+        "pm-vector": {
+          "state": {
+            "layer": "pm-vector",
+            "unsupported": "",
+            "record": {
+              "id": "pm-vector",
+              "index": 0,
+              "title": "pm-vector",
+              "group": "",
+              "visible": true,
+              "type": "pmtiles",
+              "filter": "",
+              "options": {}
+            },
+            "leaflet": {
+              "vectorGrid": true,
+              "paths": 1693,
+              "interactivePaths": 1693,
+              "rasterImages": 0,
+              "attribution": " PMTiles fixture / 地理院タイル"
+            }
+          },
+          "metric": {
+            "w": 1000,
+            "h": 700,
+            "colorRatio": 0.986455745341615,
+            "nonwhiteRatio": 0.9875232919254658,
+            "mean": 194.29114777480171,
+            "variance": 1499.3478601619208,
+            "uniq": 53
+          },
+          "rangeRequestsAfterEnable": 1,
+          "rendered": true,
+          "attributeClick": {
+            "ok": true,
+            "method": "mouse",
+            "x": 500,
+            "y": 350,
+            "text": "▾pm-vectorvt_code1104"
+          }
+        },
+        "pm-vector-scheme": {
+          "state": {
+            "layer": "pm-vector-scheme",
+            "unsupported": "",
+            "record": {
+              "id": "pm-vector-scheme",
+              "index": 1,
+              "title": "pm-vector-scheme",
+              "group": "",
+              "visible": true,
+              "type": "pmtiles",
+              "filter": "",
+              "options": {
+                "layers": "WA",
+                "fill": "#ffcc00",
+                "stroke": "#ff0000",
+                "width": "2"
+              }
+            },
+            "leaflet": {
+              "vectorGrid": true,
+              "paths": 33,
+              "interactivePaths": 32,
+              "rasterImages": 0,
+              "attribution": " PMTiles fixture / 地理院タイル"
+            }
+          },
+          "metric": {
+            "w": 1000,
+            "h": 700,
+            "colorRatio": 1,
+            "nonwhiteRatio": 1,
+            "mean": 231.33333333413879,
+            "variance": -6.502377800643444e-7,
+            "uniq": 1
+          },
+          "rangeRequestsAfterEnable": 1,
+          "rendered": true
+        },
+        "pm-raster-none": {
+          "state": {
+            "layer": "pm-raster-none",
+            "unsupported": "",
+            "record": {
+              "id": "pm-raster-none",
+              "index": 2,
+              "title": "pm-raster-none",
+              "group": "",
+              "visible": true,
+              "type": "pmtiles",
+              "filter": "",
+              "options": {}
+            },
+            "leaflet": {
+              "vectorGrid": false,
+              "paths": 1,
+              "interactivePaths": 0,
+              "rasterImages": 1,
+              "attribution": " PMTiles raster fixture"
+            }
+          },
+          "metric": {
+            "w": 1000,
+            "h": 700,
+            "colorRatio": 1,
+            "nonwhiteRatio": 1,
+            "mean": 152.57066252587848,
+            "variance": 108.13762843551376,
+            "uniq": 99
+          },
+          "rangeRequestsAfterEnable": 1,
+          "rendered": true
+        },
+        "pm-raster-brotli": {
+          "state": {
+            "layer": "pm-raster-brotli",
+            "unsupported": "",
+            "record": {
+              "id": "pm-raster-brotli",
+              "index": 3,
+              "title": "pm-raster-brotli",
+              "group": "",
+              "visible": true,
+              "type": "pmtiles",
+              "filter": "",
+              "options": {}
+            },
+            "leaflet": {
+              "vectorGrid": false,
+              "paths": 1,
+              "interactivePaths": 0,
+              "rasterImages": 1,
+              "attribution": " PMTiles raster fixture"
+            }
+          },
+          "metric": {
+            "w": 1000,
+            "h": 700,
+            "colorRatio": 1,
+            "nonwhiteRatio": 1,
+            "mean": 152.57066252587848,
+            "variance": 108.13762843551376,
+            "uniq": 99
+          },
+          "rangeRequestsAfterEnable": 1,
+          "rendered": true
+        },
+        "pm-raster-zstd": {
+          "state": {
+            "layer": "pm-raster-zstd",
+            "unsupported": "",
+            "record": {
+              "id": "pm-raster-zstd",
+              "index": 4,
+              "title": "pm-raster-zstd",
+              "group": "",
+              "visible": true,
+              "type": "pmtiles",
+              "filter": "",
+              "options": {}
+            },
+            "leaflet": {
+              "vectorGrid": false,
+              "paths": 1,
+              "interactivePaths": 0,
+              "rasterImages": 1,
+              "attribution": " PMTiles raster fixture"
+            }
+          },
+          "metric": {
+            "w": 1000,
+            "h": 700,
+            "colorRatio": 1,
+            "nonwhiteRatio": 1,
+            "mean": 152.57066252587848,
+            "variance": 108.13762843551376,
+            "uniq": 99
+          },
+          "rangeRequestsAfterEnable": 1,
+          "rendered": true
+        },
+        "pm-raster-jpeg": {
+          "state": {
+            "layer": "pm-raster-jpeg",
+            "unsupported": "",
+            "record": {
+              "id": "pm-raster-jpeg",
+              "index": 5,
+              "title": "pm-raster-jpeg",
+              "group": "",
+              "visible": true,
+              "type": "pmtiles",
+              "filter": "",
+              "options": {}
+            },
+            "leaflet": {
+              "vectorGrid": false,
+              "paths": 1,
+              "interactivePaths": 0,
+              "rasterImages": 1,
+              "attribution": " PMTiles raster fixture"
+            }
+          },
+          "metric": {
+            "w": 1000,
+            "h": 700,
+            "colorRatio": 1,
+            "nonwhiteRatio": 1,
+            "mean": 152.4995600414009,
+            "variance": 155.309860046229,
+            "uniq": 175
+          },
+          "rangeRequestsAfterEnable": 1,
+          "rendered": true
+        },
+        "pm-raster-webp": {
+          "state": {
+            "layer": "pm-raster-webp",
+            "unsupported": "",
+            "record": {
+              "id": "pm-raster-webp",
+              "index": 6,
+              "title": "pm-raster-webp",
+              "group": "",
+              "visible": true,
+              "type": "pmtiles",
+              "filter": "",
+              "options": {}
+            },
+            "leaflet": {
+              "vectorGrid": false,
+              "paths": 1,
+              "interactivePaths": 0,
+              "rasterImages": 1,
+              "attribution": " PMTiles raster fixture"
+            }
+          },
+          "metric": {
+            "w": 1000,
+            "h": 700,
+            "colorRatio": 1,
+            "nonwhiteRatio": 1,
+            "mean": 152.37690605589518,
+            "variance": 150.81992465013536,
+            "uniq": 123
+          },
+          "rangeRequestsAfterEnable": 1,
+          "rendered": true
+        },
+        "pm-raster-avif": {
+          "state": {
+            "layer": "pm-raster-avif",
+            "unsupported": "",
+            "record": {
+              "id": "pm-raster-avif",
+              "index": 7,
+              "title": "pm-raster-avif",
+              "group": "",
+              "visible": true,
+              "type": "pmtiles",
+              "filter": "",
+              "options": {}
+            },
+            "leaflet": {
+              "vectorGrid": false,
+              "paths": 1,
+              "interactivePaths": 0,
+              "rasterImages": 1,
+              "attribution": " PMTiles raster fixture"
+            }
+          },
+          "metric": {
+            "w": 1000,
+            "h": 700,
+            "colorRatio": 1,
+            "nonwhiteRatio": 1,
+            "mean": 152.4324210662542,
+            "variance": 145.19814356680945,
+            "uniq": 112
+          },
+          "rangeRequestsAfterEnable": 1,
+          "rendered": true
+        }
+      },
+      "screenshots": {
+        "pm-vector": "leaflet-pm-vector.png",
+        "pm-vector-scheme": "leaflet-pm-vector-scheme.png",
+        "pm-raster-none": "leaflet-pm-raster-none.png",
+        "pm-raster-brotli": "leaflet-pm-raster-brotli.png",
+        "pm-raster-zstd": "leaflet-pm-raster-zstd.png",
+        "pm-raster-jpeg": "leaflet-pm-raster-jpeg.png",
+        "pm-raster-webp": "leaflet-pm-raster-webp.png",
+        "pm-raster-avif": "leaflet-pm-raster-avif.png"
+      },
+      "watch": {
+        "consoleErrors": [
+          "Failed to load resource: the server responded with a status of 404 (Not Found)",
+          "Failed to load resource: the server responded with a status of 403 (Forbidden)",
+          "Failed to load resource: the server responded with a status of 404 (Not Found)",
+          "Failed to load resource: the server responded with a status of 404 (Not Found)"
+        ],
+        "pageErrors": [],
+        "requests": [
+          {
+            "url": "vector-gzip.pmtiles",
+            "range": "bytes=0-16383"
+          },
+          {
+            "url": "vector-gzip.pmtiles",
+            "range": "bytes=0-16383"
+          },
+          {
+            "url": "raster-none.pmtiles",
+            "range": "bytes=0-16383"
+          },
+          {
+            "url": "raster-brotli.pmtiles",
+            "range": "bytes=0-16383"
+          },
+          {
+            "url": "raster-zstd.pmtiles",
+            "range": "bytes=0-16383"
+          },
+          {
+            "url": "raster-jpeg.pmtiles",
+            "range": "bytes=0-16383"
+          },
+          {
+            "url": "raster-webp.pmtiles",
+            "range": "bytes=0-16383"
+          },
+          {
+            "url": "raster-avif.pmtiles",
+            "range": "bytes=0-16383"
+          },
+          {
+            "url": "vector-gzip.pmtiles",
+            "range": "bytes=158-397"
+          },
+          {
+            "url": "vector-gzip.pmtiles",
+            "range": "bytes=158-397"
+          },
+          {
+            "url": "raster-jpeg.pmtiles",
+            "range": "bytes=157-253"
+          },
+          {
+            "url": "raster-none.pmtiles",
+            "range": "bytes=138-244"
+          },
+          {
+            "url": "raster-zstd.pmtiles",
+            "range": "bytes=147-235"
+          },
+          {
+            "url": "raster-avif.pmtiles",
+            "range": "bytes=146-234"
+          },
+          {
+            "url": "raster-brotli.pmtiles",
+            "range": "bytes=142-227"
+          },
+          {
+            "url": "raster-webp.pmtiles",
+            "range": "bytes=141-226"
+          },
+          {
+            "url": "vector-gzip.pmtiles",
+            "range": "bytes=398-25102"
+          },
+          {
+            "url": "vector-gzip.pmtiles",
+            "range": "bytes=398-25102"
+          },
+          {
+            "url": "raster-none.pmtiles",
+            "range": "bytes=245-142700"
+          },
+          {
+            "url": "raster-brotli.pmtiles",
+            "range": "bytes=228-99643"
+          },
+          {
+            "url": "raster-zstd.pmtiles",
+            "range": "bytes=236-124439"
+          },
+          {
+            "url": "raster-jpeg.pmtiles",
+            "range": "bytes=254-4551"
+          },
+          {
+            "url": "raster-webp.pmtiles",
+            "range": "bytes=227-10521"
+          },
+          {
+            "url": "raster-avif.pmtiles",
+            "range": "bytes=235-6527"
+          }
+        ]
+      },
+      "initialUnsupported": ""
+    },
+    "cesium": {
+      "layers": {
+        "pm-vector": {
+          "state": {
+            "layer": "pm-vector",
+            "unsupported": "",
+            "record": {
+              "id": "inspector-layer-0",
+              "title": "pm-vector",
+              "sourceTitle": "pm-vector",
+              "exclusiveGroup": false,
+              "group": "",
+              "visible": true,
+              "type": "pmtiles",
+              "filter": "",
+              "bboxAuto": null,
+              "entityLimited": null,
+              "viewportSliced": false,
+              "options": {}
+            },
+            "cesium": {
+              "imagery": [
+                {
+                  "show": true,
+                  "alpha": 0.8,
+                  "min": 14,
+                  "max": 14,
+                  "credit": "PMTiles fixture / 地理院タイル"
+                }
+              ],
+              "mvtStats": {
+                "tiles": 1,
+                "features": 1693,
+                "byType": {
+                  "pmtiles": 1
+                }
+              }
+            }
+          },
+          "metric": {
+            "w": 1000,
+            "h": 700,
+            "colorRatio": 0.9872321428571429,
+            "nonwhiteRatio": 0.9995574534161491,
+            "mean": 206.55959109750734,
+            "variance": 510.89942591694125,
+            "uniq": 135
+          },
+          "rangeRequestsAfterEnable": 3,
+          "rendered": true,
+          "attributeClick": {
+            "ok": null,
+            "reason": "Cesium は MVT を Imagery へラスタライズするため属性ピック対象外"
+          }
+        },
+        "pm-vector-scheme": {
+          "state": {
+            "layer": "pm-vector-scheme",
+            "unsupported": "",
+            "record": {
+              "id": "inspector-layer-1",
+              "title": "pm-vector-scheme",
+              "sourceTitle": "pm-vector-scheme",
+              "exclusiveGroup": false,
+              "group": "",
+              "visible": true,
+              "type": "pmtiles",
+              "filter": "",
+              "bboxAuto": null,
+              "entityLimited": null,
+              "viewportSliced": false,
+              "options": {}
+            },
+            "cesium": {
+              "imagery": [
+                {
+                  "show": true,
+                  "alpha": 0.8,
+                  "min": 14,
+                  "max": 14,
+                  "credit": "PMTiles fixture / 地理院タイル"
+                }
+              ],
+              "mvtStats": {
+                "tiles": 2,
+                "features": 1725,
+                "byType": {
+                  "pmtiles": 2
+                }
+              }
+            }
+          },
+          "metric": {
+            "w": 1000,
+            "h": 700,
+            "colorRatio": 0.04206133540372671,
+            "nonwhiteRatio": 0.047562111801242236,
+            "mean": 250.7525737577633,
+            "variance": 393.30377378447884,
+            "uniq": 87
+          },
+          "rangeRequestsAfterEnable": 3,
+          "rendered": true
+        },
+        "pm-raster-none": {
+          "state": {
+            "layer": "pm-raster-none",
+            "unsupported": "",
+            "record": {
+              "id": "inspector-layer-2",
+              "title": "pm-raster-none",
+              "sourceTitle": "pm-raster-none",
+              "exclusiveGroup": false,
+              "group": "",
+              "visible": true,
+              "type": "pmtiles",
+              "filter": "",
+              "bboxAuto": null,
+              "entityLimited": null,
+              "viewportSliced": false,
+              "options": {}
+            },
+            "cesium": {
+              "imagery": [
+                {
+                  "show": true,
+                  "alpha": 0.8,
+                  "min": 14,
+                  "max": 14,
+                  "credit": "PMTiles raster fixture"
+                }
+              ],
+              "mvtStats": {
+                "tiles": 2,
+                "features": 1725,
+                "byType": {
+                  "pmtiles": 2
+                }
+              }
+            }
+          },
+          "metric": {
+            "w": 1000,
+            "h": 700,
+            "colorRatio": 0.787402950310559,
+            "nonwhiteRatio": 1,
+            "mean": 173.3931638198777,
+            "variance": 149.43238000009296,
+            "uniq": 160
+          },
+          "rangeRequestsAfterEnable": 3,
+          "rendered": true
+        },
+        "pm-raster-brotli": {
+          "state": {
+            "layer": "pm-raster-brotli",
+            "unsupported": "",
+            "record": {
+              "id": "inspector-layer-3",
+              "title": "pm-raster-brotli",
+              "sourceTitle": "pm-raster-brotli",
+              "exclusiveGroup": false,
+              "group": "",
+              "visible": true,
+              "type": "pmtiles",
+              "filter": "",
+              "bboxAuto": null,
+              "entityLimited": null,
+              "viewportSliced": false,
+              "options": {}
+            },
+            "cesium": {
+              "imagery": [
+                {
+                  "show": true,
+                  "alpha": 0.8,
+                  "min": 14,
+                  "max": 14,
+                  "credit": "PMTiles raster fixture"
+                }
+              ],
+              "mvtStats": {
+                "tiles": 2,
+                "features": 1725,
+                "byType": {
+                  "pmtiles": 2
+                }
+              }
+            }
+          },
+          "metric": {
+            "w": 1000,
+            "h": 700,
+            "colorRatio": 0.787402950310559,
+            "nonwhiteRatio": 1,
+            "mean": 173.3931638198777,
+            "variance": 149.43238000009296,
+            "uniq": 160
+          },
+          "rangeRequestsAfterEnable": 3,
+          "rendered": true
+        },
+        "pm-raster-zstd": {
+          "state": {
+            "layer": "pm-raster-zstd",
+            "unsupported": "",
+            "record": {
+              "id": "inspector-layer-4",
+              "title": "pm-raster-zstd",
+              "sourceTitle": "pm-raster-zstd",
+              "exclusiveGroup": false,
+              "group": "",
+              "visible": true,
+              "type": "pmtiles",
+              "filter": "",
+              "bboxAuto": null,
+              "entityLimited": null,
+              "viewportSliced": false,
+              "options": {}
+            },
+            "cesium": {
+              "imagery": [
+                {
+                  "show": true,
+                  "alpha": 0.8,
+                  "min": 14,
+                  "max": 14,
+                  "credit": "PMTiles raster fixture"
+                }
+              ],
+              "mvtStats": {
+                "tiles": 2,
+                "features": 1725,
+                "byType": {
+                  "pmtiles": 2
+                }
+              }
+            }
+          },
+          "metric": {
+            "w": 1000,
+            "h": 700,
+            "colorRatio": 0.787402950310559,
+            "nonwhiteRatio": 1,
+            "mean": 173.3931638198777,
+            "variance": 149.43238000009296,
+            "uniq": 160
+          },
+          "rangeRequestsAfterEnable": 3,
+          "rendered": true
+        },
+        "pm-raster-jpeg": {
+          "state": {
+            "layer": "pm-raster-jpeg",
+            "unsupported": "",
+            "record": {
+              "id": "inspector-layer-5",
+              "title": "pm-raster-jpeg",
+              "sourceTitle": "pm-raster-jpeg",
+              "exclusiveGroup": false,
+              "group": "",
+              "visible": true,
+              "type": "pmtiles",
+              "filter": "",
+              "bboxAuto": null,
+              "entityLimited": null,
+              "viewportSliced": false,
+              "options": {}
+            },
+            "cesium": {
+              "imagery": [
+                {
+                  "show": true,
+                  "alpha": 0.8,
+                  "min": 14,
+                  "max": 14,
+                  "credit": "PMTiles raster fixture"
+                }
+              ],
+              "mvtStats": {
+                "tiles": 2,
+                "features": 1725,
+                "byType": {
+                  "pmtiles": 2
+                }
+              }
+            }
+          },
+          "metric": {
+            "w": 1000,
+            "h": 700,
+            "colorRatio": 0.755388198757764,
+            "nonwhiteRatio": 1,
+            "mean": 173.43161361284064,
+            "variance": 207.02065798638432,
+            "uniq": 253
+          },
+          "rangeRequestsAfterEnable": 3,
+          "rendered": true
+        },
+        "pm-raster-webp": {
+          "state": {
+            "layer": "pm-raster-webp",
+            "unsupported": "",
+            "record": {
+              "id": "inspector-layer-6",
+              "title": "pm-raster-webp",
+              "sourceTitle": "pm-raster-webp",
+              "exclusiveGroup": false,
+              "group": "",
+              "visible": true,
+              "type": "pmtiles",
+              "filter": "",
+              "bboxAuto": null,
+              "entityLimited": null,
+              "viewportSliced": false,
+              "options": {}
+            },
+            "cesium": {
+              "imagery": [
+                {
+                  "show": true,
+                  "alpha": 0.8,
+                  "min": 14,
+                  "max": 14,
+                  "credit": "PMTiles raster fixture"
+                }
+              ],
+              "mvtStats": {
+                "tiles": 2,
+                "features": 1725,
+                "byType": {
+                  "pmtiles": 2
+                }
+              }
+            }
+          },
+          "metric": {
+            "w": 1000,
+            "h": 700,
+            "colorRatio": 0.7462422360248447,
+            "nonwhiteRatio": 1,
+            "mean": 173.24739130436154,
+            "variance": 200.65522608375613,
+            "uniq": 203
+          },
+          "rangeRequestsAfterEnable": 3,
+          "rendered": true
+        },
+        "pm-raster-avif": {
+          "state": {
+            "layer": "pm-raster-avif",
+            "unsupported": "",
+            "record": {
+              "id": "inspector-layer-7",
+              "title": "pm-raster-avif",
+              "sourceTitle": "pm-raster-avif",
+              "exclusiveGroup": false,
+              "group": "",
+              "visible": true,
+              "type": "pmtiles",
+              "filter": "",
+              "bboxAuto": null,
+              "entityLimited": null,
+              "viewportSliced": false,
+              "options": {}
+            },
+            "cesium": {
+              "imagery": [
+                {
+                  "show": true,
+                  "alpha": 0.8,
+                  "min": 14,
+                  "max": 14,
+                  "credit": "PMTiles raster fixture"
+                }
+              ],
+              "mvtStats": {
+                "tiles": 2,
+                "features": 1725,
+                "byType": {
+                  "pmtiles": 2
+                }
+              }
+            }
+          },
+          "metric": {
+            "w": 1000,
+            "h": 700,
+            "colorRatio": 0.7614013975155279,
+            "nonwhiteRatio": 1,
+            "mean": 173.2890411490712,
+            "variance": 193.52458708650374,
+            "uniq": 195
+          },
+          "rangeRequestsAfterEnable": 3,
+          "rendered": true
+        }
+      },
+      "screenshots": {
+        "pm-vector": "cesium-pm-vector.png",
+        "pm-vector-scheme": "cesium-pm-vector-scheme.png",
+        "pm-raster-none": "cesium-pm-raster-none.png",
+        "pm-raster-brotli": "cesium-pm-raster-brotli.png",
+        "pm-raster-zstd": "cesium-pm-raster-zstd.png",
+        "pm-raster-jpeg": "cesium-pm-raster-jpeg.png",
+        "pm-raster-webp": "cesium-pm-raster-webp.png",
+        "pm-raster-avif": "cesium-pm-raster-avif.png"
+      },
+      "watch": {
+        "consoleErrors": [
+          "Failed to load resource: the server responded with a status of 404 (Not Found)",
+          "Failed to load resource: the server responded with a status of 403 (Forbidden)",
+          "Failed to load resource: the server responded with a status of 404 (Not Found)",
+          "Failed to load resource: the server responded with a status of 404 (Not Found)"
+        ],
+        "pageErrors": [],
+        "requests": [
+          {
+            "url": "vector-gzip.pmtiles",
+            "range": "bytes=0-16383"
+          },
+          {
+            "url": "vector-gzip.pmtiles",
+            "range": "bytes=158-397"
+          },
+          {
+            "url": "vector-gzip.pmtiles",
+            "range": "bytes=398-25102"
+          },
+          {
+            "url": "vector-gzip.pmtiles",
+            "range": "bytes=0-16383"
+          },
+          {
+            "url": "vector-gzip.pmtiles",
+            "range": "bytes=158-397"
+          },
+          {
+            "url": "vector-gzip.pmtiles",
+            "range": "bytes=398-25102"
+          },
+          {
+            "url": "raster-none.pmtiles",
+            "range": "bytes=0-16383"
+          },
+          {
+            "url": "raster-none.pmtiles",
+            "range": "bytes=138-244"
+          },
+          {
+            "url": "raster-none.pmtiles",
+            "range": "bytes=245-142700"
+          },
+          {
+            "url": "raster-brotli.pmtiles",
+            "range": "bytes=0-16383"
+          },
+          {
+            "url": "raster-brotli.pmtiles",
+            "range": "bytes=142-227"
+          },
+          {
+            "url": "raster-brotli.pmtiles",
+            "range": "bytes=228-99643"
+          },
+          {
+            "url": "raster-zstd.pmtiles",
+            "range": "bytes=0-16383"
+          },
+          {
+            "url": "raster-zstd.pmtiles",
+            "range": "bytes=147-235"
+          },
+          {
+            "url": "raster-zstd.pmtiles",
+            "range": "bytes=236-124439"
+          },
+          {
+            "url": "raster-jpeg.pmtiles",
+            "range": "bytes=0-16383"
+          },
+          {
+            "url": "raster-jpeg.pmtiles",
+            "range": "bytes=157-253"
+          },
+          {
+            "url": "raster-jpeg.pmtiles",
+            "range": "bytes=254-4551"
+          },
+          {
+            "url": "raster-webp.pmtiles",
+            "range": "bytes=0-16383"
+          },
+          {
+            "url": "raster-webp.pmtiles",
+            "range": "bytes=141-226"
+          },
+          {
+            "url": "raster-webp.pmtiles",
+            "range": "bytes=227-10521"
+          },
+          {
+            "url": "raster-avif.pmtiles",
+            "range": "bytes=0-16383"
+          },
+          {
+            "url": "raster-avif.pmtiles",
+            "range": "bytes=146-234"
+          },
+          {
+            "url": "raster-avif.pmtiles",
+            "range": "bytes=235-6527"
+          }
+        ]
+      },
+      "initialUnsupported": ""
+    }
+  },
+  "errors": [],
+  "unsupportedEngines": {
+    "gsimaps": {
+      "layers": [
+        {
+          "title": "pm-vector",
+          "type": "pmtiles",
+          "visible": false
+        },
+        {
+          "title": "pm-vector-scheme",
+          "type": "pmtiles",
+          "visible": false
+        },
+        {
+          "title": "pm-raster-none",
+          "type": "pmtiles",
+          "visible": false
+        },
+        {
+          "title": "pm-raster-brotli",
+          "type": "pmtiles",
+          "visible": false
+        },
+        {
+          "title": "pm-raster-zstd",
+          "type": "pmtiles",
+          "visible": false
+        },
+        {
+          "title": "pm-raster-jpeg",
+          "type": "pmtiles",
+          "visible": false
+        },
+        {
+          "title": "pm-raster-webp",
+          "type": "pmtiles",
+          "visible": false
+        },
+        {
+          "title": "pm-raster-avif",
+          "type": "pmtiles",
+          "visible": false
+        }
+      ],
+      "unsupported": "未対応行: pmtiles（Cesium 版で対応）",
+      "screenshot": "gsimaps-unsupported.png",
+      "pageErrors": [],
+      "consoleErrors": [
+        "Failed to load resource: the server responded with a status of 404 (Not Found)",
+        "Failed to load resource: the server responded with a status of 403 (Forbidden)",
+        "Failed to load resource: the server responded with a status of 404 (Not Found)",
+        "Failed to load resource: the server responded with a status of 404 (Not Found)"
+      ],
+      "ok": true
+    },
+    "navara": {
+      "layers": [
+        {
+          "title": "pm-vector",
+          "type": "pmtiles",
+          "visible": false
+        },
+        {
+          "title": "pm-vector-scheme",
+          "type": "pmtiles",
+          "visible": false
+        },
+        {
+          "title": "pm-raster-none",
+          "type": "pmtiles",
+          "visible": false
+        },
+        {
+          "title": "pm-raster-brotli",
+          "type": "pmtiles",
+          "visible": false
+        },
+        {
+          "title": "pm-raster-zstd",
+          "type": "pmtiles",
+          "visible": false
+        },
+        {
+          "title": "pm-raster-jpeg",
+          "type": "pmtiles",
+          "visible": false
+        },
+        {
+          "title": "pm-raster-webp",
+          "type": "pmtiles",
+          "visible": false
+        },
+        {
+          "title": "pm-raster-avif",
+          "type": "pmtiles",
+          "visible": false
+        }
+      ],
+      "unsupported": "未対応: pmtiles: pm-vector / pmtiles: pm-vector-scheme / pmtiles: pm-raster-none / pmtiles: pm-raster-brotli / pmtiles: pm-raster-zstd / pmtiles: pm-raster-jpeg / pmtiles: pm-raster-webp / pmtiles: pm-raster-avif",
+      "screenshot": "navara-unsupported.png",
+      "pageErrors": [],
+      "consoleErrors": [
+        "Failed to load resource: the server responded with a status of 404 (Not Found)",
+        "Failed to load resource: the server responded with a status of 404 (Not Found)",
+        "Failed to load resource: the server responded with a status of 404 (Not Found)",
+        "Failed to load resource: the server responded with a status of 403 (Forbidden)"
+      ],
+      "ok": true
+    }
+  },
+  "summary": {
+    "rangeServer": true,
+    "archiveApi": true,
+    "vectorRendered": {
+      "maplibre": true,
+      "openlayers": true,
+      "leaflet": true,
+      "cesium": true
+    },
+    "schemeRendered": {
+      "maplibre": true,
+      "openlayers": true,
+      "leaflet": true,
+      "cesium": true
+    },
+    "rasterRendered": {
+      "maplibre": {
+        "pm-raster-none": true,
+        "pm-raster-brotli": true,
+        "pm-raster-zstd": true,
+        "pm-raster-jpeg": true,
+        "pm-raster-webp": true,
+        "pm-raster-avif": true
+      },
+      "openlayers": {
+        "pm-raster-none": true,
+        "pm-raster-brotli": true,
+        "pm-raster-zstd": true,
+        "pm-raster-jpeg": true,
+        "pm-raster-webp": true,
+        "pm-raster-avif": true
+      },
+      "leaflet": {
+        "pm-raster-none": true,
+        "pm-raster-brotli": true,
+        "pm-raster-zstd": true,
+        "pm-raster-jpeg": true,
+        "pm-raster-webp": true,
+        "pm-raster-avif": true
+      },
+      "cesium": {
+        "pm-raster-none": true,
+        "pm-raster-brotli": true,
+        "pm-raster-zstd": true,
+        "pm-raster-jpeg": true,
+        "pm-raster-webp": true,
+        "pm-raster-avif": true
+      }
+    },
+    "attributeClick": {
+      "maplibre": true,
+      "openlayers": true,
+      "leaflet": true
+    },
+    "unsupportedNotice": {
+      "gsimaps": true,
+      "navara": true
+    },
+    "pageErrors": {
+      "maplibre": [],
+      "openlayers": [],
+      "leaflet": [],
+      "cesium": []
+    },
+    "consoleErrors": {
+      "maplibre": [
+        "Failed to load resource: the server responded with a status of 404 (Not Found)",
+        "Failed to load resource: the server responded with a status of 403 (Forbidden)",
+        "Failed to load resource: the server responded with a status of 404 (Not Found)",
+        "Failed to load resource: the server responded with a status of 404 (Not Found)"
+      ],
+      "openlayers": [
+        "Failed to load resource: the server responded with a status of 404 (Not Found)",
+        "Failed to load resource: the server responded with a status of 403 (Forbidden)",
+        "Failed to load resource: the server responded with a status of 404 (Not Found)",
+        "Failed to load resource: the server responded with a status of 404 (Not Found)"
+      ],
+      "leaflet": [
+        "Failed to load resource: the server responded with a status of 404 (Not Found)",
+        "Failed to load resource: the server responded with a status of 403 (Forbidden)",
+        "Failed to load resource: the server responded with a status of 404 (Not Found)",
+        "Failed to load resource: the server responded with a status of 404 (Not Found)"
+      ],
+      "cesium": [
+        "Failed to load resource: the server responded with a status of 404 (Not Found)",
+        "Failed to load resource: the server responded with a status of 403 (Forbidden)",
+        "Failed to load resource: the server responded with a status of 404 (Not Found)",
+        "Failed to load resource: the server responded with a status of 404 (Not Found)"
+      ]
+    }
+  },
+  "finishedAt": "2026-12-13T06:45:17.963Z"
+}

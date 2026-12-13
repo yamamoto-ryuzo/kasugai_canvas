@@ -34,7 +34,7 @@ import { executeOgrSelect } from "../shared/ogr-sql.js";
 import { createKascPortal } from "../shared/portal.js";
 import { createKascDashboard, featureCentroid } from "../shared/dashboard.js";
 import { parseKascDashValue, parseKascFormValue, parseKascStatValue, parseKascSearchValue, featurePopupMeta, togeojsonIconSpec, parseKascPluginSpec } from "../shared/kasc.js";
-import { createMvtImageryProvider } from "../shared/mvt.js";
+import { createMvtImageryProvider, stripPmtilesScheme } from "../shared/mvt.js";
 import { configureLive, configureFollow, liveUpdate, liveNotifyCamera, liveNotifySelection, liveStatus, liveWritebackEntries, liveSendFeatures, liveQueryFeatures, liveSetFollow, liveIsFollowing, liveRefreshFollow, camFromGroundTargetLive } from "../shared/live.js";
 import { mountLivePanel, syncLivePanel } from "../shared/live-panel.js";
 import { mountEngineSwitcher } from "../shared/engine-switch.js";
@@ -5385,9 +5385,11 @@ async function refreshLayersImpl() {
           url: proxyTileUrl(item.url, item.proxy),
           tileSize: item.tileSize || 256,
           minimumLevel: item.minimumLevel,
-          maximumLevel: item.maximumLevel || DEFAULT_MAXIMUM_LEVEL,
+          // PMTiles は header.min/maxZoom を正本として使うため、未指定時に
+          // 既定 18 を先に入れない(mvt: XYZ/TileJSON は従来通り既定値を使う)
+          maximumLevel: item.maximumLevel ?? (item.type === "pmtiles" ? undefined : DEFAULT_MAXIMUM_LEVEL),
           rectangle: Array.isArray(item.bbox) && item.bbox.length === 4 ? Cesium.Rectangle.fromDegrees(...item.bbox) : undefined,
-          credit: new Cesium.Credit(sanitizedAttributionHtml(item.attribution || "")),
+          credit: item.attribution ? new Cesium.Credit(sanitizedAttributionHtml(item.attribution)) : undefined,
           opts: item.mvtOpts || {},
         });
         const imageryLayer = new Cesium.ImageryLayer(provider, { alpha: (item.opacity ?? 0.8) * layerOpacityFactor });
@@ -8415,7 +8417,8 @@ function applyInspector(text) {
       // TileJSON(.json)、または .pmtiles アーカイブを取る
       const parts = value.split("|").map(part => part.trim());
       const title = parts[0];
-      const url = resolveProjectUrl(parts[1]);
+      // pmtiles:// は MapLibre 用プロトコルスキームなので、実 URL 解決前に剥がす
+      const url = resolveProjectUrl(type === "pmtiles" ? stripPmtilesScheme(parts[1]) : parts[1]);
       const off = parts.some(part => /^(off|false)$/i.test(part));
       if (!title || !url) return;
       const { group, title: displayTitle, exclusiveGroup } = parseLayerTitle(title);

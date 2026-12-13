@@ -28,6 +28,7 @@ import { installLocalCrsUI } from "../shared/coords-local.js";
 import { initPrint, compositeCanvases } from "../shared/print.js";
 import { initUiConfig } from "../shared/ui-config.js";
 
+import { stripPmtilesScheme, pmtilesProtocolUrl, readPmtilesArchive, mvtStyle } from "../shared/mvt.js";
 import { groundDeckTileset } from "../shared/deck-ground.js";
 import { buildDeckDrapeLayers, invalidateDeckTerrainCovers, isGoogle3dTilesUrl, withGoogleTileKey, ensureGoogleTileKeyFetch, parseDeckTile3dOpts, ensureI3sLoader, deckWantsI3s } from "../shared/deck-drape.js";
 import { qmlLegendSwatchDataUrl, defaultVectorLegendSpec, installLayerVisibilityResolver, installExprFeatureResolver, bakeQmlLabels, maplibreApplyQml, setMapScaleGetter } from "../shared/qml-2d.js";
@@ -919,12 +920,37 @@ function defaultVectorKinds() {
   ];
 }
 
+// MVT/PMTiles ベクトルタイルの既定スタイル。GeoJSON simplestyle とは違い、
+// タイル属性の fill/stroke をスタイル指定と混同しないため、Cesium/OpenLayers/
+// Leaflet と同じ shared/mvt.js の固定値 + 行オプション(fill/stroke/width等)を使う
+function mvtVectorKinds(opts = {}) {
+  const { style } = mvtStyle(opts);
+  return [
+    ["fill", ["==", ["geometry-type"], "Polygon"], {
+      "fill-color": style.fill,
+      "fill-opacity": 1,
+    }],
+    ["line", ["!=", ["geometry-type"], "Point"], {
+      "line-color": style.stroke,
+      "line-width": style.lineWidth,
+      "line-opacity": 1,
+    }],
+    ["circle", ["==", ["geometry-type"], "Point"], {
+      "circle-radius": style.pointRadius,
+      "circle-color": style.pointFill,
+      "circle-opacity": 1,
+      "circle-stroke-color": style.pointStroke,
+      "circle-stroke-width": 1,
+    }],
+  ];
+}
+
 // pmtiles プロトコルは使う行がある時だけ CDN から遅延ロードして登録する
 let pmtilesModuleP = null;
 let pmtilesProtocol = null;
 function ensurePmtiles() {
   pmtilesModuleP ||= import("https://cdn.jsdelivr.net/npm/pmtiles@4.5.0/+esm").then(m => {
-    pmtilesProtocol = new m.Protocol();
+    pmtilesProtocol = new m.Protocol({ metadata: true });
     maplibregl.addProtocol("pmtiles", pmtilesProtocol.tile);
     return m;
   });
@@ -1228,20 +1254,47 @@ async function addKascLayer(item, baseUrl, preloaded, beforeIdFn) {
   }
   if (item.type === "mvt" || item.type === "pmtiles") {
     // MVT ベクトルタイル / PMTiles(単一ファイル・Range リクエスト)。
-    // ソースレイヤ名は layers= 指定 > PMTiles/TileJSON メタデータの vector_layers で決まる
-    const url = resolveKascUrl(item.url, baseUrl);
+    // PMTiles は header.tileType で MVT/raster を分岐し、metadata の
+    // vector_layers/attribution と header の min/maxzoom・bounds を使う
     const opts = item.opts || {};
+    const url = resolveKascUrl(item.type === "pmtiles" ? stripPmtilesScheme(item.url) : item.url, baseUrl);
     const sourceDef = { type: "vector", attribution: layerAttribution(item) || undefined };
     let srcLayers = null;
     if (item.type === "pmtiles") {
-      const m = await ensurePmtiles();
-      const pm = new m.PMTiles(url);
-      pmtilesProtocol.add(pm);
-      sourceDef.url = `pmtiles://${url}`;
-      try {
-        const meta = await pm.getMetadata();
-        srcLayers = (meta?.vector_layers || []).map(l => l.id).filter(Boolean);
-      } catch (_) {}
+      await ensurePmtiles();
+      const info = await readPmtilesArchive(url);
+      item._pmtiles = { tileType: info.header.tileType, kind: info.kind, vectorLayers: info.vectorLayers };
+      if (info.bounds) item._env = { west: info.bounds[0], south: info.bounds[1], east: info.bounds[2], north: info.bounds[3] };
+      if (info.kind === "mlt") throw new Error("pmtiles: tileType=MLT(MapLibre Vector Tile) は現行デコーダ未対応です");
+      if (info.kind === "unknown") throw new Error("pmtiles: tileType=Unknown で MVT/raster を判定できません");
+      pmtilesProtocol.add(info.archive);
+      const pmurl = pmtilesProtocolUrl(url);
+      if (info.attribution && !sourceDef.attribution) sourceDef.attribution = info.attribution;
+      if (info.kind === "raster") {
+        // raster PMTiles(PNG/JPEG/WebP/AVIF) は vector ではなく raster source として載せる
+        const rasterDef = {
+          type: "raster",
+          url: pmurl,
+          tileSize: Number(opts.tilesize) || 256,
+          attribution: sourceDef.attribution,
+        };
+        if (opts.minzoom ?? opts.minimumlevel) rasterDef.minzoom = Number(opts.minzoom ?? opts.minimumlevel);
+        if (opts.maxzoom ?? opts.maximumlevel) rasterDef.maxzoom = Number(opts.maxzoom ?? opts.maximumlevel);
+        map.addSource(sid, rasterDef);
+        const lid = `${sid}-raster`;
+        map.addLayer(applyVisZoom({
+          id: lid, type: "raster", source: sid,
+          paint: rasterPaintOpts(opts),
+          layout: { visibility: item.visible ? "visible" : "none" },
+        }, item), beforeId());
+        lids.push(lid);
+        opas.set(lid, { prop: "raster-opacity", base: Number(opts.opacity ?? 1) });
+        managedSources.push(sid);
+        managedLayers.push(...lids);
+        return { lids, sid, viewportQuery, filters, opas };
+      }
+      sourceDef.url = pmurl;
+      srcLayers = info.vectorLayers;
     } else if (/\.json($|\?)/i.test(url)) {
       // TileJSON 参照(メタデータに vector_layers があればソースレイヤ自動判別)
       sourceDef.url = url;
@@ -1263,7 +1316,7 @@ async function addKascLayer(item, baseUrl, preloaded, beforeIdFn) {
     const vis = item.visible ? "visible" : "none";
     const before = beforeId();
     for (const sl of srcLayers) {
-      for (const [kind, filter, paint] of defaultVectorKinds()) {
+      for (const [kind, filter, paint] of mvtVectorKinds(opts)) {
         const lid = `${sid}-${sl}-${kind}`;
         map.addLayer(applyVisZoom({ id: lid, type: kind, source: sid, "source-layer": sl, filter, paint, layout: { visibility: vis } }, item), before);
         lids.push(lid);
@@ -2518,15 +2571,37 @@ async function renderProject(loadedId, baseUrl, doc, manifest) {
       }
       const u = String(topts.url || "").trim();
       if (u) {
-        const resolved = resolveKascUrl(u, baseUrl);
-        const enc = String(topts.encoding || "terrarium").toLowerCase();
-        terrainDemSources.kasc = /\{z\}/.test(resolved)
-          ? {
-              tiles: [resolved], encoding: ["terrarium", "mapbox", "custom"].includes(enc) ? enc : "terrarium",
-              maxzoom: Number(topts.maxzoom) || 15,
-              attribution: doc.terrain.attr || undefined,
-            }
-          : { url: resolved };
+        const isPmtiles = /^pmtiles:\/\//i.test(u) || /\.pmtiles($|[?#])/i.test(stripPmtilesScheme(u));
+        const resolved = resolveKascUrl(isPmtiles ? stripPmtilesScheme(u) : u, baseUrl);
+        if (isPmtiles) {
+          // terrain: url=…pmtiles — raster DEM(PNG/WebP 等)を pmtiles:// 経由の
+          // raster-dem source として使う。encoding は行指定 > metadata.encoding > terrarium
+          try {
+            await ensurePmtiles();
+            const info = await readPmtilesArchive(resolved);
+            if (info.kind !== "raster") throw new Error(`tileType=${info.header.tileType} は raster DEM ではありません`);
+            pmtilesProtocol.add(info.archive);
+            const enc0 = String(topts.encoding || info.metadata?.encoding || "terrarium").toLowerCase();
+            terrainDemSources.kasc = {
+              url: pmtilesProtocolUrl(resolved),
+              encoding: ["terrarium", "mapbox", "custom"].includes(enc0) ? enc0 : "terrarium",
+              maxzoom: Number(topts.maxzoom) || info.header.maxZoom || 15,
+              attribution: doc.terrain.attr || info.attribution || undefined,
+            };
+          } catch (e) {
+            console.warn("terrain: PMTiles DEM を読めません:", e?.message || e);
+            terrainDemSources.kasc = null;
+          }
+        } else {
+          const enc = String(topts.encoding || "terrarium").toLowerCase();
+          terrainDemSources.kasc = /\{z\}/.test(resolved)
+            ? {
+                tiles: [resolved], encoding: ["terrarium", "mapbox", "custom"].includes(enc) ? enc : "terrarium",
+                maxzoom: Number(topts.maxzoom) || 15,
+                attribution: doc.terrain.attr || undefined,
+              }
+            : { url: resolved };
+        }
         terrainDemKey = "kasc";
         terrainEnabled = true;
         const sel = document.querySelector("#display-terrain-source");
@@ -3281,6 +3356,11 @@ function applyTerrain() {
     const spec = { type: "raster-dem" };
     if (def.url) {
       spec.url = def.url;
+      // TileJSON/PMTiles 参照でも encoding 等は source 側指定が必要なことがある
+      // (pmtiles Protocol の TileJSON は encoding を返さないため)
+      if (def.encoding) spec.encoding = def.encoding;
+      if (def.maxzoom) spec.maxzoom = def.maxzoom;
+      if (def.attribution) spec.attribution = def.attribution;
     } else {
       spec.tiles = def.tiles;
       spec.tileSize = 256;

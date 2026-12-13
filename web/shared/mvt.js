@@ -11,6 +11,9 @@
 const VT_URL = "https://cdn.jsdelivr.net/npm/@mapbox/vector-tile@3.0.0/+esm";
 const PBF_URL = "https://cdn.jsdelivr.net/npm/pbf@5.2.0/+esm";
 const PMTILES_URL = "https://cdn.jsdelivr.net/npm/pmtiles@4.5.0/+esm";
+const FFLATE_URL = "https://cdn.jsdelivr.net/npm/fflate@0.8.2/+esm";
+const BROTLI_URL = "https://cdn.jsdelivr.net/npm/brotli@2.2.0/+esm";
+const FZSTD_URL = "https://cdn.jsdelivr.net/npm/fzstd@0.1.1/+esm";
 
 let _decoderP = null;
 export function loadMvtDecoder() {
@@ -28,6 +31,96 @@ let _pmtilesP = null;
 export function loadPmtiles() {
   _pmtilesP ||= import(PMTILES_URL);
   return _pmtilesP;
+}
+
+// pmtiles:// は MapLibre のプロトコルスキーム。アーカイブ実体の取得では
+// 1重だけ剥がし、MapLibre へ渡す時は必ず1重だけ付け直す。
+// (.kasc には実 URL / 相対パス / pmtiles://<URL> のいずれも書けるようにする)
+export function stripPmtilesScheme(url) {
+  return String(url || "").replace(/^pmtiles:\/\//i, "");
+}
+export function pmtilesProtocolUrl(url) {
+  return `pmtiles://${stripPmtilesScheme(url)}`;
+}
+
+// PMTiles v3 Compression  enum (0 unknown / 1 none / 2 gzip / 3 brotli / 4 zstd)。
+// pmtiles.js 標準は gzip/none のみなので、spec の brotli/zstd もここで補う。
+// いずれも該当アーカイブを開いた時だけ CDN から遅延ロードする。
+function u8Buffer(u8) {
+  return u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
+}
+let _fflateP = null, _brotliP = null, _fzstdP = null;
+async function decompressPmtiles(buf, compression) {
+  if (compression === 0 || compression === 1) return buf;
+  if (compression === 2) {
+    if (typeof DecompressionStream !== "undefined") {
+      const stream = new Response(buf).body.pipeThrough(new DecompressionStream("gzip"));
+      return await new Response(stream).arrayBuffer();
+    }
+    _fflateP ||= import(FFLATE_URL);
+    const ff = await _fflateP;
+    return u8Buffer((ff.decompressSync || ff.default?.decompressSync)(new Uint8Array(buf)));
+  }
+  if (compression === 3) {
+    _brotliP ||= import(BROTLI_URL);
+    const br = await _brotliP;
+    const fn = br.decompress || br.default?.decompress || br.default;
+    if (!fn) throw new Error("brotli デコーダの読み込みに失敗しました");
+    return u8Buffer(fn(new Uint8Array(buf)));
+  }
+  if (compression === 4) {
+    _fzstdP ||= import(FZSTD_URL);
+    const zs = await _fzstdP;
+    const fn = zs.decompress || zs.default?.decompress || zs.default;
+    if (!fn) throw new Error("zstd デコーダの読み込みに失敗しました");
+    return u8Buffer(fn(new Uint8Array(buf)));
+  }
+  throw new Error(`PMTiles compression ${compression} は未対応です`);
+}
+
+// アーカイブを開く共通入口。pmtiles:// を剥がし、圧縮デコーダを差し込む。
+// 第3引数の decompress は tileData にしか使われず、directory/metadata は
+// cache 側の decompress が効くため、SharedPromiseCache にも同じ関数を渡す
+// (brotli/zstd は directory だけでなく metadata も圧縮され得る)。
+export async function createPmtilesArchive(url) {
+  const m = await loadPmtiles();
+  const cache = new m.SharedPromiseCache(100, true, decompressPmtiles);
+  return new m.PMTiles(stripPmtilesScheme(url), cache, decompressPmtiles);
+}
+
+// tileType の分類。MLT(6) は PMTiles v3 後期追加の MapLibre Vector Tile で、
+// 現在の MVT デコード経路(@mapbox/vector-tile)とは別仕様のため明示的に弾く。
+export function pmtilesTileKind(header, metadata = null) {
+  const t = Number(header?.tileType || 0);
+  if (t === 1) return "mvt";
+  if (t === 6) return "mlt";
+  if (t >= 2 && t <= 5) return "raster";
+  // Unknown(0) の旧来アーカイブは metadata.vector_layers があれば MVT とみなす
+  if (t === 0 && Array.isArray(metadata?.vector_layers)) return "mvt";
+  return "unknown";
+}
+export function pmtilesRasterMime(header) {
+  return { 2: "image/png", 3: "image/jpeg", 4: "image/webp", 5: "image/avif" }[Number(header?.tileType || 0)] || "application/octet-stream";
+}
+
+// header + JSON metadata を一度だけ読む共通ヘルパ。metadata は任意セクションなので
+// 読めない場合は null のまま進める(vector_layers/attribution は metadata 側、
+// min/maxzoom・bounds は header 側が正本)
+export async function readPmtilesArchive(url) {
+  const archive = await createPmtilesArchive(url);
+  const header = await archive.getHeader();
+  let metadata = null;
+  try { metadata = await archive.getMetadata(); } catch (_) {}
+  const vectorLayers = (metadata?.vector_layers || []).map(l => l?.id).filter(Boolean);
+  const bounds = [header.minLon, header.minLat, header.maxLon, header.maxLat];
+  return {
+    archive, header, metadata,
+    kind: pmtilesTileKind(header, metadata),
+    mime: pmtilesRasterMime(header),
+    vectorLayers,
+    attribution: metadata?.attribution ? String(metadata.attribution) : "",
+    bounds: bounds.every(Number.isFinite) ? bounds : null,
+  };
 }
 
 // ---- 既定スタイル(色指定が無い行向け)。layers= でソースレイヤを絞れる ----
@@ -140,13 +233,30 @@ async function xyzTileBytes(template, x, y, z) {
 //         rectangle(Cesium.Rectangle), credit(Cesium.Credit), opts }
 export async function createMvtImageryProvider(Cesium, spec) {
   const tileSize = spec.tileSize || 256;
-  const opts = spec.opts || {};
+  let opts = spec.opts || {};
   let fetchBytes;
+  let rasterMime = "";
+  let minimumLevel = spec.minimumLevel;
+  let maximumLevel = spec.maximumLevel;
+  let rectangle = spec.rectangle;
+  let credit = spec.credit;
   if (spec.type === "pmtiles") {
-    const m = await loadPmtiles();
-    const archive = new m.PMTiles(String(spec.url).replace(/^pmtiles:\/\//i, ""));
+    const info = await readPmtilesArchive(spec.url);
+    if (info.kind === "mlt") throw new Error("PMTiles tileType=MLT(MapLibre Vector Tile) は現行デコーダ未対応です");
+    if (info.kind === "unknown") throw new Error("PMTiles tileType=Unknown で MVT/raster を判定できません");
+    if (minimumLevel == null) minimumLevel = info.header.minZoom;
+    if (maximumLevel == null) maximumLevel = info.header.maxZoom;
+    if (!rectangle && info.bounds) rectangle = Cesium.Rectangle.fromDegrees(...info.bounds);
+    if (!credit && info.attribution) credit = new Cesium.Credit(info.attribution);
+    // vector_layers は PMTiles metadata の必須項目。layers= 未指定時は
+    // metadata の列挙をデコード対象として使い、MVT 内の未定義レイヤを描かない
+    if (info.kind === "mvt" && info.vectorLayers.length &&
+        !String(opts.srclayers ?? opts.sourcelayers ?? opts.layers ?? "").trim()) {
+      opts = { ...opts, layers: info.vectorLayers.join(",") };
+    }
+    if (info.kind === "raster") rasterMime = info.mime;
     fetchBytes = async (x, y, z) => {
-      const e = await archive.getZxy(z, x, y);
+      const e = await info.archive.getZxy(z, x, y);
       return e ? e.data : null;
     };
   } else {
@@ -161,9 +271,9 @@ export async function createMvtImageryProvider(Cesium, spec) {
         throw new Error(`TileJSON に tiles がありません: ${template}`);
       }
       template = tj.tiles[0];
-      if (spec.minimumLevel == null && Number.isFinite(Number(tj.minzoom))) spec.minimumLevel = Number(tj.minzoom);
-      if (spec.maximumLevel == null && Number.isFinite(Number(tj.maxzoom))) spec.maximumLevel = Number(tj.maxzoom);
-      if (!spec.credit && tj.attribution) spec.credit = new Cesium.Credit(String(tj.attribution));
+      if (minimumLevel == null && Number.isFinite(Number(tj.minzoom))) minimumLevel = Number(tj.minzoom);
+      if (maximumLevel == null && Number.isFinite(Number(tj.maxzoom))) maximumLevel = Number(tj.maxzoom);
+      if (!credit && tj.attribution) credit = new Cesium.Credit(String(tj.attribution));
     }
     fetchBytes = (x, y, z) => xyzTileBytes(template, x, y, z);
   }
@@ -171,14 +281,19 @@ export async function createMvtImageryProvider(Cesium, spec) {
     url: spec.type === "pmtiles" ? "https://pmtiles.invalid/{z}/{x}/{y}.mvt" : spec.url,
     tileWidth: tileSize,
     tileHeight: tileSize,
-    minimumLevel: spec.minimumLevel,
-    maximumLevel: spec.maximumLevel,
-    rectangle: spec.rectangle,
-    credit: spec.credit,
+    minimumLevel,
+    maximumLevel,
+    rectangle,
+    credit,
   });
   provider.requestImage = async (x, y, level) => {
     const buf = await fetchBytes(x, y, level);
     if (!buf) return undefined;
+    if (rasterMime) {
+      // raster PMTiles(PNG/JPEG/WebP/AVIF) は MVT デコードせず画像のまま返す。
+      // gzip/brotli/zstd の tileCompression は archive.getZxy 内で展開済み
+      return await createImageBitmap(new Blob([buf], { type: rasterMime }));
+    }
     const dec = await loadMvtDecoder();
     return renderMvtTile(buf, dec, { tileSize, opts, kind: spec.type });
   };

@@ -90,11 +90,11 @@
       </tr>
       <tr>
       <td><code>pmtiles:</code></td>
-      <td>単一ファイル・ベクトルタイル</td>
-      <td>△ ラスタライズ</td>
-      <td>○ ネイティブ</td>
-      <td>○ ネイティブ</td>
-      <td>○ vectorgrid</td>
+      <td>単一ファイル・ベクトル/ラスタタイル</td>
+      <td>△ ベクトルはラスタライズ・ラスタは画像表示</td>
+      <td>○ vector/raster ネイティブ</td>
+      <td>○ VectorTile+画像タイル</td>
+      <td>○ vectorgrid+GridLayer</td>
       <td>×</td>
       <td>×</td>
       <td>オプション</td>
@@ -141,7 +141,7 @@
       <div class="features">
         <div class="feature-card">
           <h3>🧩 MVT / PMTiles <span class="badge" style="background:#fd7e14;">ネイティブ: MapLibre</span></h3>
-          <p><code>mvt:</code>/<code>pmtiles:</code> で指定するベクトルタイル。ネイティブは <strong>MapLibre</strong>（両形式・<code>pmtiles://</code> プロトコル・全速）と <strong>OpenLayers</strong>（<code>layer/VectorTile</code>+<code>source/VectorTile</code>+<code>format/MVT</code>。pmtiles は pmtiles.js の Range 読み出しを tileLoadFunction で接続・属性クリックも有効）で、試験エンジンの Navara も <code>mvt:</code> のみネイティブ対応。<strong>Leaflet は leaflet.vectorgrid</strong>（CDN 遅延ロード）で実ベクトル描画し、地物クリックの属性表示・<code>renderer=canvas</code> 切替・<code>tms=/subdomains=/bbox=</code> にも対応（pmtiles は pmtiles.js の Range 読み出しをタイル取得へ接続）。<strong>Cesium は変換・低速経路</strong>（タイルをデコード→canvas ラスタライズして imagery として重ねる）のため、表示は可能だがオーバーズームのシャープさ・属性取得・ベクター検索の利点は失われる。<code>layers=</code> でソースレイヤ指定</p>
+          <p><code>mvt:</code> は XYZ/TileJSON のベクトルタイル、<code>pmtiles:</code> は単一ファイルの PMTiles v3 アーカイブ。PMTiles はヘッダ <code>tileType</code> で MVT ベクトルと PNG/JPEG/WebP/AVIF ラスタを自動判別し、HTTP Range で必要部分だけ読みます。gzip/none に加え brotli/zstd 圧縮タイルもブラウザ内で伸長します。<code>pmtiles://</code> URL も全対応エンジンで解決します。ベクトルタイルのネイティブは <strong>MapLibre</strong>（<code>pmtiles://</code> プロトコル・全速）と <strong>OpenLayers</strong>（<code>layer/VectorTile</code>+<code>source/VectorTile</code>+<code>format/MVT</code>。pmtiles.js の Range 読み出しを tileLoadFunction で接続・属性クリックも有効）で、試験エンジンの Navara も <code>mvt:</code> のみネイティブ対応。<strong>Leaflet は leaflet.vectorgrid</strong>（CDN 遅延ロード）で実ベクトル描画し、地物クリックの属性表示・選択ハイライト・<code>renderer=canvas</code> 切替・<code>tms=/subdomains=/bbox=</code> にも対応。<strong>Cesium はベクトルだけ変換・低速経路</strong>（タイルをデコード→canvas ラスタライズして imagery として重ねる）のため、オーバーズームのシャープさ・属性取得・ベクター検索の利点は失われます。<strong>ラスタ PMTiles は Cesium/MapLibre/OpenLayers/Leaflet の4エンジンで画像タイルとして描画</strong>します。未指定の min/maxzoom・境界・出典は PMTiles ヘッダ/metadata（<code>vector_layers</code>/<code>attribution</code>）から補完し、<code>layers=</code> 省略時は <code>vector_layers</code> を自動使用します。tileType=MLT(6) は現行デコーダ未対応のため明示エラーにします。GSI Maps/Navara の <code>pmtiles:</code> は未対応表示です</p>
         </div>
         <div class="feature-card">
           <h3>🗿 GLB / glTF モデル <span class="badge" style="background:#fd7e14;">ネイティブ: Cesium のみ</span></h3>
@@ -149,7 +149,7 @@
         </div>
         <div class="feature-card">
           <h3>⛰️ 地形（<code>terrain:</code>） <span class="badge" style="background:#fd7e14;">ネイティブ: Cesium 中心</span></h3>
-          <p><code>terrain:</code> 行で地形を制御（<code>url=</code> 任意地形ソース・<code>exaggeration=</code> 垂直誇張・<code>shading=</code> 陰影・<code>generator=flat</code> フラット地形）。Cesium が全オプションに対応。MapLibre は 3D 地形が既定 ON（初期 DEM は Re:Earth Terrain 楕円体高）で、<code>exaggeration=</code>（raster-dem テレイン）・<code>url=</code>+`encoding=`（TileJSON または {z}/{x}/{y} テンプレートの任意 DEM）・<code>shading=on|relief|both</code>（DEM 共有の hillshade/color-relief レイヤ。3D地形OFFでも陰影・段彩だけ表示可）・<code>generator=flat</code> を反映し、表示設定に陰影・段彩トグルとメルカトル/地球儀（globe）投影切替がある。<code>light:</code> 行（az=/el=/intensity=/color=）は setLight へ反映。Navara は誇張・陰影・フラットを反映。2D エンジン（OpenLayers/Leaflet/GSI Maps）では無効</p>
+          <p><code>terrain:</code> 行で地形を制御（<code>url=</code> 任意地形ソース・<code>exaggeration=</code> 垂直誇張・<code>shading=</code> 陰影・<code>generator=flat</code> フラット地形）。Cesium が全オプションに対応。MapLibre は 3D 地形が既定 ON（初期 DEM は Re:Earth Terrain 楕円体高）で、<code>exaggeration=</code>（raster-dem テレイン）・<code>url=</code>+`encoding=`（TileJSON・{z}/{x}/{y} テンプレート・raster PMTiles DEM。PMTiles は raster-dem source として読み、encoding は行指定 > metadata.encoding > terrarium）・<code>shading=on|relief|both</code>（DEM 共有の hillshade/color-relief レイヤ。3D地形OFFでも陰影・段彩だけ表示可）・<code>generator=flat</code> を反映し、表示設定に陰影・段彩トグルとメルカトル/地球儀（globe）投影切替がある。<code>light:</code> 行（az=/el=/intensity=/color=）は setLight へ反映。Navara は誇張・陰影・フラットを反映。2D エンジン（OpenLayers/Leaflet/GSI Maps）では無効</p>
         </div>
       </div>
       <h4>変換・代替経路（低速寄り）</h4>

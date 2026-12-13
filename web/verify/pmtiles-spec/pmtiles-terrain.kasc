@@ -1,0 +1,4 @@
+title: pmtiles terrain audit
+base: ベースマップなし | none
+cam: 初期 | 35.0 | 139.0 | h=120000 | p=-45
+terrain: pmdem | url=canvas_data/raster-none.pmtiles | encoding=terrarium

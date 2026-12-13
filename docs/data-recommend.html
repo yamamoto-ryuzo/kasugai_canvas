@@ -122,7 +122,7 @@ flowchart TD
       <h3>1.4 採用しない方がよい形式（WEB 配信の変換先として）</h3>
       <ul>
       <li><strong>GeoPackage → <code>gpkg:</code> 直配信</strong> — sql.js がファイル全件を WASM メモリへ読み込み、大規模では実用速度にならない。管理用マスターとして保持し、配信用は FlatGeobuf/GeoParquet に変換</li>
-      <li><strong>MVT / PMTiles</strong> — ネイティブ動作は MapLibre と Navara のみ。4エンジン共通の変換先にはならない（<a href="data-optional.html">オプション</a>扱い）</li>
+      <li><strong>MVT / PMTiles（ベクトル）</strong> — MapLibre/OpenLayers/Leaflet は実ベクトル描画できるが Cesium はラスタライズ、Navara は <code>mvt:</code> のみのため、4エンジン共通の本命変換先にはしない（<a href="data-optional.html">オプション</a>扱い）。ラスタ PMTiles は4エンジンで表示できるが、汎用ラスタ配信は全エンジン共通の XYZ を優先</li>
       <li><strong>GeoTIFF / COG 直配信</strong> — Cesium 限定のオプション経路。汎用 WEB 配信では XYZ タイル化を推奨</li>
       <li><strong>大規模データの GeoJSON 化</strong> — テキスト解析が重く転送量も大きい。数万地物以上はバイナリ形式へ</li>
       </ul>

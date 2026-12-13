@@ -17,6 +17,7 @@ import StaticSource from "https://cdn.jsdelivr.net/npm/ol@10.11.0/source/ImageSt
 import GeoTIFFSource from "https://cdn.jsdelivr.net/npm/ol@10.11.0/source/GeoTIFF.js";
 import GeoJSON from "https://cdn.jsdelivr.net/npm/ol@10.11.0/format/GeoJSON.js";
 import MVTFormat from "https://cdn.jsdelivr.net/npm/ol@10.11.0/format/MVT.js";
+import Feature from "https://cdn.jsdelivr.net/npm/ol@10.11.0/Feature.js";
 import { fromLonLat, toLonLat, transformExtent, getPointResolution } from "https://cdn.jsdelivr.net/npm/ol@10.11.0/proj.js";
 import { loadKascProject, NON_LAYER_TYPES, parseKasc, resolveKascUrl, camToZoom, zoomToCamHeightView, heightToViewZoom, viewZoomToHeight, groundCenterFromCam, parseUrlView, hasUrlView, writeUrlView, geojsonExtent, splitKascTitle, appendGroupedTitleOptions, syncBasemapList, sanitizeAttributionFragment, layerAttribution, loadKascInfoContent, buildWmtsTileTemplate, rewriteKascVisibility, rewriteKascLineVisibility, rewriteKascLineOpt, themeShowSet, kascTitleInTheme, normKascTitle, fillThemeSelect, loadKascBookmarks, parseQgisBookmarksXml, qgisBookmarkToCam, downloadQgisBookmarksXml, downloadKascCamLines, projectsBaseUrl, applyPanelTitle, resolveDefaultPointStyle, resolveDefaultLineStyle, resolveDefaultPolygonStyle, defaultPointRadius, cssColorWithAlpha, markerSymbolSpec, togeojsonIconSpec, kascOptOn, parseImageOverlay, kascScaleResRange, applyKascGroupStates, setAllLayerGroupsExpanded, parseKascPluginLine } from "../shared/kasc.js";
 import { createKascPortal } from "../shared/portal.js";
@@ -26,7 +27,7 @@ import { kascTimeSpec, collectTimeValues, featureInTime, buildKascTimeControl } 
 import { createKascFlyPaths } from "../shared/fly-kasc.js";
 import { backendUrl } from "../shared/backend.js";
 import { loadVectorItem, isViewportQueryItem, probeQmlSidecar, compileEmbeddedStyle } from "../shared/vector-load.js";
-import { loadPmtiles, mvtStyle } from "../shared/mvt.js";
+import { stripPmtilesScheme, readPmtilesArchive, mvtStyle } from "../shared/mvt.js";
 import { diagnoseHubLayerError } from "../shared/hub-diag.js";
 import { createMinimap } from "../shared/minimap.js";
 import { scaleNiceCeil } from "../shared/scale-nice.js";
@@ -453,6 +454,10 @@ function bboxExtent(item) {
   const [w, s, e, n] = bbox;
   return [...fromLonLat([w, s]), ...fromLonLat([e, n])];
 }
+function envExtent4326(env) {
+  if (!env) return undefined;
+  return [...fromLonLat([env.west, env.south]), ...fromLonLat([env.east, env.north])];
+}
 
 // 非クエリ系ベクターの where= をクライアント評価(shared/where-eval.js)で
 // 描画用 GeoJSON へ適用する(Cesium 版 applyClientWhere 相当)。
@@ -774,7 +779,7 @@ function buildOgcRasterLayer(item, baseUrl) {
 //   layers=(ソースレイヤ絞込)/minzoom=/maxzoom=/bbox=/opacity=
 async function buildMvtLayer(item, baseUrl) {
   const opts = item.opts || {};
-  const url = resolveKascUrl(item.url, baseUrl);
+  const url = resolveKascUrl(item.type === "pmtiles" ? stripPmtilesScheme(item.url) : item.url, baseUrl);
   const { style, layerNames } = mvtStyle(opts);
   let srcLayers = layerNames;
   let attribution = layerAttribution(item) || undefined;
@@ -783,22 +788,54 @@ async function buildMvtLayer(item, baseUrl) {
   if (opts.maxzoom ?? opts.maximumlevel) srcOpts.maxZoom = Number(opts.maxzoom ?? opts.maximumlevel);
   if (item.type === "pmtiles") {
     // pmtiles は Range リクエストで部分読み出しする単一ファイルアーカイブ。
-    // shared/mvt.js の遅延ローダで pmtiles パッケージを取得し、
-    // tileLoadFunction で getZxy(z,x,y) → format/MVT デコードする
-    const m = await loadPmtiles();
-    const pm = new m.PMTiles(url);
-    try {
-      const meta = await pm.getMetadata();
-      if (!srcLayers?.size) srcLayers = new Set((meta?.vector_layers || []).map(l => l.id).filter(Boolean));
-      if (srcOpts.minZoom == null && meta?.minzoom != null) srcOpts.minZoom = Number(meta.minzoom);
-      if (srcOpts.maxZoom == null && meta?.maxzoom != null) srcOpts.maxZoom = Number(meta.maxzoom);
-      if (!attribution && meta?.attribution) attribution = String(meta.attribution);
-    } catch (_) { /* メタデータ無しでも描画は試行 */ }
+    // header.tileType で MVT/raster を分岐し、min/maxzoom・bounds は header、
+    // vector_layers/attribution は JSON metadata から使う
+    const info = await readPmtilesArchive(url);
+    const pm = info.archive;
+    item._pmtiles = { tileType: info.header.tileType, kind: info.kind, vectorLayers: info.vectorLayers };
+    if (info.kind === "mlt") throw new Error("pmtiles: tileType=MLT(MapLibre Vector Tile) は現行デコーダ未対応です");
+    if (info.kind === "unknown") throw new Error("pmtiles: tileType=Unknown で MVT/raster を判定できません");
+    if (!srcLayers?.size) srcLayers = new Set(info.vectorLayers);
+    if (srcOpts.minZoom == null) srcOpts.minZoom = Number(info.header.minZoom);
+    if (srcOpts.maxZoom == null) srcOpts.maxZoom = Number(info.header.maxZoom);
+    if (!attribution && info.attribution) attribution = info.attribution;
+    const env = info.bounds ? { west: info.bounds[0], south: info.bounds[1], east: info.bounds[2], north: info.bounds[3] } : null;
+    if (info.kind === "raster") {
+      // raster PMTiles(PNG/JPEG/WebP/AVIF): getZxy → Blob objectURL を image tile へ接続
+      const transparent = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E";
+      const source = new XYZ({
+        ...srcOpts,
+        tileSize: Number(opts.tilesize) || 256,
+        attributions: attribution,
+        tileUrlFunction: c => `pmtiles://${c[0]}/${c[1]}/${c[2]}`,
+        tileLoadFunction: tile => {
+          const img = tile.getImage();
+          const [z, x0, y] = tile.getTileCoord();
+          const n = 1 << z;
+          const x = ((x0 % n) + n) % n;
+          pm.getZxy(z, x, y).then(r => {
+            if (!r?.data?.byteLength) { img.src = transparent; return; }
+            const ou = URL.createObjectURL(new Blob([r.data], { type: info.mime }));
+            img.addEventListener("load", () => URL.revokeObjectURL(ou), { once: true });
+            img.addEventListener("error", () => URL.revokeObjectURL(ou), { once: true });
+            img.src = ou;
+          }).catch(() => { img.src = transparent; });
+        },
+      });
+      const layer = new TileLayer({ source, opacity: opts.opacity !== undefined ? Number(opts.opacity) : 1 });
+      if (env) { layer.set("kascEnv", env); item._env = env; }
+      const extent = bboxExtent(item) || envExtent4326(env);
+      if (extent) layer.setExtent(extent);
+      return layer;
+    }
+    if (env) item._env = env;
     srcOpts.tileUrlFunction = c => `pmtiles://${c[0]}/${c[1]}/${c[2]}`;
     srcOpts.tileLoadFunction = tile => {
       tile.setLoader(async (extent, resolution, projection) => {
         if (!projection) return;
-        const [z, x, y] = tile.getTileCoord();
+        const [z, x0, y] = tile.getTileCoord();
+        const n = 1 << z;
+        const x = ((x0 % n) + n) % n;
         try {
           const r = await pm.getZxy(z, x, y);
           const data = r?.data;
@@ -830,8 +867,13 @@ async function buildMvtLayer(item, baseUrl) {
     srcOpts.url = template;
   }
   // format/MVT の layers オプションでソースレイヤ名の絞り込み自体も
-  // デコード時に行う(スタイル関数での二重フィルタは不要)
-  const format = new MVTFormat(srcLayers?.size ? { layers: [...srcLayers] } : {});
+  // デコード時に行う(スタイル関数での二重フィルタは不要)。
+  // 既定の RenderFeature は描画高速だが clone/getGeometry 系が制限され、
+  // 属性クリック後の選択ハイライトで失敗するため full Feature を使う
+  const format = new MVTFormat({
+    ...(srcLayers?.size ? { layers: [...srcLayers] } : {}),
+    featureClass: Feature,
+  });
   const source = new VectorTileSource({ format, attributions: attribution, ...srcOpts });
   // 既定スタイル(mvt spec → ol Style)。地物の geometry type で塗り分ける
   const polyStyle = new Style({
@@ -856,7 +898,8 @@ async function buildMvtLayer(item, baseUrl) {
     },
   });
   if (item.opts?.opacity !== undefined) layer.setOpacity(Number(item.opts.opacity));
-  const extent = bboxExtent(item);
+  if (item._env) layer.set("kascEnv", item._env);
+  const extent = bboxExtent(item) || envExtent4326(item._env);
   if (extent) layer.setExtent(extent);
   return layer;
 }

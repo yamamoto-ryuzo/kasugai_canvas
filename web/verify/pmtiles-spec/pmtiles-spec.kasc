@@ -1,0 +1,11 @@
+title: pmtiles spec audit
+base: ベースマップなし | none
+cam: 初期 | 35.61265 | 139.60327 | h=1000 | p=-90
+pmtiles: pm-vector | canvas_data/vector-gzip.pmtiles | off
+pmtiles: pm-vector-scheme | pmtiles://canvas_data/vector-gzip.pmtiles | layers=WA | fill=#ffcc00 | stroke=#ff0000 | width=2 | off
+pmtiles: pm-raster-none | canvas_data/raster-none.pmtiles | off
+pmtiles: pm-raster-brotli | canvas_data/raster-brotli.pmtiles | off
+pmtiles: pm-raster-zstd | canvas_data/raster-zstd.pmtiles | off
+pmtiles: pm-raster-jpeg | canvas_data/raster-jpeg.pmtiles | off
+pmtiles: pm-raster-webp | canvas_data/raster-webp.pmtiles | off
+pmtiles: pm-raster-avif | canvas_data/raster-avif.pmtiles | off
