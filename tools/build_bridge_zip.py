@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
-"""Build web/download/bridge-hub.zip + bridge-hub.exe — ブリッジハブ配布物。
+"""Build bridge-hub 配布物（runtime + 1クリックインストーラー）。
 
-CDN/静的配信版の AI 設定画面からダウンロードさせるための単品配布物。
-Rust 製 bridge-hub.exe（server/src/bin/bridge-hub.rs）は GUI subsystem
-ビルドの単一 exe で、実行するだけで %LOCALAPPDATA% へ自己コピー＋
-ログイン時自動起動登録＋8511 で起動する（スクリプト不要 — 旧同梱の
-vbs/ps1/cmd は廃止し、AV 誤検知回避のため ZIP は exe+README のみ）。
-・bridge-hub.exe 単品 … web/download/bridge-hub.exe
-・exe + README の ZIP … web/download/bridge-hub.zip
-として出力する。Node.js 不要（旧 server.mjs 版は廃止）。
-web/ 直下に置くため、CDN 同期（publish_cdn.py）にそのまま含まれる。
+Rust 製 bridge-hub.exe はサーバー本体だけを持ち、自己コピー・自動起動登録・
+他プロセス停止は行わない。ユーザー向けの導入は NSIS 製 bridge-hub-setup.exe
+が担い、ファイル配置・Startup ショートカット・kasugai-bridge: 登録・初回起動を
+1回の実行で行う。署名なし配布で誤検知されやすい self-install 型 exe を避ける
+ための構成。
+
+出力（web/download/）:
+  bridge-hub.exe          … アプリ同梱/更新用の runtime（CDN では publish 時に除外）
+  bridge-hub-setup.exe    … ユーザー向け1クリックインストーラー
+  bridge-hub-setup.zip    … ブラウザの exe 直接 DL 警告を避ける fallback
+  bridge-hub.version.json … runtime 実測バージョン
 
 usage:
-    python tools/build_bridge_zip.py [出力zipパス] [--no-build]
+    python tools/build_bridge_zip.py [出力setup zipパス] [--no-build]
 """
 
 import json
@@ -27,20 +29,18 @@ import zipfile
 
 REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SERVER_DIR = os.path.join(REPO_DIR, 'server')
+INSTALLER_DIR = os.path.join(REPO_DIR, 'installer')
 EXE = os.path.join(SERVER_DIR, 'target', 'release', 'bridge-hub.exe')
-DEFAULT_OUT = os.path.join(REPO_DIR, 'web', 'download', 'bridge-hub.zip')
-BUNDLE_DIR = 'bridge-hub'
-BUNDLE_FILES = (
-    'README.md',
-)
+DOWNLOAD_DIR = os.path.join(REPO_DIR, 'web', 'download')
+DEFAULT_OUT = os.path.join(DOWNLOAD_DIR, 'bridge-hub-setup.zip')
+SETUP_EXE = os.path.join(DOWNLOAD_DIR, 'bridge-hub-setup.exe')
+RUNTIME_EXE = os.path.join(DOWNLOAD_DIR, 'bridge-hub.exe')
+LEGACY_RUNTIME_ZIP = os.path.join(DOWNLOAD_DIR, 'bridge-hub.zip')
+NSI_SCRIPT = os.path.join(INSTALLER_DIR, 'bridge_hub.nsi')
 
 
 def _query_exe_version(exe):
-    """exe を一時ポートで --serve 起動し、/health の version を取得する。
-
-    サイドカーは同梱 exe の実測バージョンを記録するため、Cargo.toml ではなく
-    実行結果から取る（古いビルドの混入を検出できるようにするため）。
-    """
+    """exe を一時ポートで --serve 起動し、/health の version を取得する。"""
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
@@ -70,6 +70,36 @@ def _query_exe_version(exe):
             proc.wait()
 
 
+def _makensis():
+    exe = shutil.which('makensis') or shutil.which('makensis.exe')
+    if exe:
+        return exe
+    for candidate in (
+        r'C:\Program Files\NSIS\makensis.exe',
+        r'C:\Program Files (x86)\NSIS\makensis.exe',
+    ):
+        if os.path.isfile(candidate):
+            return candidate
+    raise FileNotFoundError('makensis が見つかりません。NSIS をインストールしてください')
+
+
+def _build_setup_exe(version):
+    os.makedirs(DOWNLOAD_DIR, exist_ok=True)
+    if os.path.exists(SETUP_EXE):
+        os.remove(SETUP_EXE)
+    cmd = [
+        _makensis(),
+        '-DBRIDGE_VERSION={0}'.format(version),
+        '-DBRIDGE_EXE={0}'.format(os.path.abspath(EXE)),
+        '-DBRIDGE_SETUP_OUT={0}'.format(os.path.abspath(SETUP_EXE)),
+        os.path.abspath(NSI_SCRIPT),
+    ]
+    subprocess.run(cmd, cwd=INSTALLER_DIR, check=True)
+    if not os.path.isfile(SETUP_EXE) or os.path.getsize(SETUP_EXE) == 0:
+        raise FileNotFoundError('bridge-hub-setup.exe が生成されませんでした: {0}'.format(SETUP_EXE))
+    print('built: {0}'.format(SETUP_EXE))
+
+
 def build(out=DEFAULT_OUT, cargo=True):
     if cargo:
         subprocess.run(
@@ -79,33 +109,37 @@ def build(out=DEFAULT_OUT, cargo=True):
         raise FileNotFoundError(
             'bridge-hub.exe not found: {0} '
             '(cargo build --release --bin bridge-hub)'.format(EXE))
-    # 同梱 exe の実測バージョンは出力物の書き換え前に取得する。照会が
-    # 失敗したとき「新バイナリ + 旧サイドカー」の不整合が残るのを防ぐ
+
     version = _query_exe_version(EXE)
     os.makedirs(os.path.dirname(out), exist_ok=True)
-    count = 0
+    os.makedirs(DOWNLOAD_DIR, exist_ok=True)
+
+    shutil.copyfile(EXE, RUNTIME_EXE)
+    print('built: {0}'.format(RUNTIME_EXE))
+
+    _build_setup_exe(version)
+
+    # exe 直接 DL をブラウザが警告する環境向け fallback。中身は setup exe 1つだけ
+    if os.path.exists(out):
+        os.remove(out)
     with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
-        z.write(EXE, os.path.join(BUNDLE_DIR, 'bridge-hub.exe'))
-        count += 1
-        for fn in BUNDLE_FILES:
-            p = os.path.join(REPO_DIR, BUNDLE_DIR, fn)
-            if not os.path.isfile(p):
-                print('warning: missing file: {0}'.format(p))
-                continue
-            z.write(p, os.path.join(BUNDLE_DIR, fn))
-            count += 1
-    print('built: {0} ({1} files)'.format(out, count))
-    # 自己インストール型の単体 exe も同じ download/ に置く
-    # （AI 設定の「ハブをインストール」ボタンが直接 DL する配布物）
-    exe_out = os.path.join(os.path.dirname(out), 'bridge-hub.exe')
-    shutil.copyfile(EXE, exe_out)
-    print('built: {0}'.format(exe_out))
-    # 実測バージョンをサイドカーに記録する。アプリ側の update_installed_hub
-    # とブラウザ側の更新導線が「配布物 < 実行中ハブ」のダウングレード検出に
-    # 使う判定材料（server/src/main.rs・web/shared/ai-chat.js）
-    sidecar = os.path.join(os.path.dirname(out), 'bridge-hub.version.json')
+        z.write(SETUP_EXE, 'bridge-hub-setup.exe')
+    print('built: {0}'.format(out))
+
+    # 旧 self-install 型 runtime zip は生成しない。残っていると CDN mirror に
+    # 載ってしまうため、本スクリプトが管理する生成物として除去する
+    if os.path.exists(LEGACY_RUNTIME_ZIP):
+        os.remove(LEGACY_RUNTIME_ZIP)
+        print('removed legacy artifact: {0}'.format(LEGACY_RUNTIME_ZIP))
+
+    sidecar = os.path.join(DOWNLOAD_DIR, 'bridge-hub.version.json')
     with open(sidecar, 'w', encoding='utf-8') as f:
-        json.dump({'version': version}, f)
+        json.dump({
+            'version': version,
+            'runtime': 'bridge-hub.exe',
+            'setup': 'bridge-hub-setup.exe',
+            'setupZip': os.path.basename(out),
+        }, f, ensure_ascii=False, indent=2)
         f.write('\n')
     print('built: {0} (version {1})'.format(sidecar, version))
     return out

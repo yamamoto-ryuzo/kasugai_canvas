@@ -15,16 +15,18 @@
 
 ## 使い方（概略）
 
-`bridge-hub.exe` をダウンロードして実行するだけで、
-`%LOCALAPPDATA%\kasugai\bridge-hub\` への自己インストール → ログイン時
-自動起動登録 → `127.0.0.1:8511` での起動 → ブリッジ用 CLI（copilot/devin）
-未導入分の自動インストールまで一括で行われます。管理者権限は不要です。
+`bridge-hub-setup.exe` をダウンロードして1回実行すると、
+`%LOCALAPPDATA%\kasugai\bridge-hub\` への配置 → スタートアップショートカット登録 →
+`kasugai-bridge:` プロトコル登録 → `127.0.0.1:8511` での初回起動まで
+自動で行われます。管理者権限は不要です。署名なし配布での誤検知を減らすため、
+runtime の `bridge-hub.exe` は自己コピー・自動起動登録・他プロセス停止を行いません。
 
 ```
-bridge-hub.exe              # 自己インストール
-bridge-hub.exe --serve      # インストールせずその場でハブ起動（既定 8511）
-bridge-hub.exe --uninstall  # 自動起動解除＋停止＋インストール先の削除
-bridge-hub.exe --setup all  # copilot/devin CLI を自動導入
+bridge-hub-setup.exe       # インストール・自動起動登録・初回起動
+bridge-hub.exe             # ハブ起動（既定 8511）
+bridge-hub.exe --serve     # 同上（Startup・プロトコル起動用）
+bridge-hub.exe --shutdown  # 起動中ハブを graceful shutdown
+bridge-hub.exe --setup all # copilot/devin CLI を明示導入
 ```
 
 アプリ版・ブラウザ WebGIS 共通で 8511 に一本化されています。アプリはハブを
@@ -33,7 +35,7 @@ bridge-hub.exe --setup all  # copilot/devin CLI を自動導入
 より古い、または version 無し）なら、同梱の `web/download/bridge-hub.exe`
 でインストール先を上書きして再起動する自動更新も行います（ハブ自身の
 self-update は無し）。ブラウザ WebGIS 単独利用時は AI 設定画面が旧ハブを
-「旧版」と表示し、再ダウンロード→実行で同じ自己インストールに更新
+「旧版」と表示し、新しい `bridge-hub-setup.exe` の再ダウンロード→実行で更新
 できます。
 
 ## 前提（ローカル・本人利用限定）

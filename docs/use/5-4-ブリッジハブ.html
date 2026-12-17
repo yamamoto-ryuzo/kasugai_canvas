@@ -113,68 +113,75 @@
 <section>        
 <h3 id="hub-install">導入・起動・解除
 </h3>        
-<div class="install-steps">          
-<h3>基本導入（自己インストール型 exe）
-</h3>          
+<div class="install-steps">
+<h3>基本導入（1クリックインストーラー）
+</h3>
 <p>
-<code>bridge-hub.exe
-</code> を 
-<strong>ダウンロードして実行するだけ
+<code>bridge-hub-setup.exe
+</code> を
+<strong>ダウンロードして1回実行するだけ
 </strong>で、
 <code>%LOCALAPPDATA%\kasugai\bridge-hub\
-</code> への自己コピー → ログイン時自動起動登録（タスク 
-<code>KasugaiCanvasBridgeHub
-</code>・登録できない環境では HKCU Run キー）→ 
+</code> への配置 → スタートアップショートカット登録 →
+<code>kasugai-bridge:
+</code> プロトコル登録 →
 <code>127.0.0.1:8511
-</code> での起動 → 
-<strong>ブリッジ用 CLI（copilot/devin）の未導入分の自動インストール
-</strong>まで一括で行われます（
-<code>--no-cli-setup
-</code> で CLI 導入を省略可。CLI DL に数分かかることがあります）。コンソールは表示されず、結果はメッセージボックスで通知されます。管理者権限は不要です。
-</p>          
-<p>Canvas の AI 設定画面でブリッジ系プロバイダを選んだ際にも、ハブ未検出ならこの exe のダウンロードが自動で始まり、実行後はブラウザ側が 
-<code>/health
-</code> ポーリングで検出して接続まで完了します。
-</p>          
-<pre>
-<code>bridge-hub.exe              # 自己インストール（DL直後の実行）                            #   ※ インストール先からの実行・BRIDGE_HUB_PORT 指定時は                            #     その場でハブ起動（--serve と同じ）bridge-hub.exe --install [--no-cli-setup]                            # 自己インストールを明示実行（スクリプト向け。                            #   --no-cli-setup で CLI 自動導入を省略）bridge-hub.exe --serve      # インストールせずその場でハブ起動（既定 8511）bridge-hub.exe --uninstall  # 自動起動解除＋停止＋インストール先の削除bridge-hub.exe --setup status        # 全プロバイダの検出状況を表示bridge-hub.exe --setup copilot       # copilot CLI を自動インストールbridge-hub.exe --setup devin         # devin CLI を自動インストールbridge-hub.exe --setup all           # 自動化可能な未導入CLIをまとめて導入
-</code>
-</pre>          
-<p>
-<small>停止だけしたい場合は、実行中の 
+</code> での初回起動まで自動で行われます。管理者権限は不要です。署名なし配布での誤検知を減らすため、
 <code>bridge-hub.exe
-</code> プロセスをタスクマネージャー等で終了してください（
-<code>--uninstall
-</code> は自動起動解除＋停止＋削除を行います）。
-</small>
-</p>        
-</div>        
-<div class="install-steps">          
-<h3>無人導入（PowerShell 一発）
-</h3>          
-<p>ダウンロード → インストール → CLI 自動導入 → 疎通確認まで一括で行います。
-</p>          
+</code> 本体は自己コピー・自動起動登録・他プロセス停止を行わず、インストール処理は NSIS インストーラーだけが担います。
+</p>
+<p>Canvas の AI 設定画面でブリッジ系プロバイダを選ぶと、ハブ未検出時にインストール案内と「ハブインストーラーをダウンロード」ボタンが表示されます。ボタンでダウンロードして1回実行すると、ブラウザ側が
+<code>/health
+</code> ポーリングで検出し、接続確認まで自動で完了します。copilot/devin 用 CLI はハブ接続後に各プロバイダの「CLI を自動インストール」ボタンから導入します。
+</p>
 <pre>
-<code>Invoke-WebRequest "https://yamamoto-ryuzo.github.io/kasugai-canvas-web/stable/download/bridge-hub.exe" -OutFile "$env:TEMP\bridge-hub.exe"Unblock-File "$env:TEMP\bridge-hub.exe"&amp; "$env:TEMP\bridge-hub.exe" --install     # 自動起動登録(8511)+即時起動&amp; "$env:TEMP\bridge-hub.exe" --setup all   # copilot/devin CLI を自動導入# 疎通確認（起動反映まで数秒かかることがあるためリトライ）1..15 | % { try { Invoke-RestMethod http://127.0.0.1:8511/health -TimeoutSec 2; break } catch { Start-Sleep 1 } }
+<code>bridge-hub-setup.exe       # インストール・自動起動登録・初回起動（通常はこれだけ）
+bridge-hub.exe             # インストール済み runtime をその場でハブ起動（既定 8511）
+bridge-hub.exe --serve     # 同上（Startup ショートカット・プロトコル起動用）
+bridge-hub.exe --shutdown  # 起動中ハブを graceful shutdown
+bridge-hub.exe --setup status   # 全プロバイダの検出状況を表示
+bridge-hub.exe --setup copilot  # copilot CLI を明示インストール
+bridge-hub.exe --setup devin    # devin CLI を明示インストール
+bridge-hub.exe --setup all      # 自動化可能な未導入CLIをまとめて導入
 </code>
-</pre>          
+</pre>
 <p>
-<small>
-<code>download/bridge-hub.zip
-</code> には 
-<code>bridge-hub/bridge-hub.exe
-</code> と README のみが入っています（スクリプト同梱は廃止。exe は GUI subsystem ビルドでコンソールを持たないため、非表示起動用の vbs/ps1 は不要です）。展開して実行すれば同じ自己インストールが行われ、
+<small>停止だけしたい場合は
+<code>bridge-hub.exe --shutdown
+</code> を使えます。アンインストールは Windows のアプリ一覧または
+<code>%LOCALAPPDATA%\kasugai\bridge-hub\uninstall.exe
+</code> から行います。旧来の
 <code>--install
-</code> / 
-<code>--serve
-</code> / 
+</code> /
 <code>--uninstall
-</code> / 
-<code>--setup
-</code> もそのまま使えます。
+</code> は廃止されました。
 </small>
-</p>        
-</div>        
+</p>
+</div>
+<div class="install-steps">
+<h3>無人導入（PowerShell 一発）
+</h3>
+<p>ダウンロード → サイレントインストール → 疎通確認まで一括で行います。CLI 導入はハブ起動後に明示実行します。
+</p>
+<pre>
+<code>Invoke-WebRequest "https://yamamoto-ryuzo.github.io/kasugai-canvas-web/stable/download/bridge-hub-setup.exe" -OutFile "$env:TEMP\bridge-hub-setup.exe"
+Unblock-File "$env:TEMP\bridge-hub-setup.exe"
+&amp; "$env:TEMP\bridge-hub-setup.exe" /S     # 配置+自動起動登録+即時起動
+1..15 | % { try { Invoke-RestMethod http://127.0.0.1:8511/health -TimeoutSec 2; break } catch { Start-Sleep 1 } }
+&amp; "$env:LOCALAPPDATA\kasugai\bridge-hub\bridge-hub.exe" --setup all   # copilot/devin CLI を明示導入
+</code>
+</pre>
+<p>
+<small>ブラウザの exe 直接ダウンロード警告を避けたい場合は
+<code>download/bridge-hub-setup.zip
+</code> を使ってください。中身は
+<code>bridge-hub-setup.exe
+</code> 1つだけです。runtime 単体
+<code>bridge-hub.exe
+</code> はアプリ同梱・更新用であり、CDN の通常導線では配布しません。
+</small>
+</p>
+</div>
 <div class="install-steps">          
 <h3>更新（自動・手動）
 </h3>          
@@ -192,13 +199,13 @@
 <code>/vector
 </code> 等の新機能が使えない状態（issue #35）を防ぎます。同梱 exe と同一ビルドなら再起動しません。
 </p>          
-<p>ブラウザ WebGIS 単独利用（アプリ未起動）では、AI 設定画面のブリッジ接続確認が 
+<p>ブラウザ WebGIS 単独利用（アプリ未起動）では、AI 設定画面のブリッジ接続確認が
 <code>version
 </code>・
 <code>vector
-</code> フィールドの無いハブを「旧版」と表示します。「ハブを自動インストール」ボタンから新しい 
-<code>bridge-hub.zip
-</code> をダウンロードして実行すれば、自己インストールが旧ハブを停止して新版へ置き換えます（ブラウザ側は更新後の応答まで検出を待ちます）。
+</code> フィールドの無いハブを「旧版」と表示します。「ハブインストーラーをダウンロード」ボタンから新しい
+<code>bridge-hub-setup.exe
+</code> をダウンロードして実行すれば、インストーラーが旧ハブを停止して新版へ置き換えます（ブラウザ側は更新後の応答まで検出を待ちます）。
 </p>        
 </div>      
 </section>      
@@ -244,6 +251,15 @@
 </td>
 </tr>            
 <tr>
+<td>
+<code>POST /shutdown
+</code>
+</td>
+<td>ハブ自身を graceful shutdown する管理経路。ブラウザからのクロスサイト POST を踏み台にされないよう
+<code>Origin
+</code> 付き要求は拒否し、ローカルツール・インストーラーからの要求だけを受け付ける
+</td>
+</tr><tr>
 <td>
 <code>GET /models?provider=&lt;copilot|devin|antigravity&gt;
 </code>

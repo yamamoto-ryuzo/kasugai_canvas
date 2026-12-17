@@ -262,8 +262,8 @@ export async function probeWebgisHub() {
   webgisHub = null;
   return null;
 }
-// /health をポーリングしてハブの立ち上がりを待つ（自己インストール exe の
-// 実行待ち用。TTL を無視して都度疎通する）。
+// /health をポーリングしてハブの立ち上がりを待つ（インストーラー実行後の
+// 起動待ち用。TTL を無視して都度疎通する）。
 // until を渡すとそれを満たすハブだけを返す — 旧ハブの更新待ちでは、
 // 更新前にすでに応答している旧ハブで即完了しないよう条件を絞る
 async function waitForWebgisHub(timeoutMs, until) {
@@ -278,11 +278,11 @@ async function waitForWebgisHub(timeoutMs, until) {
   return null;
 }
 // ハブ未検出時のインストール誘導（案内表示のみ。DL はユーザー明示操作時のみ）。
-// フロー: bridge-hub.zip（自己インストール型 exe 同梱）を DL → ユーザーが
-// 実行すると %LOCALAPPDATA%\kasugai\bridge-hub へコピー＋自動起動登録＋8511 で
-// 起動 → こちらは /health ポーリングで検出して接続まで自動完了する。
-// ブラウザから exe を直接起動することはできないため、ユーザー操作は
-// 「DL した exe を実行」の1回のみ（以後はログイン時自動起動）
+// フロー: bridge-hub-setup.exe を DL → ユーザーが1回実行すると NSIS 側で
+// %LOCALAPPDATA%\kasugai\bridge-hub への配置・Startup ショートカット登録・
+// kasugai-bridge: プロトコル登録・8511 での初回起動まで自動完了 → こちらは
+// /health ポーリングで検出して接続まで自動完了する。ブラウザから exe を直接
+// 起動することはできないため、ユーザー操作は「DL したインストーラーを実行」の1回のみ
 // "4.20.0" 形式のバージョンを比較する（欠けた要素は 0 扱い）。a<b なら負
 function compareVersions(a, b) {
   const pa = String(a).split(".").map(p => parseInt(p, 10) || 0);
@@ -307,11 +307,11 @@ function fetchHubBundleVersion() {
   return hubBundleVersionPromise;
 }
 let hubInstallWait = null; // 重複実行ガード
-// 「ハブを自動インストール」ボタンの待機条件。offerHubInstall が旧ハブ検出時に
+// 「ハブインストーラーをダウンロード」ボタンの待機条件。offerHubInstall が旧ハブ検出時に
 // 「新版への置き換わり」条件を設定する（null＝新規＝最初に応答したハブで完了）
 let hubInstallUntil = null;
-// bridge-hub.zip の DL を発火させてハブの起動を待つ。
-// 呼び出しは必ずユーザーの明示操作（「ハブを自動インストール」ボタン）から —
+// bridge-hub-setup.exe の DL を発火させてハブの起動を待つ。
+// 呼び出しは必ずユーザーの明示操作（「ハブインストーラーをダウンロード」ボタン）から —
 // resyncProviderSelect の change 発火などプログラム経路で DL すると
 // CDN を開くだけで繰り返しダウンロードが発生するため自動 DL は行わない
 async function startHubInstall() {
@@ -319,8 +319,8 @@ async function startHubInstall() {
   // ダウンロードはクリックごとに発火する（待機中の再クリック＝再DL・再案内
   // のリトライ導線。ポーリング自体は1本に保つ）
   const a = document.createElement("a");
-  a.href = "../download/bridge-hub.zip";
-  a.download = "bridge-hub.zip";
+  a.href = "../download/bridge-hub-setup.exe";
+  a.download = "bridge-hub-setup.exe";
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -342,7 +342,7 @@ async function startHubInstall() {
   return hubInstallWait;
 }
 // ハブ未検出時のインストール案内を表示する。DL は開始せず、
-// 「ハブを自動インストール」ボタンの待機条件（hubInstallUntil）だけを更新する
+// 「ハブインストーラーをダウンロード」ボタンの待機条件（hubInstallUntil）だけを更新する
 // prev = 更新元の旧ハブ情報 {version}（旧ハブ検出からの更新導線で渡す）
 async function offerHubInstall(prev) {
   const note = document.querySelector("#bridge-hub-note");
@@ -1071,7 +1071,7 @@ export function setupAiSettings() {
       providerConnDetail[provider] = t("chat.bridge.hubOld", { endpoint: found.endpoint });
       providerConnState = { provider, state: "ng", detail: providerConnDetail[provider] };
       setBridgeStatus(ui, providerConnDetail[provider], false);
-      // 更新導線を開く（ボタン → bridge-hub.zip 再DL → 実行で自己インストールが
+      // 更新導線を開く（ボタン → bridge-hub-setup.exe 再DL → 実行でインストーラーが
       // 旧ハブを停止して新版へ置き換える。待機は更新後の応答まで絞る）。
       // ただし配布物が実行中ハブ以下なら DL しても更新にならないため開かない
       // （配布物陳腐化時のダウングレード抑止・issue #86）
@@ -1473,7 +1473,7 @@ export function setupAiSettings() {
   // 指示書（agents/skills）管理 UI を「追加指示」ペインへ描画する
   renderAiInstruments();
 
-  // 「ハブを自動インストール」ボタン — bridge-hub.zip を DL して起動を待つ。
+  // 「ハブインストーラーをダウンロード」ボタン — bridge-hub-setup.exe を DL して起動を待つ。
   // 旧ハブからの更新導線（offerHubInstall）が待機条件を差し替える場合がある
   document.querySelector("#bridge-hub-install")
     ?.addEventListener("click", () => void startHubInstall());
@@ -5839,9 +5839,9 @@ const AI_SETTINGS_HTML = `
   <div class="install-row" data-for="hub">
     【CDN】 <strong data-i18n="chat.bridge.hubTitle">ブリッジハブ</strong> <span class="cli-state" data-provider="hub" aria-live="polite"></span><br />
     <p class="hint" id="bridge-hub-note"><span data-i18n-html="chat.bridge.hubNote"></span></p>
-    <button type="button" id="bridge-hub-install" data-i18n="chat.bridge.hubInstall">ハブを自動インストール</button>
-    <a href="../download/bridge-hub.zip" download="bridge-hub.zip" data-i18n="chat.bridge.hubDownload">bridge-hub.zip をダウンロード</a>
-    <a href="../download/bridge-hub.exe" download="bridge-hub.exe" data-i18n="chat.bridge.hubDownloadExe">bridge-hub.exe をダウンロード</a>
+    <button type="button" id="bridge-hub-install" data-i18n="chat.bridge.hubInstall">ハブインストーラーをダウンロード</button>
+    <a href="../download/bridge-hub-setup.exe" download="bridge-hub-setup.exe" data-i18n="chat.bridge.hubDownloadExe">bridge-hub-setup.exe をダウンロード</a>
+    <a href="../download/bridge-hub-setup.zip" download="bridge-hub-setup.zip" data-i18n="chat.bridge.hubDownload">bridge-hub-setup.zip をダウンロード</a>
     <span id="bridge-hub-status" aria-live="polite"></span>
   </div>
   <div class="install-row" data-for="copilot" style="margin-top:8px;">

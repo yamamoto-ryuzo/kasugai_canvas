@@ -3,7 +3,7 @@
 //   node run-tests.mjs --smoke [exe path] : 実 bridge-hub.exe --serve スモーク
 // 成果物: %TEMP%/kasugai-hub-test。8511 占有は AGENTS.md ルールで一時停止。
 import http from "node:http";
-import { spawn, execSync } from "node:child_process";
+import { spawn, execSync, execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import path from "node:path"; import fs from "node:fs"; import os from "node:os";
 const D = path.dirname(fileURLToPath(import.meta.url)), R = path.resolve(D, "../..");
@@ -24,7 +24,8 @@ if (process.argv.includes("--smoke")) {
   const r = await get(H + "/vector/status", 3000);
   ok = ok && !!r && r.ok;
   console.log("/vector/status:", r && r.status);
-  try { c.kill(); } catch {}
+  try { execFileSync(exe, ["--shutdown"], { stdio: "ignore", timeout: 5000 }); } catch {}
+  await Promise.race([new Promise((r) => c.once("exit", r)), sl(3000)]);
   console.log(ok ? "SMOKE PASS" : "SMOKE FAIL"); process.exit(ok ? 0 : 1);
 }
 const { chromium } = await import("playwright-core");
@@ -37,7 +38,7 @@ const scen = async (s) => { const r = await fetch(H + "/__scenario", { method: "
 const M = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".json": "application/json", ".css": "text/css", ".png": "image/png", ".zip": "application/zip", ".svg": "image/svg+xml" };
 const web = http.createServer((q, s) => {
   const p = decodeURIComponent(new URL(q.url, "http://x").pathname);
-  const f = p.endsWith("/download/bridge-hub.zip") ? path.join(R, "web/download/bridge-hub.zip") : path.normalize(path.join(R, p));
+  const f = path.normalize(path.join(R, p));
   if (!f.startsWith(R) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { s.writeHead(404); return s.end(); }
   s.writeHead(200, { "content-type": M[path.extname(f).toLowerCase()] || "application/octet-stream" });
   fs.createReadStream(f).pipe(s);
@@ -46,7 +47,7 @@ await new Promise((r) => web.listen(W, "127.0.0.1", r));
 let b = null;
 for (const c of ["chrome", "msedge"]) { try { b = await chromium.launch({ channel: c, headless: true }); break; } catch {} }
 if (!b) b = await chromium.launch({ headless: true });
-const pg = await (await b.newContext({ acceptDownloads: true })).newPage();
+const pg = await (await b.newContext({ acceptDownloads: true, locale: "en-US" })).newPage();
 pg.on("pageerror", (e) => console.log("[pageerror]", e.message));
 const PG = `http://127.0.0.1:${W}/tools/hub-test/harness.html`, LU = H + "/vector/geojson/mock_points";
 const load = async () => { await pg.goto(PG); await pg.waitForFunction("window.__ready===true"); };
@@ -58,9 +59,19 @@ const ui = async (n, t, x, o) => {
   if (e) ck(`ui:${n}:setup`, false, e.slice(0, 110));
   try { await pg.waitForFunction((z) => document.querySelector("#copilot-endpoint-status")?.textContent.includes(z), x, { timeout: 15000 }); ck(`ui:${n}:status`, true); }
   catch { const t2 = await pg.evaluate("document.querySelector('#copilot-endpoint-status')?.textContent||''"); ck(`ui:${n}:status`, false, `got "${t2.slice(0, 100)}"`); }
+  if (o.note) await pg.waitForFunction("document.querySelector('#bridge-hub-note')?.hidden===false", null, { timeout: 5000 }).catch(() => {});
   const h = await pg.evaluate("document.querySelector('#bridge-hub-note')?.hidden");
   ck(`ui:${n}:note`, o.note ? h === false : h !== false, "hidden=" + h);
-  if (o.dl) { const p = pg.waitForEvent("download", { timeout: 6000 }).catch(() => null); await pg.click("#bridge-hub-install"); const d = await p; ck(`ui:${n}:download`, !!d && d.suggestedFilename() === "bridge-hub.zip", d ? d.suggestedFilename() : "no event"); }
+  if (o.dl) {
+    const p = pg.waitForEvent("download", { timeout: 6000 }).catch(() => null);
+    await pg.click("#bridge-hub-install");
+    const d = await p;
+    const dp = d ? await d.path().catch(() => null) : null;
+    const actual = dp && fs.existsSync(dp) ? fs.statSync(dp).size : 0;
+    const expected = fs.statSync(path.join(R, "web/download/bridge-hub-setup.exe")).size;
+    ck(`ui:${n}:download`, !!d && d.suggestedFilename() === "bridge-hub-setup.exe" && actual === expected,
+      d ? `${d.suggestedFilename()} size=${actual}/${expected}` : "no event");
+  }
   await pg.screenshot({ path: path.join(OUT, o.shot) });
 };
 try {
@@ -87,6 +98,27 @@ try {
   await ui("nothub", 13, "Cannot reach", { note: true, shot: "ui-nothub.png" });
   await mstop();
   await ui("down", 14, "Cannot reach", { note: true, shot: "ui-down.png" });
+
+  // 1クリック導入後の自動接続確認: DL発火→待機中にハブが起動すると、
+  // 追加操作なしで endpoint 入力と「検出」ステータスまで進むことを確認する
+  await load();
+  const e = await pg.evaluate(async () => { try { (await window.__aiChat(15)).setupAiSettings(); } catch (z) { return String(z); } const s2 = document.querySelector("#chat-provider"); s2.value = "copilot"; s2.dispatchEvent(new Event("change", { bubbles: true })); return null; });
+  if (e) ck("ui:autoinstall:setup", false, e.slice(0, 110));
+  const dp = pg.waitForEvent("download", { timeout: 6000 }).catch(() => null);
+  await pg.click("#bridge-hub-install");
+  await dp; // 実導入ではこの後ユーザーが setup を1回実行し、ハブが起動する
+  await sl(500);
+  await mstart(); await scen("normal");
+  try {
+    await pg.waitForFunction("document.querySelector('#bridge-hub-status')?.textContent.includes('Bridge hub detected')", null, { timeout: 10000 });
+    ck("ui:autoinstall:detected", true);
+  } catch {
+    const st = await pg.evaluate("document.querySelector('#bridge-hub-status')?.textContent||''");
+    ck("ui:autoinstall:detected", false, `got "${st.slice(0, 100)}"`);
+  }
+  const ep = await pg.evaluate("document.querySelector('#agent-endpoint')?.value||''");
+  ck("ui:autoinstall:endpoint", ep === "http://127.0.0.1:8511/agent", ep);
+  await pg.screenshot({ path: path.join(OUT, "ui-autoinstall.png") });
 } finally { await mstop().catch(() => {}); await b.close().catch(() => {}); web.close(); }
 const f = res.filter((r) => !r.ok);
 fs.writeFileSync(path.join(OUT, "results.json"), JSON.stringify({ at: new Date().toISOString(), res }, null, 2));

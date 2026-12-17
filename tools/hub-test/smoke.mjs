@@ -1,7 +1,7 @@
 // bridge-hub.exe --serve の実起動スモーク。/health・/vector/status を実疎通する。
 // 既定の対象は web/download/bridge-hub.exe（配布物）。引数で exe パスを変えられる。
 // 使い方: node smoke.mjs [bridge-hub.exe のパス]
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 
@@ -46,7 +46,16 @@ try {
     status?.status === 200 && status.body?.ok === true && "duckdb" in (status.body || {}),
     JSON.stringify(status)?.slice(0, 140));
 } finally {
-  child.kill();
-  await new Promise(r => setTimeout(r, 500));
+  try {
+    execFileSync(exe, ["--shutdown"], {
+      env: { ...process.env, BRIDGE_HUB_PORT: String(freePort) },
+      stdio: "ignore",
+      timeout: 5000,
+    });
+  } catch { }
+  await Promise.race([
+    new Promise(r => child.once("exit", r)),
+    new Promise(r => setTimeout(r, 3000)),
+  ]);
 }
 process.exit(failed ? 1 : 0);

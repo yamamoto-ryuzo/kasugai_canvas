@@ -13,18 +13,16 @@ npm install   # playwright-core（OS インストール済み Edge/Chrome を ch
 ## 構成
 
 - `mock-hub.mjs` — `/health` 等を模倣するモックサーバー。`MOCK_VERSION`・`MOCK_VECTOR`・`MOCK_PROVIDERS`・`MOCK_HUB` 環境変数で旧ハブ/非ハブ占有を切替え（既定ポート 8511、`MOCK_PORT` で変更可）
-- `verify.mjs` — Playwright 自動検証。`web/` を静的配信し `/cesium/` を実ブラウザ（headless）で開き、8511 宛の実 fetch を `page.route` でパラメータ化して以下を検証:
-  1. 正常ハブ検出（chip「導入済み」）
-  2. 旧ハブ（version/vector 無し）→ 更新導線 + hubOld 診断
-  3. ハブ未起動（接続拒否）→ 「未導入」
-  4. 非ハブ占有（hub:false）→ 「未導入」
-- `smoke.mjs` — `bridge-hub.exe --serve` の実起動スモーク。`web/download/bridge-hub.exe`（既定・引数で変更可）を一時ポートで起動し `/health`（hub:true・version）と `/vector/status` を実疎通
+- `run-tests.mjs` — mock hub + Playwright 自動検証。`web/` を静的配信し、旧ハブ判定・hub-diag・`bridge-hub-setup.exe` ダウンロード導線・ハブ未起動/占有表示・DL後の自動接続確認まで検証
+- `verify.mjs` — 旧 route スタブ方式の個別検証（必要時）
+- `smoke.mjs` — `bridge-hub.exe --serve` の実起動スモーク。`web/download/bridge-hub.exe`（既定・引数で変更可）を一時ポートで起動し `/health`（hub:true・version）と `/vector/status` を実疎通し、`--shutdown` で停止
 
 ## 実行
 
 ```sh
-node verify.mjs    # Playwright 4ケース
-node smoke.mjs     # 実ハブスモーク（Windows）
+node run-tests.mjs  # mock+Playwright 回帰スイート
+node run-tests.mjs --smoke  # 実ハブ 8511 スモーク
+node smoke.mjs     # 実ハブスモーク（一時ポート）
 MOCK_VERSION= MOCK_VECTOR=0 node mock-hub.mjs   # 旧ハブのモックを手動確認用に起動
 ```
 

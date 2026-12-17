@@ -206,94 +206,98 @@ Note over C,H: report フィールドがあれば showReport モーダルを表�
 </strong>。ハブ自体は「【ブラウザ WebGIS】bridge-hub.exe」で示す手順で導入します（アプリ本体（既定 :8510）の終了後も常駐を続けます）。
 </p>        
 </div>        
-<div class="install-steps">          
-<h3>ブラウザ WebGIS / 通常版 — bridge-hub.exe を導入
-</h3>          
+<div class="install-steps">
+<h3>ブラウザ WebGIS / 通常版 — bridge-hub インストーラーを導入
+</h3>
 <p>静的配信・CDN のブラウザ WebGIS からブリッジ系プロバイダを使うには、ブラウザと
 <strong>同じ PC
-</strong> に単体のブリッジハブを常駐させます。Rust 製の単一 exe（
+</strong> に単体のブリッジハブを常駐させます。runtime は Rust 製の単一 exe（
 <code>bridge-hub.exe
-</code>）のため Node.js は不要です。
-</p>          
-<div style="margin: 15px 0;">            
-<a href="https://yamamoto-ryuzo.github.io/kasugai-canvas-web/stable/download/bridge-hub.exe" class="demo-link" target="_blank" rel="noopener noreferrer">DOWNLOAD: bridge-hub.exe（CDN・自己インストール型）
-</a>          
-</div>          
+</code>）ですが、自己インストールはせず、導入は NSIS 製
+<code>bridge-hub-setup.exe
+</code> が行います。Node.js は不要です。
+</p>
+<div style="margin: 15px 0;">
+<a href="https://yamamoto-ryuzo.github.io/kasugai-canvas-web/stable/download/bridge-hub-setup.exe" class="demo-link" target="_blank" rel="noopener noreferrer">DOWNLOAD: bridge-hub-setup.exe（CDN・1クリックインストーラー）
+</a>
+</div>
 <p>
-<strong>基本は「ダウンロード → 実行」の2操作で完結します。
-</strong>実行すると 
+<strong>基本は「ダウンロード → インストーラー実行」で完結します。
+</strong>実行すると
 <code>%LOCALAPPDATA%\kasugai\bridge-hub\
-</code> へ自己インストールされ、
-<strong>ログイン時自動起動の登録（タスク 
-<code>KasugaiCanvasBridgeHub
-</code>・登録できない環境では HKCU Run キー）＋即時起動（ポート 
+</code> への配置、スタートアップショートカット登録、
+<code>kasugai-bridge:
+</code> プロトコル登録、即時起動（ポート
 <code>8511
-</code>・コンソール非表示）＋ブリッジ用 CLI（copilot/devin）未導入分の自動インストール
-</strong>まで一括で行われます（
-<code>--no-cli-setup
-</code> で CLI 導入を省略可）。管理者権限は不要です。AI 設定画面でブリッジ系プロバイダを選ぶとハブ未検出時にこのダウンロードが自動で始まり、実行後はフロントが 
+</code>）まで自動で行われます。管理者権限は不要です。AI 設定画面でブリッジ系プロバイダを選ぶとハブ未検出時にインストール案内とダウンロードボタンが表示され、実行後はフロントが
 <code>/health
 </code> のポーリングで検出して接続まで自動完了します。
-</p>          
-<ol>            
+</p>
+<ol>
 <li>
-<strong>bridge-hub.exe をダウンロードして実行
-</strong>（AI 設定画面の「ハブを自動インストール」ボタン・ダウンロードリンク、または上のリンクから取得。実行は最初の1回のみ）
-</li>            
-<li>解除は 
-<code>bridge-hub.exe --uninstall
-</code>（自動起動解除＋停止＋インストール先の削除）。起動後、Canvas の管理（⚙）→ AI → チャット で「AI プロバイダ」に「GitHub Copilot」「Devin」「Antigravity」が表示されます（フロントが同一 PC の 
+<strong>bridge-hub-setup.exe をダウンロードして実行
+</strong>（AI 設定画面の「ハブインストーラーをダウンロード」ボタン・ダウンロードリンク、または上のリンクから取得。実行は最初の1回のみ）
+</li>
+<li>停止はインストール先の
+<code>bridge-hub.exe --shutdown
+</code>、解除は Windows のアプリ一覧または
+<code>%LOCALAPPDATA%\kasugai\bridge-hub\uninstall.exe
+</code> から行います。起動後、Canvas の管理（⚙）→ AI → チャット で「AI プロバイダ」に「GitHub Copilot」「Devin」「Antigravity」が表示されます（フロントが同一 PC の
 <code>:8511
-</code> の 
+</code> の
 <code>/health
 </code> を疎通して検出）
-</li>          
-</ol>          
-<h4>自動機・スクリプトからの導入（bridge-hub.zip）
-</h4>          
-<p>AI エージェント・スクリプトからの無人導入は 
-<code>download/bridge-hub.zip
-</code>（
-<code>bridge-hub.exe
-</code>＋README のみ。スクリプト同梱は廃止しました — exe は GUI subsystem でコンソールを持たないため vbs/ps1 は不要です）を使い、すべてコマンドで完結します（対話が必要なのは各プロバイダ CLI への本人ログインのみ）:
-</p>          
+</li>
+</ol>
+<h4>自動機・スクリプトからの導入（bridge-hub-setup.exe /S）
+</h4>
+<p>AI エージェント・スクリプトからの無人導入はインストーラーをサイレント実行します。ブラウザの exe 直接ダウンロード警告を避けたい場合は
+<code>download/bridge-hub-setup.zip
+</code>（中身は setup exe 1つ）を使ってください:
+</p>
 <pre>
-<code>$dst = "$env:LOCALAPPDATA\kasugai"Invoke-WebRequest "https://yamamoto-ryuzo.github.io/kasugai-canvas-web/stable/download/bridge-hub.zip" -OutFile "$env:TEMP\bridge-hub.zip"Expand-Archive "$env:TEMP\bridge-hub.zip" $dst -ForceGet-ChildItem -Recurse "$dst\bridge-hub" -File | Unblock-File&amp; "$dst\bridge-hub\bridge-hub.exe" --install&amp; "$dst\bridge-hub\bridge-hub.exe" --setup all1..15 | % { try { Invoke-RestMethod http://127.0.0.1:8511/health -TimeoutSec 2; break } catch { Start-Sleep 1 } }
+<code>Invoke-WebRequest "https://yamamoto-ryuzo.github.io/kasugai-canvas-web/stable/download/bridge-hub-setup.exe" -OutFile "$env:TEMP\bridge-hub-setup.exe"
+Unblock-File "$env:TEMP\bridge-hub-setup.exe"
+&amp; "$env:TEMP\bridge-hub-setup.exe" /S
+1..15 | % { try { Invoke-RestMethod http://127.0.0.1:8511/health -TimeoutSec 2; break } catch { Start-Sleep 1 } }
+&amp; "$env:LOCALAPPDATA\kasugai\bridge-hub\bridge-hub.exe" --setup all
 </code>
-</pre>          
-<ol>            
+</pre>
+<ol>
 <li>
-<code>bridge-hub.exe --install
-</code> は自動起動登録（8511）＋即時起動＋ブリッジ用 CLI 導入まで非対話で行います（
-<code>--no-cli-setup
-</code> で CLI 導入を省略可）。exe 単体をダウンロードして 
-<code>--install
-</code> 実行でも同じです（zip 展開は不要）
-</li>            
-<li>インストールせずその場でハブを起動する場合は 
-<code>bridge-hub.exe --serve
-</code>（環境変数 
-<code>BRIDGE_HUB_PORT
-</code> 指定時も裸実行は起動のみ）。CLI 導入のみは 
+<code>/S
+</code> は配置・自動起動登録・即時起動まで非対話で行います。CLI 導入はハブ起動後の
 <code>--setup all
-</code>、状態確認は 
+</code> を明示実行してください
+</li>
+<li>インストールせずその場でハブを起動する場合は runtime の
+<code>bridge-hub.exe --serve
+</code>（環境変数
+<code>BRIDGE_HUB_PORT
+</code> で待受ポートを変更可）。状態確認は
 <code>GET /setup
 </code>・
 <code>GET /health
-</code>、解除は 
-<code>--uninstall
+</code>、停止は
+<code>--shutdown
+</code> または
+<code>POST /shutdown
 </code>
-</li>            
-<li>端末から引数付きで実行すると親コンソールへ出力を戻します（GUI subsystem のため常駐起動では何も表示されず、引数なし実行の結果はメッセージボックスで通知されます）
-</li>          
-</ol>          
+</li>
+<li>端末から引数付きで実行すると親コンソールへ出力を戻します（GUI subsystem のため常駐起動では何も表示されません）
+</li>
+</ol>
 <p>
-<small>ハブは 8511 に一本化済み（旧ブラウザ WebGIS 用の 8512 常駐ハブは廃止 — ハブ側・アプリ側の起動時掃除で自動停止されます）。エージェントからのプロバイダ別 CLI 導入・状態確認はハブの 
+<small>ハブは 8511 に一本化済み（旧ブラウザ WebGIS 用の 8512 常駐ハブは廃止）。エージェントからのプロバイダ別 CLI 導入・状態確認はハブの
 <code>GET/POST /setup
-</code> API からも実行できます。
+</code> API からも実行できます。旧来の
+<code>--install
+</code> /
+<code>--uninstall
+</code> は廃止されました。
 </small>
-</p>        
-</div>        
+</p>
+</div>
 <div class="url-box">          
 <h3>プロバイダ別 CLI の導入
 </h3>          

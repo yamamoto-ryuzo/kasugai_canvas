@@ -21,7 +21,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 SERVER_DIR = ROOT / "server"
 TARGET_EXE = SERVER_DIR / "target" / "release" / "kasugai_canvas.exe"
-BRIDGE_EXE = SERVER_DIR / "target" / "release" / "bridge-hub.exe"
 DOWNLOAD_DIR = ROOT / "download"
 DOWNLOAD_ZIP = DOWNLOAD_DIR / "kasugai_canvas.zip"
 DOWNLOAD_INSTALLER = DOWNLOAD_DIR / "kasugai_canvas_setup.exe"
@@ -320,7 +319,7 @@ def _verify_zip_version(zip_path: Path, expected_version: str) -> None:
 
 
 def _regenerate_bridge_bundle(cargo_version: str) -> None:
-    """web/download/bridge-hub.{exe,zip} を再生成し、同梱 exe の version を検証する。
+    """web/download/bridge-hub 配布物を再生成し、runtime exe の version を検証する。
 
     呼び出し前に cargo build --release（全 bin 対象）が完了している前提で、
     再パッケージのみ --no-build で行う。再生成失敗・バージョン不一致は
@@ -332,23 +331,24 @@ def _regenerate_bridge_bundle(cargo_version: str) -> None:
         check=True,
     )
     download_exe = WEB_DIR / "download" / "bridge-hub.exe"
-    download_zip = WEB_DIR / "download" / "bridge-hub.zip"
-    for artifact in (download_exe, download_zip):
+    download_setup = WEB_DIR / "download" / "bridge-hub-setup.exe"
+    download_zip = WEB_DIR / "download" / "bridge-hub-setup.zip"
+    for artifact in (download_exe, download_setup, download_zip):
         if not artifact.exists():
             raise FileNotFoundError(
                 f"bridge-hub 配布物が再生成されませんでした: {artifact}"
             )
-    # 配布 exe 自体の /health version を検証（bridge-hub は BRIDGE_HUB_PORT
-    # で待受ポートを指定し、--serve で自己インストールを抑止する）
+    # 配布 runtime 自体の /health version を検証（bridge-hub は
+    # BRIDGE_HUB_PORT で待受ポートを指定し、--serve で起動する）
     _start_exe_and_verify(
         download_exe, cargo_version, port_env="BRIDGE_HUB_PORT", args=["--serve"]
     )
-    # ZIP 同梱の exe は配布 exe と同一バイト列であること（別ビルド混入をブロック）
+    # fallback ZIP 同梱の installer は配布 installer と同一バイト列であること
     with zipfile.ZipFile(download_zip) as archive:
-        zipped = archive.read("bridge-hub/bridge-hub.exe")
-    if zipped != download_exe.read_bytes():
+        zipped = archive.read("bridge-hub-setup.exe")
+    if zipped != download_setup.read_bytes():
         raise SystemExit(
-            f"{download_zip} 内の bridge-hub.exe が {download_exe} と一致しません。"
+            f"{download_zip} 内の bridge-hub-setup.exe が {download_setup} と一致しません。"
         )
     print(f"bridge-hub 配布物のバージョン確認完了: {cargo_version}", flush=True)
 
@@ -375,18 +375,11 @@ def build_installer(channel: dict) -> None:
         print("makensis が見つからないため、インストーラー作成をスキップします。")
         print("NSIS をインストールしてから再実行してください。")
         return
-    # bridge-hub.exe はインストーラーが %LOCALAPPDATA% へ自己インストールさせる
-    # 同梱物（アプリ・ブラウザ WebGIS 共通の常駐ハブ:8511）。欠けていれば作る
-    if not BRIDGE_EXE.exists():
-        subprocess.run(
-            ["cargo", "build", "--release", "--bin", "bridge-hub"],
-            cwd=SERVER_DIR, check=True,
-        )
+    # bridge-hub runtime/setup は _regenerate_bridge_bundle が web/download へ生成済み
     subprocess.run(
         [
             makensis,
             f"/DBUILD_EXE={TARGET_EXE}",
-            f"/DBUILD_BRIDGE_EXE={BRIDGE_EXE}",
             f"/DSAMPLE_PROJECTS={SAMPLE_PROJECTS}",
             f"/DWEB_DIR={WEB_DIR}",
             f"/DSETUP_OUT={channel['installer_name']}",
@@ -468,9 +461,9 @@ def build_release() -> None:
                 if web_file.is_file():
                     archive.write(web_file, arcname=(Path("web") / web_file.relative_to(web_dir)).as_posix())
         # AI ブリッジハブは常駐の bridge-hub.exe（server/src/bin/bridge-hub.rs）
-        # 1本に集約済み（:8511・アプリ内蔵なし）。ブラウザ WebGIS 向け配布
-        # bridge-hub.zip は web/download/ 経由（tools/build_bridge_zip.py）。
-        # インストーラー側は bridge-hub.exe を同梱し --install で常駐登録する
+        # 1本に集約済み（:8511・アプリ内蔵なし）。ブラウザ WebGIS 向け配布は
+        # web/download/ の bridge-hub-setup.exe / .zip（tools/build_bridge_zip.py）。
+        # インストーラー側は setup をサイレント実行して常駐登録する
     print(f"ZIP を作成しました: {download_zip}")
 
     print("ZIP 内 EXE のバージョンを確認します...")

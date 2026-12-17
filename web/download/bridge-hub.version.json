@@ -1,1 +1,6 @@
-{"version": "7.3.2"}
+{
+  "version": "7.3.2",
+  "runtime": "bridge-hub.exe",
+  "setup": "bridge-hub-setup.exe",
+  "setupZip": "bridge-hub-setup.zip"
+}

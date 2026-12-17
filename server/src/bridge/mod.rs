@@ -55,6 +55,8 @@ pub struct BridgeState {
     serialize: Mutex<()>,
     // 最後に使われたプロバイダ（/health の active 表示用）
     active: StdMutex<Option<String>>,
+    // --shutdown からの /shutdown POST で graceful shutdown を起こす通知
+    shutdown_notify: Arc<tokio::sync::Notify>,
 }
 
 impl BridgeState {
@@ -68,6 +70,7 @@ impl BridgeState {
             setup: setup::SetupJobs::default(),
             serialize: Mutex::new(()),
             active: StdMutex::new(None),
+            shutdown_notify: Arc::new(tokio::sync::Notify::new()),
         }
     }
 
@@ -152,6 +155,28 @@ async fn health(State(state): State<Arc<BridgeState>>) -> impl IntoResponse {
         "model": Value::Null,
         "sessions": state.copilot.session_count(),
     }))
+}
+
+
+// ハブ自身を停止する管理経路。ブラウザからのクロスサイト POST を踏み台に
+// されないよう Origin 付き要求は拒否し、ローカルツール/インストーラーからの
+// 素の POST だけを受け付ける。応答を返してから通知し、POST 自体を正常終了できるようにする
+async fn shutdown_requested(
+    State(state): State<Arc<BridgeState>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    if headers.contains_key(axum::http::header::ORIGIN) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "browser-originated shutdown is not allowed" })),
+        );
+    }
+    let notify = state.shutdown_notify.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+        notify.notify_waiters();
+    });
+    (StatusCode::OK, Json(json!({ "ok": true })))
 }
 
 // ブラウザで開けるハブ状態確認ページ（GET /）。表示側 JS が /health・/setup を
@@ -506,6 +531,7 @@ fn router(state: Arc<BridgeState>) -> Router {
     Router::new()
         .route("/", get(status_page))
         .route("/health", get(health))
+        .route("/shutdown", post(shutdown_requested))
         .route("/models", get(models))
         .route("/agent", post(agent))
         .route("/setup", get(setup_status).post(setup_run))
@@ -531,8 +557,12 @@ pub async fn serve(state: Arc<BridgeState>, listener: tokio::net::TcpListener) {
     tokio::spawn(async move {
         warmup_state.antigravity.warmup().await;
     });
+    let shutdown_state = state.clone();
     let app = router(state);
-    if let Err(e) = axum::serve(listener, app).await {
+    let server = axum::serve(listener, app).with_graceful_shutdown(async move {
+        shutdown_state.shutdown_notify.notified().await;
+    });
+    if let Err(e) = server.await {
         eprintln!("bridge-hub: サーバーが終了しました: {e}");
     }
 }

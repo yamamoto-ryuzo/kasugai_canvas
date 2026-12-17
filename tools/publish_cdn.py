@@ -153,8 +153,8 @@ def _sync_projects(stage):
 def sync_channel(cdn_dir, channel):
     """web/ を指定ステージへ直接同期する。"""
     stage = os.path.join(cdn_dir, channel)
-    # ブリッジハブ配布 ZIP を生成して web/download/ に入れておく
-    # (CDN 配信版の AI 設定から単品ダウンロードできるようにするため)
+    # ブリッジハブ配布物（runtime + 1クリックインストーラー）を生成して
+    # web/download/ に入れておく（CDN では runtime 単体は除外し setup のみ配信）
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import build_bridge_zip
     build_bridge_zip.build()
@@ -166,6 +166,21 @@ def sync_channel(cdn_dir, channel):
     # admin/ も配信する(CDN では /api が無いため閲覧・JSON生成専用の
     # 管理画面として動き、保存系ボタンはページ側で自動的に無効化される)
     _replace_dir(WEB_DIR, stage, exclude=('vendor', 'projects', 'verify'))
+    # CDN へは署名なし runtime 単体 exe を公開しない。ユーザー導線は
+    # bridge-hub-setup.exe / .zip に一本化し、アプリ同梱・更新用 runtime は
+    # ローカル配布物だけに置く（ダウンロード誤検知とドメイン評価低下を避ける）
+    download_dir = os.path.join(stage, 'download')
+    for name in ('bridge-hub.exe', 'bridge-hub.zip'):
+        path = os.path.join(download_dir, name)
+        if os.path.isfile(path):
+            os.remove(path)
+    meta_path = os.path.join(download_dir, 'bridge-hub.version.json')
+    meta = _read_version_json(meta_path)
+    if meta:
+        meta.pop('runtime', None)
+        with open(meta_path, 'w', encoding='utf-8', newline='') as f:
+            json.dump(meta, f, ensure_ascii=False, indent=2)
+            f.write('\n')
     _sync_projects(stage)
     version = _cargo_version()
     _write_version_json(stage, {

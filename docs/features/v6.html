@@ -123,7 +123,7 @@ flowchart TB
 
   AGENTS["外部エージェント<br/>GitHub Copilot / Devin(acp) / Antigravity / ACP対応CLI<br/>要各CLI・本人認証"] ==>|"AI が地図を制御<br/>（reply/actions を返す）"| BRIDGE["AIブリッジハブ bridge-hub.exe<br/>アプリ・WebGIS 共通 =8511<br/>チャット ─POST /agent {provider,...}→<br/>選択中プロバイダのみ内部起動"]
   APP ---|"起動時に未起動なら自動起動（内蔵なし）"| BRIDGE
-  CDN -.->|"download/bridge-hub.exe(.zip) を配信"| BRIDGE
+  CDN -.->|"download/bridge-hub-setup.exe(.zip) を配信"| BRIDGE
   BRIDGE -.->|"同一PCなら /health 検出（:8511）で接続"| WEB
   AIAPI["AI API（内蔵AI）<br/>Gemini / OpenAI互換<br/>BYOキー or /api/gemini キー隠蔽プロキシ<br/>（workers・Cloud Run・ローカル）"] ==>|"AI が地図を制御<br/>（function calling）"| WEB
 
@@ -190,7 +190,7 @@ flowchart TB
           <td>同左</td>
         </tr>
       </table>
-      <p><small>静的ホストへ <code>.kasc</code>+<code>canvas_data/</code> だけを置く通常の WebGIS 配信では、エンジンは常に CDN（kasugai-canvas-web）から読み込まれます。機能面ではローカルアプリだけがフル機能（QGIS連携・ファイル保存・rclone・ブリッジハブの自動起動）を持ちます。AI の接続系統とブリッジハブの構成（<code>:8511</code> に一本化・<code>bridge-hub.zip</code>）は「<a href="../index.html#ai-2keito">3. AI — API 直通とブリッジ経由</a>」にまとめています。CDN 経由はブラウザ閲覧中心です。なおローカルアプリも vendored 地理院地図（gsimaps vendor・約75MB）は同梱せず、<code>/vendor/*</code> のミスを Service Worker が上流オリジナル（<code>vendor.json</code> のピン先 CDN）へ中継して同一オリジン供給します。さらに描画ライブラリ（CesiumJS・Leaflet・MapLibre・OpenLayers・DuckDB-WASM 等）は jsdelivr/unpkg から読み込むため、配布形態に関わらずブラウザ実行は常にオンライン前提です（試験的エンジン Navara も Worker の同一オリジン要件のため <code>vendor/navara/</code> パス経由だが、実体の供給は同じく SW 中継）。公開デモはいずれもこの WebGIS の実例で、Cloudflare Pages/Workers・Cloud Run 版は <code>web/</code> を自前配信し認証・<code>/api/*</code> を付加した構成です（基本の配布経路は CDN + 配布 ZIP の2系統）。データの配信元は静的ホストのほか、QGIS 側の geo_webview 内蔵サーバー（127.0.0.1:8089 /export-data/）からも読めます（自分の PC 上のみ有効）。詳細は <a href="https://yamamoto-ryuzo.github.io/kasugai-canvas-web/guide/" target="_blank" rel="noopener noreferrer">kasugai-canvas-web ガイド</a> を参照してください。</small></p>
+      <p><small>静的ホストへ <code>.kasc</code>+<code>canvas_data/</code> だけを置く通常の WebGIS 配信では、エンジンは常に CDN（kasugai-canvas-web）から読み込まれます。機能面ではローカルアプリだけがフル機能（QGIS連携・ファイル保存・rclone・ブリッジハブの自動起動）を持ちます。AI の接続系統とブリッジハブの構成（<code>:8511</code> に一本化・<code>bridge-hub-setup.zip</code>）は「<a href="../index.html#ai-2keito">3. AI — API 直通とブリッジ経由</a>」にまとめています。CDN 経由はブラウザ閲覧中心です。なおローカルアプリも vendored 地理院地図（gsimaps vendor・約75MB）は同梱せず、<code>/vendor/*</code> のミスを Service Worker が上流オリジナル（<code>vendor.json</code> のピン先 CDN）へ中継して同一オリジン供給します。さらに描画ライブラリ（CesiumJS・Leaflet・MapLibre・OpenLayers・DuckDB-WASM 等）は jsdelivr/unpkg から読み込むため、配布形態に関わらずブラウザ実行は常にオンライン前提です（試験的エンジン Navara も Worker の同一オリジン要件のため <code>vendor/navara/</code> パス経由だが、実体の供給は同じく SW 中継）。公開デモはいずれもこの WebGIS の実例で、Cloudflare Pages/Workers・Cloud Run 版は <code>web/</code> を自前配信し認証・<code>/api/*</code> を付加した構成です（基本の配布経路は CDN + 配布 ZIP の2系統）。データの配信元は静的ホストのほか、QGIS 側の geo_webview 内蔵サーバー（127.0.0.1:8089 /export-data/）からも読めます（自分の PC 上のみ有効）。詳細は <a href="https://yamamoto-ryuzo.github.io/kasugai-canvas-web/guide/" target="_blank" rel="noopener noreferrer">kasugai-canvas-web ガイド</a> を参照してください。</small></p>
 
       <section class="card">
         <h2>📚 関連ドキュメント</h2>

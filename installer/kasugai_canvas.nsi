@@ -3,9 +3,6 @@
 !ifndef BUILD_EXE
   !define BUILD_EXE "..\server\target\release\kasugai_canvas.exe"
 !endif
-!ifndef BUILD_BRIDGE_EXE
-  !define BUILD_BRIDGE_EXE "..\server\target\release\bridge-hub.exe"
-!endif
 !ifndef SAMPLE_PROJECTS
   !define SAMPLE_PROJECTS "..\web\projects"
 !endif
@@ -58,20 +55,13 @@ VIAddVersionKey "LegalCopyright" "Copyright ${U+00A9} ${U+5C71}${U+672C}${U+7ADC
 Function .onInit
   ; 既存の本体プロセスは停止する（8510・旧版の内蔵ハブ8511も道連れ解放）。
   ; 常駐の bridge-hub.exe は共有コンポーネントのためここでは殺さず、
-  ; 後段の --install 自己インストールが旧ハブを停止して差し替える
+  ; 後段の bridge-hub-setup.exe /S が必要時に停止・差し替える
   ExecWait '"$SYSDIR\taskkill.exe" /IM "${APP_EXE}" /T /F'
 FunctionEnd
 
 Section "Install"
   SetOutPath "$INSTDIR"
   File "${BUILD_EXE}"
-  File "${BUILD_BRIDGE_EXE}"
-  ; AI ブリッジハブ（アプリ・ブラウザ WebGIS 共通の常駐1本・:8511）を
-  ; 自己インストール: %LOCALAPPDATA%\kasugai\bridge-hub へ配置 +
-  ; ログイン時自動起動登録 + 8511 で起動。既存ハブは自己インストール側が
-  ; 停止して差し替える。--no-cli-setup で CLI 導入は省く（利用時に /setup で遅延導入）。
-  ; ハブは共有インフラのためアンインストールでは削除しない
-  ExecWait '"$INSTDIR\bridge-hub.exe" --install --no-cli-setup'
 
   SetOutPath "$INSTDIR\web"
   ; vendor/ (vendored gsimaps) is served from the CDN and must not be bundled.
@@ -79,6 +69,21 @@ Section "Install"
   ; verify/results/ is verification evidence (screenshots/JSON, >100MB) —
   ; not needed at runtime and exceeds the GitHub file limit, so excluded.
   File /r /x "vendor" /x "results" "${WEB_DIR}\*"
+
+  ; AI ブリッジハブ（アプリ・ブラウザ WebGIS 共通の常駐1本・:8511）は
+  ; web/download に同梱した専用インストーラーへ委譲する。runtime 本体は
+  ; 自己インストールしない。/S 指定でも setup 側がファイル配置・Startup
+  ; ショートカット・kasugai-bridge: 登録・初回起動まで行う
+  IfFileExists "$INSTDIR\web\download\bridge-hub-setup.exe" 0 hub_setup_missing
+    DetailPrint "Installing KASUGAI Canvas Bridge Hub..."
+    ExecWait '"$INSTDIR\web\download\bridge-hub-setup.exe" /S' $0
+    IntCmp $0 0 hub_setup_done hub_setup_error hub_setup_error
+  hub_setup_missing:
+    DetailPrint "bridge-hub-setup.exe is missing; bridge hub installation was skipped."
+    Goto hub_setup_done
+  hub_setup_error:
+    DetailPrint "bridge-hub-setup.exe failed; bridge hub installation was skipped."
+  hub_setup_done:
 
   SetOutPath "$INSTDIR\projects"
   ; /x "default" は相対パスではなく項目名にマッチするため、

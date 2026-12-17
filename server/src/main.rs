@@ -5474,7 +5474,7 @@ fn resolve_dir(
 // ---- AI ブリッジハブ ----
 // ハブは常駐の bridge-hub.exe（127.0.0.1:8511）に一本化し、アプリは内蔵しない。
 // アプリ起動時に 8511 のハブ未応答なら、インストール済みの bridge-hub.exe を
-// 自動起動する（未インストールならフロントの自己インストール導線が案内する）
+// 自動起動する（未インストールならフロントのインストーラー導線が案内する）
 const BRIDGE_HUB_PORT: u16 = 8511;
 // 旧常駐ハブ・旧ブリッジの掃除対象ポート。8511 への一本化で 8512/8513 の
 // ブリッジは全て旧版なので、占有者がブリッジなら停止して新版へ移行させる
@@ -5622,6 +5622,19 @@ async fn kill_bridge_on_port(port: u16, ancestor_pid: Option<u32>, kill_hub: boo
     true
 }
 
+// 新形式ハブへ graceful shutdown を要求する。/shutdown は Origin 無しの
+// ローカル要求だけを受け付ける。旧 self-install 版には同経路が無いため、
+// false の場合は呼び出し側が従来の強制終了フォールバックを使う
+async fn request_bridge_shutdown(port: u16) -> bool {
+    reqwest::Client::new()
+        .post(format!("http://127.0.0.1:{port}/shutdown"))
+        .timeout(std::time::Duration::from_secs(2))
+        .send()
+        .await
+        .map(|r| r.status().is_success())
+        .unwrap_or(false)
+}
+
 // ハブの /health を取得する。応答しない・JSON でない場合は None
 async fn hub_health(port: u16) -> Option<serde_json::Value> {
     let r = reqwest::Client::new()
@@ -5636,7 +5649,7 @@ async fn hub_health(port: u16) -> Option<serde_json::Value> {
 // 8511 のハブが応答しなければ、インストール済みの bridge-hub.exe を起動する。
 // ハブはアプリ・ブラウザ WebGIS 共通の常駐プロセスに一本化したため、アプリは
 // 内蔵せず「インストール済みなら起動しておく」だけを担う（未インストールなら
-// フロントの自己インストール導線が案内する）。占有者がハブ以外なら警告のみ
+// フロントのインストーラー導線が案内する）。占有者がハブ以外なら警告のみ
 //
 // 応答するハブの version がアプリより古い（または version フィールド自体が
 // 無い＝6.5.5 より前）場合は旧版とみなし、同梱の web/download/bridge-hub.exe
@@ -5714,7 +5727,7 @@ fn launch_installed_hub(_hub_port: u16) {}
 // 既存ファイルの読み取り専用属性を外す。
 // ZIP 経由で展開・配置された exe に R 属性が残ると上書きが ACCESS_DENIED
 // （os error 5）で永久に失敗するため、コピー前後に外す（bridge-hub.rs の
-// 自己インストールと同じ対策）
+// installer と同じ対策）
 #[cfg(windows)]
 fn clear_readonly(path: &std::path::Path) {
     if let Ok(meta) = std::fs::metadata(path) {
@@ -5808,18 +5821,23 @@ async fn update_installed_hub(hub_port: u16, ancestor_pid: Option<u32>, bundle: 
         }
     }
     eprintln!("bridge-hub: 旧版ハブ (version {old_version}) を検出 — 同梱の bridge-hub.exe で更新します");
-    // 占有者がハブと確認できた場合のみ kill する（無関係プロセスの巻き添え防止）
-    if !kill_bridge_on_port(hub_port, ancestor_pid, true).await {
-        // netstat が LISTENING 行の占有 PID を返さない環境向けフォールバック:
-        // /health が hub:true を返した時点で応答者は本製品のハブと確定している
-        // ため、bridge-hub.exe のイメージ名一致 kill に切り替える
-        // （bridge-hub.rs の kill_all_hub_processes と同じ安全根拠）
-        for pid in hub_process_pids_by_name() {
-            eprintln!("bridge-hub: ポート占有 PID を特定できないためイメージ名で旧ハブ (pid {pid}) を停止します");
-            kill_process_forced(pid, ancestor_pid).await;
+    // 新形式ハブは /shutdown で止める。旧 self-install 版には同経路が無いため、
+    // graceful shutdown が通らなかった場合だけ従来の kill をフォールバックに使う
+    if request_bridge_shutdown(hub_port).await {
+        tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+    } else {
+        // 占有者がハブと確認できた場合のみ kill する（無関係プロセスの巻き添え防止）
+        if !kill_bridge_on_port(hub_port, ancestor_pid, true).await {
+            // netstat が LISTENING 行の占有 PID を返さない環境向けフォールバック:
+            // /health が hub:true を返した時点で応答者は本製品のハブと確定している
+            // ため、bridge-hub.exe のイメージ名一致 kill に切り替える
+            for pid in hub_process_pids_by_name() {
+                eprintln!("bridge-hub: ポート占有 PID を特定できないためイメージ名で旧ハブ (pid {pid}) を停止します");
+                kill_process_forced(pid, ancestor_pid).await;
+            }
         }
+        tokio::time::sleep(std::time::Duration::from_millis(800)).await;
     }
-    tokio::time::sleep(std::time::Duration::from_millis(800)).await;
     // 実行中でロックが残る場合に備えてリトライしつつ上書きする
     clear_readonly(&installed);
     let mut copied = false;
