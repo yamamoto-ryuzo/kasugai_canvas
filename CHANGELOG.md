@@ -4,6 +4,12 @@
 
 形式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に準拠し、バージョン番号は [Semantic Versioning](https://semver.org/lang/ja/) を使用します。
 
+## [7.3.3] - 2026-12-18
+
+- **bridge-hub の導入を署名なしでも使える1クリックインストーラーへ変更** — runtime から自己コピー・自動起動登録・他プロセス停止を撤廃し、NSIS 製 `bridge-hub-setup.exe` が `%LOCALAPPDATA%` への配置・Startup ショートカット・`kasugai-bridge:` プロトコル登録・初回起動を担当。AI 設定画面は setup のダウンロード導線と `/health` ポーリングによる自動接続確認へ更新
+- **bridge-hub の停止・更新経路を安全化** — `POST /shutdown` と `bridge-hub.exe --shutdown` を追加し、アプリ側のハブ更新は graceful shutdown を優先。CDN では runtime 単体 exe を配布せず `bridge-hub-setup.exe` / `bridge-hub-setup.zip` に一本化
+- **bridge-hub 回帰検証を拡充** — 旧ハブ判定・ダウンロード導線・インストール後の自動接続確認・実ハブ smoke・実インストーラー配置/登録/削除確認を `tools/hub-test` で検証
+
 ## [7.3.2] - 2026-12-12
 
 - **`?panel=collapsed` 起動オプションを追加・拡張** — QGIS geo_webview の Open Canvas Main View 埋め込み向けに、レイヤパネルとベースマップコントロールを起動時から最小化する。全エンジン共通で `panel=minimized` / `panel=minimised` も同義として扱う
