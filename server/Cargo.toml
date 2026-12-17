@@ -24,7 +24,7 @@ zip = { version = "9.1.2", default-features = false, features = ["deflate"] }
 # bridge-hub.exe のスクリプトレス化用（プロセス停止・コンソール接続・MessageBox）
 [target.'cfg(windows)'.dependencies]
 sysinfo = "0.40.1"
-windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Console", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [build-dependencies]
 winres = "0.1.12"

@@ -247,7 +247,7 @@ fn provider_status(provider: &str) -> Value {
     let cli_path = detect(provider);
     let methods = provider_methods(provider);
     let note = match provider {
-        "copilot" => "認証: gh CLI ログイン済みなら自動（login --with-token で資格登録）。未導入なら `copilot` を一度起動して /login",
+        "copilot" => "認証: gh CLI ログイン済みなら自動（login --with-token で資格登録）。未ログインなら「CLI ログイン」でブラウザ OAuth",
         "devin" => "認証: 初回接続時のブラウザ PKCE ログイン、または DEVIN_API_KEY(cog_...) を設定",
         "antigravity" => "自動インストール非対応。Antigravity(IDE) を導入し agy で Google ログイン",
         "duckdb" => "/vector サービスのバックエンド（ベクトル→GeoJSON 変換）。未導入でもハブ自体は動作",
@@ -329,7 +329,7 @@ async fn run_capture(
 
 fn done_result(provider: &str, path: &str, method: &str) -> Value {
     let next = match provider {
-        "copilot" => "あと1ステップ: gh CLI ログイン済みなら自動で資格登録されます。未導入なら `copilot` を一度起動して /login してください",
+        "copilot" => "あと1ステップ: gh CLI ログイン済みなら自動で資格登録されます。未ログインなら設定画面の「CLI ログイン」でブラウザ OAuth を完了してください",
         "devin" => "認証: 初回接続時にブラウザ PKCE ログインが開きます(DEVIN_API_KEY=cog_... でも可)",
         "duckdb" => "GET /vector/status で利用準備を確認できます",
         _ => "設定画面でプロバイダを選び直してください",
@@ -876,19 +876,21 @@ pub async fn cli_main(target: &str) -> std::process::ExitCode {
 }
 
 // 対話ログイン用に CLI を別コンソールで起動する。
-// copilot は TUI 内で /login（デバイスフロー・コンソールに URL/コードが出る）、
-// devin は `devin login`（CLI がブラウザ PKCE を開く）。
-// 非表示起動のハブ（wscript/アプリ内蔵）からのウィンドウ生成は
-// PowerShell Start-Process（ShellExecute 相当）が最も確実
-// （.cmd/exe を既定動作で開くと新規コンソールウィンドウになる）。
+// copilot は `copilot login --web-flow`（ブラウザ OAuth）、
+// devin は `devin auth login`（ブラウザ PKCE）を使う。
+// 非表示起動のハブから PowerShell Start-Process で .cmd を開く方式は
+// 親の非表示コンソールへ吸収されてウィンドウが出ないことがあるため、
+// ShellExecuteExW で cmd.exe /k を通常表示する（エクスプローラーから開く場合と同じ
+// shell 起動経路で、stdio を null へ潰さず対話入力できるコンソールを作る）。
 // antigravity は IDE の GUI ログインのため対象外（呼び出し側で弾く）
-// 二重起動防止: 自分が起動したログインコンソールの PID を記録し、
-// 生存している間は新規起動しない（copilot は複数 TUI が競合するため）
+// 二重起動防止: 自分が起動したログインコンソールの PID をプロバイダ別に記録し、
+// 同じプロバイダのコンソールが生存している間は新規起動しない
 #[cfg(windows)]
-static LOGIN_PIDS: std::sync::OnceLock<std::sync::Mutex<Vec<u32>>> = std::sync::OnceLock::new();
+static LOGIN_PIDS: std::sync::OnceLock<std::sync::Mutex<Vec<(String, u32)>>> =
+    std::sync::OnceLock::new();
 
 #[cfg(windows)]
-fn login_pids() -> &'static std::sync::Mutex<Vec<u32>> {
+fn login_pids() -> &'static std::sync::Mutex<Vec<(String, u32)>> {
     LOGIN_PIDS.get_or_init(|| std::sync::Mutex::new(Vec::new()))
 }
 
@@ -901,35 +903,68 @@ fn pid_alive(pid: u32) -> bool {
         .unwrap_or(false)
 }
 
+fn login_commandline(provider: &str, path: &str) -> String {
+    // cmd /k へ渡すコマンドライン。パス空白対策に実行ファイルだけを引用し、
+    // CLI ごとのログインサブコマンドまでコンソールへ残す（途中失敗も画面で読める）
+    match provider {
+        "devin" => format!("\"{path}\" auth login"),
+        "copilot" => format!("\"{path}\" login --web-flow"),
+        _ => format!("\"{path}\""),
+    }
+}
+
+#[cfg(windows)]
+fn wide_null(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+#[cfg(windows)]
+fn shell_execute_login_console(commandline: &str) -> Result<u32, String> {
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::GetProcessId;
+    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let file = wide_null("cmd.exe");
+    let parameters = wide_null(&format!("/k {commandline}"));
+    let mut info = SHELLEXECUTEINFOW::default();
+    info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+    info.fMask = SEE_MASK_NOCLOSEPROCESS;
+    info.lpFile = PCWSTR(file.as_ptr());
+    info.lpParameters = PCWSTR(parameters.as_ptr());
+    info.nShow = SW_SHOWNORMAL.0;
+    unsafe {
+        ShellExecuteExW(&mut info).map_err(|e| format!("ログインコンソールの起動に失敗: {e}"))?;
+        if info.hProcess.is_invalid() {
+            return Err("ログインコンソールのプロセスハンドルを取得できません".to_string());
+        }
+        let pid = GetProcessId(info.hProcess);
+        let _ = CloseHandle(info.hProcess);
+        if pid == 0 {
+            return Err("ログインコンソールのプロセスIDを取得できません".to_string());
+        }
+        Ok(pid)
+    }
+}
+
 #[cfg(windows)]
 pub fn spawn_login(provider: &str) -> Result<bool, String> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let path = detect(provider)
         .ok_or_else(|| "CLI が検出できません（先にインストールしてください）".to_string())?;
     {
         let mut pids = login_pids().lock().map_err(|_| "lock".to_string())?;
-        pids.retain(|&p| pid_alive(p));
-        if !pids.is_empty() {
+        pids.retain(|(_, pid)| pid_alive(*pid));
+        if pids.iter().any(|(p, _)| p == provider) {
             return Ok(false);
         }
     }
-    // Start-Process -PassThru で起動したコンソールの PID を取得して記録する
-    let ps = if provider == "devin" {
-        format!("$p = Start-Process -PassThru -FilePath \"{path}\" -ArgumentList \"login\"; $p.Id")
-    } else {
-        format!("$p = Start-Process -PassThru -FilePath \"{path}\"; $p.Id")
-    };
-    let out = std::process::Command::new("powershell")
-        .args(["-NoProfile", "-Command", &ps])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|e| format!("ログインコンソールの起動に失敗: {e}"))?;
-    if let Ok(pid) = String::from_utf8_lossy(&out.stdout).trim().parse::<u32>() {
-        if pid > 0 {
-            login_pids().lock().map(|mut v| v.push(pid)).ok();
-        }
-    }
+    let cmdline = login_commandline(provider, &path);
+    let pid = shell_execute_login_console(&cmdline)?;
+    login_pids()
+        .lock()
+        .map(|mut v| v.push((provider.to_string(), pid)))
+        .ok();
     Ok(true)
 }
 
@@ -937,4 +972,21 @@ pub fn spawn_login(provider: &str) -> Result<bool, String> {
 pub fn spawn_login(_provider: &str) -> Result<bool, String> {
     Err("この OS ではログインコンソールの自動起動に未対応です。ターミナルで手動実行してください"
         .to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::login_commandline;
+
+    #[test]
+    fn login_commandline_uses_current_cli_subcommands() {
+        assert_eq!(
+            login_commandline("devin", r"C:\Tools\Devin CLI\devin.exe"),
+            r#""C:\Tools\Devin CLI\devin.exe" auth login"#
+        );
+        assert_eq!(
+            login_commandline("copilot", r"C:\Users\me\AppData\Roaming\npm\copilot.cmd"),
+            r#""C:\Users\me\AppData\Roaming\npm\copilot.cmd" login --web-flow"#
+        );
+    }
 }
