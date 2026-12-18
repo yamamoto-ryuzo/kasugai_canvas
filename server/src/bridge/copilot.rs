@@ -2,7 +2,7 @@
 //
 // Node 版と違いランタイムを内蔵しない。ユーザーがインストールした
 // `copilot` CLI を `copilot --server --stdio --no-auto-update` で子プロセス起動し、
-// github-copilot-sdk の外部ストリーム接続（Client::from_streams）で JSON-RPC する。
+// copilot-sdk の外部ストリーム接続（Client::from_streams）で JSON-RPC する。
 //
 // 地図操作の実実行はブラウザ側が行うため、ここでは Copilot のツール呼び出しを
 // actions として収集して返すだけ（ハンドラはスタブ結果を返す）。
@@ -11,13 +11,13 @@ use super::common::{
     self, authorized, build_prompt, env_u64, normalize_tool_decls, request_model, request_project,
     ToolDecl,
 };
-use github_copilot_sdk::tool::{try_tool_parameters, ToolHandler};
-use github_copilot_sdk::types::{
+use copilot_sdk::tool::{try_tool_parameters, ToolHandler};
+use copilot_sdk::types::{
     CustomAgentConfig, MessageOptions, SessionEvent, SystemMessageConfig, Tool, ToolInvocation,
     ToolResult,
 };
-use github_copilot_sdk::session::Session;
-use github_copilot_sdk::{Client, Error as SdkError, SessionConfig};
+use copilot_sdk::session::Session;
+use copilot_sdk::{Client, ClientMode, CreateSessionOptions, Error as SdkError};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -281,7 +281,12 @@ impl CopilotBridge {
                     }
                 });
             }
-            let client = match Client::from_streams(stdout, stdin, workdir.clone()) {
+            let client = match Client::from_streams(
+                ClientMode::CodingAgent,
+                stdout,
+                stdin,
+                workdir.clone(),
+            ) {
                 Ok(c) => c,
                 Err(e) => {
                     let _ = child.kill().await;
@@ -534,18 +539,17 @@ async fn create_session_with_fallback(
     model: &str,
 ) -> Result<Session, SdkError> {
     let base = || {
-        let mut cfg = SessionConfig::default()
-            .with_model(model)
-            .with_permission_handler(Arc::new(
-                github_copilot_sdk::handler::ApproveAllHandler,
-            ))
-            .with_working_directory(common::workdir("copilot"));
-        cfg.tools = Some(tool_defs.clone());
         let mut sm = SystemMessageConfig::default();
         sm.mode = Some("append".to_string());
         sm.content = Some(common::SYSTEM_PROMPT.to_string());
-        cfg = cfg.with_system_message(sm);
-        cfg
+        CreateSessionOptions::default()
+            .with_model(model)
+            .with_working_directory(common::workdir("copilot"))
+            .with_permissions(|permissions| {
+                permissions.with_on_request(Arc::new(copilot_sdk::handler::ApproveAllHandler))
+            })
+            .with_tools(|tools| tools.with_definitions(tool_defs.clone()))
+            .with_system_message(sm)
     };
     // 利用可能ならカスタムエージェントでツールを地図操作のみに限定する
     // （ビルトインのファイル/シェルツールをモデルに見せない）。未対応ランタイムでは握りつぶす
@@ -557,8 +561,11 @@ async fn create_session_with_fallback(
         Some("Operates the KASUGAI Canvas map via registered tools".to_string());
     agent_cfg.tools = Some(decls.iter().map(|d| d.name.clone()).collect());
     agent_cfg.prompt = common::SYSTEM_PROMPT.to_string();
-    cfg.custom_agents = Some(vec![agent_cfg]);
-    cfg.agent = Some("kasugai-map".to_string());
+    cfg = cfg.with_agents(|agents| {
+        agents
+            .with_definitions(vec![agent_cfg])
+            .with_selected("kasugai-map")
+    });
     match client.create_session(cfg).await {
         Ok(s) => Ok(s),
         Err(e) => {

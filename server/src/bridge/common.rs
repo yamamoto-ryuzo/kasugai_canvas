@@ -905,14 +905,10 @@ mod mcp_tests {
             .await
         });
 
-        let actions = poll_mcp_browser_actions(
-            &shared,
-            "project-a",
-            &session_id,
-            Duration::from_secs(1),
-        )
-        .await
-        .unwrap();
+        let actions =
+            poll_mcp_browser_actions(&shared, "project-a", &session_id, Duration::from_secs(1))
+                .await
+                .unwrap();
         assert_eq!(actions.len(), 1);
         assert_eq!(actions[0]["name"], "getCamera");
 
@@ -963,14 +959,10 @@ mod mcp_tests {
             )
             .await
         });
-        let actions = poll_mcp_browser_actions(
-            &shared,
-            "project-a",
-            &session_id,
-            Duration::from_secs(1),
-        )
-        .await
-        .unwrap();
+        let actions =
+            poll_mcp_browser_actions(&shared, "project-a", &session_id, Duration::from_secs(1))
+                .await
+                .unwrap();
         assert_eq!(actions.len(), 1);
         assert!(unregister_mcp_browser(&shared, "project-a", &session_id));
 

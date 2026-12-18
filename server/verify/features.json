@@ -1,7 +1,7 @@
 {
  "component": "server",
  "component_type": "rust_app",
- "version": "7.3.3",
+ "version": "7.3.5",
  "driver": {
   "type": "http",
   "detect": "GET http://127.0.0.1:8510/health -> {status:ok,name:kasugai_canvas} / 8511も同様",
@@ -1145,9 +1145,9 @@
     "standalone": "cargo test --locked",
     "integrated": "管理→AI→データソースで共有ON → MCP tools/list → tools/call getCamera"
    },
-   "last_result": "fail",
-   "last_verified": "2026-12-18T19:02:55+09:00",
-   "note": "cargo test --locked 27件・cargo check --locked pass。Rust route回帰で未信頼Origin拒否、tools/call実結果往復、共有OFF/期限切れ時にlegacy宣言へfallbackしないこと、および内部 /mcp provider経路維持を確認。現行web/・:8510 app・:8520 static・GitHub Pages Origin fixtureも公式 @modelcontextprotocol/sdk 1.32.3 でE2E pass。一方、公開stable/unstableはversion 7.3.4で共有toggle未同梱。CDN同期未完了"
+   "last_result": "pass",
+   "last_verified": "2026-12-18T20:37:02+09:00",
+   "note": "cargo test --locked 27件・cargo check --locked pass。Rust route回帰で未信頼Origin拒否、tools/call実結果往復、共有OFF/期限切れ時にlegacy宣言へfallbackしないこと、および内部 /mcp provider経路維持を確認。app E2Eは76 tools、公開stable/unstable v7.3.5は各69 tools。公式 @modelcontextprotocol/sdk 1.32.3 の tools/list/getCamera で実ブラウザ結果を確認し、共有OFF後0 tools、pageerror 0"
   },
   {
    "id": "hub.vector_status",

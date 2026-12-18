@@ -4,6 +4,18 @@
 
 形式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に準拠し、バージョン番号は [Semantic Versioning](https://semver.org/lang/ja/) を使用します。
 
+## [7.3.6] - 2026-12-18
+
+- **Copilot CLI protocol v4 対応** — deprecated な `github-copilot-sdk` 1.28 から `copilot-sdk` 2.10 へ移行し、現行 Copilot CLI との handshake version mismatch を修正。`ClientMode::CodingAgent` の外部ストリーム接続と v2 SDK の session options 形式へ更新
+
+## [7.3.5] - 2026-12-18
+
+- **外部MCPクライアントから Canvas を直接操作** — 明示共有したブラウザーの `activeChatTools` を bridge-hub に登録し、`tools/call` を `executeChatTool` で実行して結果を返す。共有解除/期限切れ時のツール非公開、Origin制限、待機呼び出しキャンセルを追加
+
+## [7.3.4] - 2026-12-18
+
+- **AI設定のCLIログインコンソールが開かない問題を修正** — Copilot は現行CLIの `copilot login --web-flow`、Devin は `devin auth login` を使用。非表示ハブからでも確実に見えるよう ShellExecuteExW 経由の `cmd.exe /k` 通常表示へ変更し、二重起動防止をプロバイダ別に管理
+
 ## [7.3.3] - 2026-12-18
 
 - **bridge-hub の導入を署名なしでも使える1クリックインストーラーへ変更** — runtime から自己コピー・自動起動登録・他プロセス停止を撤廃し、NSIS 製 `bridge-hub-setup.exe` が `%LOCALAPPDATA%` への配置・Startup ショートカット・`kasugai-bridge:` プロトコル登録・初回起動を担当。AI 設定画面は setup のダウンロード導線と `/health` ポーリングによる自動接続確認へ更新

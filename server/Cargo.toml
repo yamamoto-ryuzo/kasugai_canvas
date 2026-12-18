@@ -1,6 +1,6 @@
 [package]
 name = "kasugai_canvas"
-version = "7.3.3"
+version = "7.3.6"
 edition = "2021"
 license = "MIT"
 description = "KASUGAI Canvas CesiumJS and Three.js viewer"
@@ -10,7 +10,7 @@ async-trait = "0.1"
 axum = "0.8"
 # AIブリッジ(Copilot)は外部 copilot CLI を子プロセス起動して stdio 接続する
 # 外部ストリーム専用: default-features = false でランタイムのDL/同梱を行わない
-github-copilot-sdk = { version = "1.0.28", default-features = false }
+copilot-sdk = { version = "=2.0.10", default-features = false }
 opener = "0.7.2"
 reqwest = { version = "0.12", features = ["json", "rustls-tls", "stream"] }
 serde = { version = "1", features = ["derive"] }

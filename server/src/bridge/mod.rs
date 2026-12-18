@@ -505,7 +505,11 @@ async fn mcp(
     } else {
         common::handle_mcp_rpc(&state.mcp, &project, &msg).await
     };
-    json_response(reply.status, reply.session_id, reply.body.unwrap_or(Value::Null))
+    json_response(
+        reply.status,
+        reply.session_id,
+        reply.body.unwrap_or(Value::Null),
+    )
 }
 
 async fn mcp_root(
@@ -643,13 +647,7 @@ async fn mcp_browser_result(
         "ok": body.get("ok").and_then(Value::as_bool).unwrap_or(false),
         "result": body.get("result").cloned().unwrap_or(Value::Null),
     });
-    match common::submit_mcp_browser_result(
-        &state.mcp,
-        project,
-        session_id,
-        action_id,
-        result,
-    ) {
+    match common::submit_mcp_browser_result(&state.mcp, project, session_id, action_id, result) {
         Ok(()) => (StatusCode::OK, Json(json!({ "ok": true }))),
         Err(error) => (
             StatusCode::NOT_FOUND,
@@ -685,7 +683,10 @@ fn router(state: Arc<BridgeState>) -> Router {
         .route("/setup", get(setup_status).post(setup_run))
         .route("/setup/job/{id}", get(setup_job))
         .route("/mcp", post(mcp_root).delete(mcp_root_delete))
-        .route("/mcp/{project}", post(mcp_project).delete(mcp_project_delete))
+        .route(
+            "/mcp/{project}",
+            post(mcp_project).delete(mcp_project_delete),
+        )
         .route(
             "/mcp/browser/register",
             post(mcp_browser_register).delete(mcp_browser_unregister),
@@ -807,9 +808,7 @@ mod mcp_browser_route_tests {
         let (status, actions) = request_json(
             app.clone(),
             "GET",
-            &format!(
-                "/mcp/browser/actions?project=project-a&sessionId={session_id}&wait=1"
-            ),
+            &format!("/mcp/browser/actions?project=project-a&sessionId={session_id}&wait=1"),
             Some("https://yamamoto-ryuzo.github.io"),
             json!({}),
         )
@@ -879,7 +878,9 @@ mod mcp_browser_route_tests {
 
     #[tokio::test]
     async fn browser_mcp_bridge_round_trips_over_local_http() {
-        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
         let address = listener.local_addr().unwrap();
         let app = router(Arc::new(BridgeState::new(address.port())));
         let server = tokio::spawn(async move {
