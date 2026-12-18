@@ -88,7 +88,7 @@
     {
       "name": "createAutoExposureStage → 依然 非PostProcessStage 内部型(基盤欠如継続)",
       "pass": true,
-      "extra": "{\"ctor\":\"PZ\",\"isPPS\":false,\"isComposite\":false,\"hasEnabled\":true,\"minLum\":true}"
+      "extra": "{\"ctor\":\"Q_\",\"isPPS\":false,\"isComposite\":false,\"hasEnabled\":true,\"minLum\":true}"
     },
     {
       "name": "setEffect('autoexposure') → 安全側 false",

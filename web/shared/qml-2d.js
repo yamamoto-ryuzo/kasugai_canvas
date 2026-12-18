@@ -2621,7 +2621,7 @@ const KASC_PROPS = ["__kasc_fill", "__kasc_fill_opaque", "__kasc_stroke", "__kas
   "__kasc_icon", "__kasc_fillpat", "__kasc_dash", "__kasc_fopa", "__kasc_lopa", "__kasc_copa",
   "__kasc_cr", "__kasc_csw", "__kasc_csc", "__kasc_cicon",
   "__kasc_cmf", "__kasc_cmlo", "__kasc_cmhi",
-  "__kasc_lgrp", "__kasc_lblend", "__kasc_fblend", "__kasc_lggrp", "__kasc_fillx",
+  "__kasc_lgrp", "__kasc_lblend", "__kasc_fblend", "__kasc_lggrp",
   "__kasc_lblur", "__kasc_mgrp", "__kasc_hgrp", "__kasc_lpat", "__kasc_lpatw",
   "__kasc_wf", "__kasc_wlo", "__kasc_whi",
   "__kasc_loff", "__kasc_join", "__kasc_cap", "__kasc_heat", "__kasc_zkey",
@@ -2786,12 +2786,6 @@ export function maplibreApplyQml(geojson, compiled, { metersPerPx = TRIM_PX_TO_M
     if (s.fill && !pureShapeburstFill && !(spec.fillParts?.some(pt => pt.pointPattern?.random) && !spec.fillParts?.some(pt => pt.solid))) {
       feature.properties.__kasc_fill = s.fill;
       feature.properties.__kasc_fill_opaque = cssOpaque(s.fill);
-    }
-    // fill-extrusion-opacity はデータ駆動不可のため、塗り色をアルファ込みで
-    // 別プロパティにも焼く（fill-extrusion-color がこの値を拾う）
-    if (spec.fillParts?.length) {
-      const sld = spec.fillParts.find(pt => pt.solid)?.solid;
-      if (sld) feature.properties.__kasc_fillx = rgbaToCss(sld);
     }
     // FilledLine は corridor ポリゴン生成(decor.filledline 展開)が描画を
     // 担うため、基線の太線 fallback は焼かない(QGIS の帯塗りと二重描画防止)

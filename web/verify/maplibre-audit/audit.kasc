@@ -1,0 +1,4 @@
+title: MapLibre API audit fixture
+base: ベースマップなし | none
+geojson: extrusion-alpha | extrusion.geojson | on | extrude=80
+geojson: extrusion-qml | extrusion-qml.geojson | on | extrude=80 | style=fill-alpha.qml

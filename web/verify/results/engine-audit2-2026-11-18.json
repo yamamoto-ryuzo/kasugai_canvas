@@ -33,7 +33,7 @@
     {
       "name": "terrain url= → CesiumTerrainProvider(非楕円体)",
       "pass": true,
-      "extra": "hp"
+      "extra": "xf"
     },
     {
       "name": "model: エンティティ存在",
@@ -73,7 +73,7 @@
     {
       "name": "3dtiles osm → タイルセット生成(ion トークン依存)",
       "pass": true,
-      "extra": "https://assets.ion.cesium.com/ap-northeast-1/asset_depot/96188/OpenStreetMap/CWT/2026-06-08/tileset.json?v=20"
+      "extra": "https://assets.ion.cesium.com/ap-northeast-1/asset_depot/96188/OpenStreetMap/CWT/2026-10-26/tileset.json?v=21"
     },
     {
       "name": "setEffect('depthview',true) → ステージ追加",

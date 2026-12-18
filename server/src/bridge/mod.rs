@@ -368,8 +368,8 @@ async fn setup_run(
     match action {
         "status" => (StatusCode::OK, Json(setup::status_all())),
         "login" => {
-            // 対話ログイン（copilot の /login・devin のブラウザ PKCE）はハブから
-            // 代理実行できないため、CLI を別コンソールで起動してユーザー自身に
+            // 対話ログイン（copilot のブラウザ OAuth・devin のブラウザ PKCE）は
+            // ハブから代理実行できないため、CLI を別コンソールで起動してユーザー自身に
             // 完了してもらう。完了後はクライアント側で接続を再確認する
             if !setup::SETUP_PROVIDERS.contains(&provider) {
                 return (
@@ -450,9 +450,18 @@ async fn setup_job(
 async fn mcp(
     state: &Arc<BridgeState>,
     project: Option<String>,
+    headers: &HeaderMap,
     body: axum::body::Bytes,
 ) -> axum::response::Response {
+    if headers.contains_key(axum::http::header::ORIGIN) && !trusted_canvas_origin(headers) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "untrusted browser origin" })),
+        )
+            .into_response();
+    }
     state.mcp.hits.fetch_add(1, Ordering::SeqCst);
+    let browser_endpoint = project.is_some();
     let project = project.unwrap_or_else(|| {
         state
             .mcp
@@ -491,23 +500,162 @@ async fn mcp(
             eprintln!("[mcp] {project}: {method}{name}");
         }
     }
-    let reply = common::handle_mcp_rpc(&state.mcp, &project, &msg);
+    let reply = if browser_endpoint {
+        common::handle_browser_mcp_rpc(&state.mcp, &project, &msg).await
+    } else {
+        common::handle_mcp_rpc(&state.mcp, &project, &msg).await
+    };
     json_response(reply.status, reply.session_id, reply.body.unwrap_or(Value::Null))
 }
 
 async fn mcp_root(
     State(state): State<Arc<BridgeState>>,
+    headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> impl IntoResponse {
-    mcp(&state, None, body).await
+    mcp(&state, None, &headers, body).await
 }
 
 async fn mcp_project(
     State(state): State<Arc<BridgeState>>,
     Path(project): Path<String>,
+    headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> impl IntoResponse {
-    mcp(&state, Some(project), body).await
+    mcp(&state, Some(project), &headers, body).await
+}
+
+fn trusted_canvas_origin(headers: &HeaderMap) -> bool {
+    headers
+        .get(axum::http::header::ORIGIN)
+        .and_then(|origin| origin.to_str().ok())
+        .is_some_and(|origin| {
+            matches!(
+                origin,
+                "https://yamamoto-ryuzo.github.io"
+                    | "http://127.0.0.1:8510"
+                    | "http://localhost:8510"
+                    | "http://127.0.0.1:8520"
+                    | "http://localhost:8520"
+            )
+        })
+}
+
+async fn mcp_browser_register(
+    State(state): State<Arc<BridgeState>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> impl IntoResponse {
+    if !trusted_canvas_origin(&headers) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "untrusted browser origin" })),
+        );
+    }
+    let project = body.get("project").and_then(Value::as_str).unwrap_or("");
+    let session_id = body.get("sessionId").and_then(Value::as_str);
+    let tools = body.get("tools").cloned().unwrap_or(Value::Null);
+    match common::register_mcp_browser(&state.mcp, project, session_id, &tools) {
+        Ok(session_id) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "sessionId": session_id })),
+        ),
+        Err(error) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": error })),
+        ),
+    }
+}
+
+async fn mcp_browser_unregister(
+    State(state): State<Arc<BridgeState>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> impl IntoResponse {
+    if !trusted_canvas_origin(&headers) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "untrusted browser origin" })),
+        );
+    }
+    let project = body.get("project").and_then(Value::as_str).unwrap_or("");
+    let session_id = body.get("sessionId").and_then(Value::as_str).unwrap_or("");
+    let removed = common::unregister_mcp_browser(&state.mcp, project, session_id);
+    (
+        if removed {
+            StatusCode::OK
+        } else {
+            StatusCode::NOT_FOUND
+        },
+        Json(json!({ "ok": removed })),
+    )
+}
+
+async fn mcp_browser_actions(
+    State(state): State<Arc<BridgeState>>,
+    headers: HeaderMap,
+    Query(query): Query<std::collections::HashMap<String, String>>,
+) -> impl IntoResponse {
+    if !trusted_canvas_origin(&headers) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "untrusted browser origin" })),
+        );
+    }
+    let project = query.get("project").map(String::as_str).unwrap_or("");
+    let session_id = query.get("sessionId").map(String::as_str).unwrap_or("");
+    let wait = query
+        .get("wait")
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(25)
+        .clamp(1, 30);
+    match common::poll_mcp_browser_actions(
+        &state.mcp,
+        project,
+        session_id,
+        std::time::Duration::from_secs(wait),
+    )
+    .await
+    {
+        Ok(actions) => (StatusCode::OK, Json(json!({ "actions": actions }))),
+        Err(error) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": error, "actions": [] })),
+        ),
+    }
+}
+
+async fn mcp_browser_result(
+    State(state): State<Arc<BridgeState>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> impl IntoResponse {
+    if !trusted_canvas_origin(&headers) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "untrusted browser origin" })),
+        );
+    }
+    let project = body.get("project").and_then(Value::as_str).unwrap_or("");
+    let session_id = body.get("sessionId").and_then(Value::as_str).unwrap_or("");
+    let action_id = body.get("id").and_then(Value::as_str).unwrap_or("");
+    let result = json!({
+        "ok": body.get("ok").and_then(Value::as_bool).unwrap_or(false),
+        "result": body.get("result").cloned().unwrap_or(Value::Null),
+    });
+    match common::submit_mcp_browser_result(
+        &state.mcp,
+        project,
+        session_id,
+        action_id,
+        result,
+    ) {
+        Ok(()) => (StatusCode::OK, Json(json!({ "ok": true }))),
+        Err(error) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": error })),
+        ),
+    }
 }
 
 // hub 用の axum ルーターを構築する
@@ -538,6 +686,12 @@ fn router(state: Arc<BridgeState>) -> Router {
         .route("/setup/job/{id}", get(setup_job))
         .route("/mcp", post(mcp_root).delete(mcp_root_delete))
         .route("/mcp/{project}", post(mcp_project).delete(mcp_project_delete))
+        .route(
+            "/mcp/browser/register",
+            post(mcp_browser_register).delete(mcp_browser_unregister),
+        )
+        .route("/mcp/browser/actions", get(mcp_browser_actions))
+        .route("/mcp/browser/results", post(mcp_browser_result))
         .merge(vector_routes)
         .layer(cors)
         .with_state(state)
@@ -564,5 +718,369 @@ pub async fn serve(state: Arc<BridgeState>, listener: tokio::net::TcpListener) {
     });
     if let Err(e) = server.await {
         eprintln!("bridge-hub: サーバーが終了しました: {e}");
+    }
+}
+
+#[cfg(test)]
+mod mcp_browser_route_tests {
+    use super::*;
+    use axum::body::{to_bytes, Body};
+    use axum::http::Request;
+    use serde_json::json;
+    use tower::ServiceExt;
+
+    async fn request_json(
+        app: Router,
+        method: &str,
+        uri: &str,
+        origin: Option<&str>,
+        body: Value,
+    ) -> (StatusCode, Value) {
+        let mut builder = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("content-type", "application/json");
+        if let Some(origin) = origin {
+            builder = builder.header("origin", origin);
+        }
+        let response = app
+            .oneshot(builder.body(Body::from(body.to_string())).unwrap())
+            .await
+            .unwrap();
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        (status, body)
+    }
+
+    #[tokio::test]
+    async fn local_mcp_endpoint_registers_tools_and_returns_browser_results() {
+        let app = router(Arc::new(BridgeState::new(8511)));
+        let (status, registration) = request_json(
+            app.clone(),
+            "POST",
+            "/mcp/browser/register",
+            Some("https://yamamoto-ryuzo.github.io"),
+            json!({
+                "project": "project-a",
+                "tools": [{
+                    "name": "getCamera",
+                    "description": "Read the current camera",
+                    "parameters": { "type": "OBJECT" }
+                }]
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let session_id = registration["sessionId"].as_str().unwrap().to_string();
+
+        let (status, listed) = request_json(
+            app.clone(),
+            "POST",
+            "/mcp/project-a",
+            None,
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            listed.pointer("/result/tools/0/name"),
+            Some(&json!("getCamera"))
+        );
+
+        let call_app = app.clone();
+        let call = tokio::spawn(async move {
+            request_json(
+                call_app,
+                "POST",
+                "/mcp/project-a",
+                None,
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": { "name": "getCamera", "arguments": {} }
+                }),
+            )
+            .await
+        });
+        let (status, actions) = request_json(
+            app.clone(),
+            "GET",
+            &format!(
+                "/mcp/browser/actions?project=project-a&sessionId={session_id}&wait=1"
+            ),
+            Some("https://yamamoto-ryuzo.github.io"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let action = &actions["actions"][0];
+        assert_eq!(action["name"], "getCamera");
+
+        let (status, _) = request_json(
+            app.clone(),
+            "POST",
+            "/mcp/browser/results",
+            Some("https://yamamoto-ryuzo.github.io"),
+            json!({
+                "project": "project-a",
+                "sessionId": session_id,
+                "id": action["id"],
+                "ok": true,
+                "result": { "camera": { "longitude": 139.7 } }
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+
+        let (status, result) = call.await.unwrap();
+        assert_eq!(status, StatusCode::OK);
+        let text = result
+            .pointer("/result/content/0/text")
+            .and_then(Value::as_str)
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(text).unwrap(),
+            json!({ "camera": { "longitude": 139.7 } })
+        );
+    }
+
+    #[tokio::test]
+    async fn browser_mcp_registration_rejects_untrusted_origins() {
+        let app = router(Arc::new(BridgeState::new(8511)));
+        let (status, _) = request_json(
+            app,
+            "POST",
+            "/mcp/browser/register",
+            Some("https://attacker.example"),
+            json!({
+                "project": "project-a",
+                "tools": [{ "name": "shutdownApp", "parameters": { "type": "OBJECT" } }]
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn browser_mcp_endpoint_rejects_untrusted_origins() {
+        let app = router(Arc::new(BridgeState::new(8511)));
+        let (status, _) = request_json(
+            app,
+            "POST",
+            "/mcp/project-a",
+            Some("https://attacker.example"),
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn browser_mcp_bridge_round_trips_over_local_http() {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let app = router(Arc::new(BridgeState::new(address.port())));
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let client = reqwest::Client::new();
+        let base = format!("http://{address}");
+        let browser_origin = "http://127.0.0.1:8510";
+
+        let registration = client
+            .post(format!("{base}/mcp/browser/register"))
+            .header("origin", browser_origin)
+            .json(&json!({
+                "project": "runtime-project",
+                "tools": [{
+                    "name": "listLayers",
+                    "parameters": { "type": "OBJECT" }
+                }]
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(registration.status(), StatusCode::OK);
+        let session_id = registration.json::<Value>().await.unwrap()["sessionId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let call_client = client.clone();
+        let call_url = format!("{base}/mcp/runtime-project");
+        let call = tokio::spawn(async move {
+            call_client
+                .post(call_url)
+                .json(&json!({
+                    "jsonrpc": "2.0",
+                    "id": 11,
+                    "method": "tools/call",
+                    "params": { "name": "listLayers", "arguments": {} }
+                }))
+                .send()
+                .await
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap()
+        });
+
+        let actions = client
+            .get(format!("{base}/mcp/browser/actions"))
+            .header("origin", browser_origin)
+            .query(&[
+                ("project", "runtime-project"),
+                ("sessionId", session_id.as_str()),
+                ("wait", "2"),
+            ])
+            .send()
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        let action = &actions["actions"][0];
+        assert_eq!(action["name"], "listLayers");
+
+        let result = client
+            .post(format!("{base}/mcp/browser/results"))
+            .header("origin", browser_origin)
+            .json(&json!({
+                "project": "runtime-project",
+                "sessionId": session_id,
+                "id": action["id"],
+                "ok": true,
+                "result": { "layers": [{ "name": "roads" }] }
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(result.status(), StatusCode::OK);
+
+        let response = call.await.unwrap();
+        let text = response
+            .pointer("/result/content/0/text")
+            .and_then(Value::as_str)
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(text).unwrap(),
+            json!({ "layers": [{ "name": "roads" }] })
+        );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn direct_browser_endpoint_hides_legacy_tools_after_sharing_is_disabled() {
+        let state = Arc::new(BridgeState::new(8511));
+        common::prepare_mcp_state(
+            &state.mcp,
+            "project-a",
+            common::normalize_tool_decls(&json!([{
+                "name": "getCamera",
+                "parameters": { "type": "OBJECT" }
+            }])),
+            &json!({}),
+        );
+        if let Ok(mut current) = state.mcp.current_project.lock() {
+            *current = "project-a".to_string();
+        }
+        let app = router(state);
+        let browser_origin = "https://yamamoto-ryuzo.github.io";
+
+        let (status, listed) = request_json(
+            app.clone(),
+            "POST",
+            "/mcp/project-a",
+            None,
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(listed.pointer("/result/tools"), Some(&json!([])));
+
+        let (status, registration) = request_json(
+            app.clone(),
+            "POST",
+            "/mcp/browser/register",
+            Some(browser_origin),
+            json!({
+                "project": "project-a",
+                "tools": [{
+                    "name": "getCamera",
+                    "parameters": { "type": "OBJECT" }
+                }]
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let session_id = registration["sessionId"].as_str().unwrap();
+
+        let (status, listed) = request_json(
+            app.clone(),
+            "POST",
+            "/mcp/project-a",
+            None,
+            json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            listed.pointer("/result/tools/0/name"),
+            Some(&json!("getCamera"))
+        );
+
+        let (status, removed) = request_json(
+            app.clone(),
+            "DELETE",
+            "/mcp/browser/register",
+            Some(browser_origin),
+            json!({ "project": "project-a", "sessionId": session_id }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(removed["ok"], true);
+
+        let (status, listed) = request_json(
+            app.clone(),
+            "POST",
+            "/mcp/project-a",
+            None,
+            json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/list" }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(listed.pointer("/result/tools"), Some(&json!([])));
+
+        let (status, denied) = request_json(
+            app.clone(),
+            "POST",
+            "/mcp/project-a",
+            None,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": { "name": "getCamera", "arguments": {} }
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(denied.pointer("/result/isError"), Some(&json!(true)));
+
+        let (status, internal) = request_json(
+            app,
+            "POST",
+            "/mcp",
+            None,
+            json!({ "jsonrpc": "2.0", "id": 5, "method": "tools/list" }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            internal.pointer("/result/tools/0/name"),
+            Some(&json!("getCamera"))
+        );
     }
 }

@@ -1,7 +1,7 @@
 {
  "component": "server",
  "component_type": "rust_app",
- "version": "6.24.0",
+ "version": "7.3.3",
  "driver": {
   "type": "http",
   "detect": "GET http://127.0.0.1:8510/health -> {status:ok,name:kasugai_canvas} / 8511も同様",
@@ -910,7 +910,7 @@
    "id": "hub.status_page",
    "kind": "api_route",
    "name": "status_page",
-   "source": "server/src/bridge/mod.rs:496-514",
+   "source": "server/src/bridge/mod.rs",
    "signature": "GET /",
    "summary": "ハブ状態ページ(hub_status.html)",
    "needs_runtime": true,
@@ -930,7 +930,7 @@
    "id": "hub.health",
    "kind": "api_route",
    "name": "health",
-   "source": "server/src/bridge/mod.rs:496-514",
+   "source": "server/src/bridge/mod.rs",
    "signature": "GET /health",
    "summary": "稼働・プロバイダ状態応答",
    "needs_runtime": true,
@@ -950,7 +950,7 @@
    "id": "hub.models",
    "kind": "api_route",
    "name": "models",
-   "source": "server/src/bridge/mod.rs:496-514",
+   "source": "server/src/bridge/mod.rs",
    "signature": "GET /models",
    "summary": "利用可能モデル一覧",
    "needs_runtime": true,
@@ -970,7 +970,7 @@
    "id": "hub.agent",
    "kind": "api_route",
    "name": "agent",
-   "source": "server/src/bridge/mod.rs:496-514",
+   "source": "server/src/bridge/mod.rs",
    "signature": "POST /agent",
    "summary": "エージェント実行要求(プロバイダCLIへ中継)",
    "needs_runtime": true,
@@ -990,7 +990,7 @@
    "id": "hub.setup",
    "kind": "api_route",
    "name": "setup",
-   "source": "server/src/bridge/mod.rs:496-514",
+   "source": "server/src/bridge/mod.rs",
    "signature": "GET,POST /setup",
    "summary": "ブリッジセットアップ状態/実行",
    "needs_runtime": true,
@@ -1010,7 +1010,7 @@
    "id": "hub.setup_job",
    "kind": "api_route",
    "name": "setup_job",
-   "source": "server/src/bridge/mod.rs:496-514",
+   "source": "server/src/bridge/mod.rs",
    "signature": "GET /setup/job/{id}",
    "summary": "セットアップジョブ状態",
    "needs_runtime": true,
@@ -1030,7 +1030,7 @@
    "id": "hub.mcp_root",
    "kind": "api_route",
    "name": "mcp_root",
-   "source": "server/src/bridge/mod.rs:496-514",
+   "source": "server/src/bridge/mod.rs",
    "signature": "POST,DELETE /mcp",
    "summary": "MCPルート(セッション)",
    "needs_runtime": true,
@@ -1050,7 +1050,7 @@
    "id": "hub.mcp_project",
    "kind": "api_route",
    "name": "mcp_project",
-   "source": "server/src/bridge/mod.rs:496-514",
+   "source": "server/src/bridge/mod.rs",
    "signature": "POST,DELETE /mcp/{project}",
    "summary": "プロジェクト別MCP(ツールdecls注入)",
    "needs_runtime": true,
@@ -1067,10 +1067,93 @@
    "note": ""
   },
   {
+   "id": "hub.mcp_browser_register",
+   "kind": "api_route",
+   "name": "mcp_browser_register",
+   "source": "server/src/bridge/mod.rs",
+   "signature": "POST,DELETE /mcp/browser/register",
+   "summary": "明示共有された Canvas ブラウザの MCP ツール登録・解除",
+   "needs_runtime": true,
+   "standalone_ok": false,
+   "depends": [
+    "bridge-hub.exe :8511",
+    "信頼済み Canvas Origin"
+   ],
+   "verify": {
+    "standalone": "",
+    "integrated": "cargo test bridge::mcp_browser_route_tests"
+   },
+   "last_result": "pass",
+   "last_verified": "2026-12-18T08:31:06+09:00",
+   "note": "Playwright/Chrome の実ブラウザから :8510・:8520・GitHub Pages Origin simulator で登録/解除を確認。router tests で未許可 Origin 拒否も確認"
+  },
+  {
+   "id": "hub.mcp_browser_actions",
+   "kind": "api_route",
+   "name": "mcp_browser_actions",
+   "source": "server/src/bridge/mod.rs",
+   "signature": "GET /mcp/browser/actions",
+   "summary": "MCP クライアントからのツール要求をブラウザへロングポーリング配送",
+   "needs_runtime": true,
+   "standalone_ok": false,
+   "depends": [
+    "hub.mcp_browser_register"
+   ],
+   "verify": {
+    "standalone": "",
+    "integrated": "cargo test bridge::mcp_browser_route_tests"
+   },
+   "last_result": "pass",
+   "last_verified": "2026-12-18T08:31:06+09:00",
+   "note": "実 bridge-hub と Playwright/Chrome で MCP tools/call が browser action として配送されることを確認"
+  },
+  {
+   "id": "hub.mcp_browser_results",
+   "kind": "api_route",
+   "name": "mcp_browser_result",
+   "source": "server/src/bridge/mod.rs",
+   "signature": "POST /mcp/browser/results",
+   "summary": "ブラウザで実行したツール結果をMCPクライアントへ返送",
+   "needs_runtime": true,
+   "standalone_ok": false,
+   "depends": [
+    "hub.mcp_browser_actions"
+   ],
+   "verify": {
+    "standalone": "",
+    "integrated": "cargo test bridge::mcp_browser_route_tests"
+   },
+   "last_result": "pass",
+   "last_verified": "2026-12-18T08:31:06+09:00",
+   "note": "実ブラウザの executeChatTool 結果が実 bridge-hub 経由で MCP tools/call 応答に返ることを確認"
+  },
+  {
+   "id": "hub.mcp_browser_control",
+   "kind": "ai_integration",
+   "name": "MCP direct Canvas control",
+   "source": "web/shared/ai-chat.js; server/src/bridge/common.rs; server/src/bridge/mod.rs",
+   "signature": "MCP tools/list + tools/call -> browser executeChatTool -> MCP result",
+   "summary": "CDN/アプリ共通のローカル bridge-hub を介し、明示同意した外部 MCP クライアントが Canvas を操作する",
+   "needs_runtime": true,
+   "standalone_ok": true,
+   "depends": [
+    "bridge-hub.exe :8511",
+    "Canvas browser page open",
+    "MCP browser sharing enabled"
+   ],
+   "verify": {
+    "standalone": "cargo test --locked",
+    "integrated": "管理→AI→データソースで共有ON → MCP tools/list → tools/call getCamera"
+   },
+   "last_result": "fail",
+   "last_verified": "2026-12-18T19:02:55+09:00",
+   "note": "cargo test --locked 27件・cargo check --locked pass。Rust route回帰で未信頼Origin拒否、tools/call実結果往復、共有OFF/期限切れ時にlegacy宣言へfallbackしないこと、および内部 /mcp provider経路維持を確認。現行web/・:8510 app・:8520 static・GitHub Pages Origin fixtureも公式 @modelcontextprotocol/sdk 1.32.3 でE2E pass。一方、公開stable/unstableはversion 7.3.4で共有toggle未同梱。CDN同期未完了"
+  },
+  {
    "id": "hub.vector_status",
    "kind": "api_route",
    "name": "vector_status",
-   "source": "server/src/bridge/mod.rs:496-514",
+   "source": "server/src/bridge/mod.rs",
    "signature": "GET /vector/status",
    "summary": "DuckDB空間基盤状態",
    "needs_runtime": true,
@@ -1090,7 +1173,7 @@
    "id": "hub.vector_sources",
    "kind": "api_route",
    "name": "vector_sources",
-   "source": "server/src/bridge/mod.rs:496-514",
+   "source": "server/src/bridge/mod.rs",
    "signature": "GET,POST /vector/sources",
    "summary": "ベクタソース一覧/登録",
    "needs_runtime": true,
@@ -1110,7 +1193,7 @@
    "id": "hub.vector_source",
    "kind": "api_route",
    "name": "vector_source",
-   "source": "server/src/bridge/mod.rs:496-514",
+   "source": "server/src/bridge/mod.rs",
    "signature": "GET,DELETE /vector/sources/{name}",
    "summary": "ソース取得/削除",
    "needs_runtime": true,
@@ -1130,7 +1213,7 @@
    "id": "hub.vector_geojson",
    "kind": "api_route",
    "name": "vector_geojson",
-   "source": "server/src/bridge/mod.rs:496-514",
+   "source": "server/src/bridge/mod.rs",
    "signature": "GET /vector/geojson/{name}",
    "summary": "ソースをGeoJSON出力",
    "needs_runtime": true,
@@ -1150,7 +1233,7 @@
    "id": "hub.vector_probe",
    "kind": "api_route",
    "name": "probe_geojson",
-   "source": "server/src/bridge/mod.rs:496-514",
+   "source": "server/src/bridge/mod.rs",
    "signature": "GET /vector/probe.geojson",
    "summary": "プローブGeoJSON",
    "needs_runtime": true,
@@ -1170,7 +1253,7 @@
    "id": "hub.vector_query",
    "kind": "api_route",
    "name": "vector_query",
-   "source": "server/src/bridge/mod.rs:496-514",
+   "source": "server/src/bridge/mod.rs",
    "signature": "POST /vector/query",
    "summary": "DuckDB SQLクエリ実行",
    "needs_runtime": true,
@@ -1247,5 +1330,5 @@
    "note": "/health providers.<name>.running=true"
   }
  ],
- "updated": "2026-11-15T23:43:19+09:00"
+ "updated": "2026-12-18T07:11:30+09:00"
 }

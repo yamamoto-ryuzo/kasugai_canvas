@@ -375,7 +375,9 @@
       heatmapRenderer・pointCluster は未対応またはフォールバック、Globe モードは
       点・線・面の簡易色近似（実機検証: <code>web/verify/results/qml-gaps/gsimaps.png</code>）。</p>
       <p>MapLibre のベクター拡張: <code>extrude=&lt;m&gt;</code>/<code>z=&lt;m&gt;</code>
-      オプションと QML 2.5D レンダラは <code>fill-extrusion</code> レイヤへ変換、
+      オプションと QML 2.5D レンダラは <code>fill-extrusion</code> レイヤへ変換
+      （maplibre-gl 6.20 以降のデータ駆動 <code>fill-extrusion-opacity</code> を使い、
+      QML/simplestyle の地物ごとの塗り透過度を extrusion へ反映）、
       InterpolatedLine は <code>lineMetrics</code>＋<code>line-gradient</code>
       で始点→終点色をネイティブ補間（幅は始終点の大きい方で近似）。</p>
       <p>Cesium のベクター/3D Tiles 拡張（CesiumJS 監査 2026-11 追加、entity 経路）:

@@ -244,11 +244,12 @@ AI機能は「操作の影響範囲」でティアを分ける。**誰でも使�
 ### エージェント連携経路（2方向）
 
 ```
-【エージェント → ブラウザ】（外から操る）…… 共通・1本（アプリ本体 :8510）
-  Devin Desktop ─┐
-  Copilot CLI  ──┼─ POST /api/command ─→ ブラウザが long-poll 受信
-  任意のcurl  ───┘      ↓ executeChatTool（確認ダイアログ保護も共通）
-                   POST /api/command/results ← 実行結果を回収
+【外部エージェント → ブラウザ】（外から操る）
+  MCP クライアント ─POST /mcp/<project>─→ bridge-hub :8511 ─→ ブラウザが long-poll 受信
+    (ユーザーが共有ON)                  /mcp/browser/actions        ↓ executeChatTool
+                                                  ↑ /mcp/browser/results
+  Devin Desktop / Copilot CLI / curl ─POST /api/command─→ アプリ本体 :8510 (local tier)
+                                                  ↓ executeChatTool
 
 【ブラウザ → エージェント】（チャットから使う）…… I/F共通・ハブが各CLIを遅延起動
   Canvas チャット ─POST /agent {provider,message,tools,...}→ bridge-hub (8511)
@@ -257,7 +258,9 @@ AI機能は「操作の影響範囲」でティアを分ける。**誰でも使�
        └─ antigravity → agy (stream-json +MCP)                 → Antigravity
 ```
 
-- **外向き（エージェント→ブラウザ）**: `/api/command`（local ティアのみ・capabilities feature `remoteCommand`）はエージェント中立の中継キュー。エージェント識別フィールドは持たず、Devin・Copilot・任意スクリプトが同一エンドポイント・同一形式 `{name,args}`・同一実行経路（`executeChatTool`）・同一結果回収（`/api/command/results`）を使う。新たなエージェントの接続に追加実装は不要
+- **直接MCP（外部MCPクライアント→Canvas）**: ユーザーが AI → データソースの「ローカル MCP 接続」を明示的に ON にした時だけ、ブラウザが `activeChatTools` を bridge-hub（8511）へ登録する。MCP tools/call はハブからブラウザへ配送し、`executeChatTool` の実結果を MCP 応答へ返す。CDN/WebGIS とアプリ版で同じハブを使い、共有OFFまたはページ終了でセッションを解除/失効させる。ツールは実行環境の capabilities で絞り、破壊的操作の確認ダイアログを維持する。登録・poll/result API は信頼済み Canvas Origin のみ許可し、ハブは loopback のみで待受ける
+
+- **外向き（エージェント→ブラウザ）**: `/api/command`（local ティアのみ・capabilities feature `remoteCommand`）はエージェント中立の中継キュー。MCP で直接接続する場合は bridge-hub の `/mcp/<project>` を使い、共有ON時にブラウザがツール登録・実行結果往復を担当する。両経路とも `executeChatTool` と確認ダイアログを共有する
 - **内向き（ブラウザ→エージェント）**: プロトコルは共通（POST /agent → `{reply,actions:[{name,args}]}`）だが、エージェント固有の呼び出し部は `server/src/bridge/` のプロバイダ別実装（copilot.rs・devin.rs・antigravity.rs）。ハブは `bridge-hub.exe`（`server/src/bin/bridge-hub.rs`・bridge-hub.zip 配布・アプリ・CDN 共通の1本・8511）がプロバイダを振り分ける。新規エージェントはこのプロトコルに合うプロバイダ実装を `bridge/` に1本追加し、mod.rs の `PROVIDERS` に登録する形で接続する
 - **チャットプロバイダのタグ分類は3系統で統一**（qgis_live_harness geo_driver と同じ規則。新規プロバイダはいずれかに合わせる）:
   - `【API】` — ブラウザが LLM API を直叩きしツールループを Canvas 側で回す（gemini/openai互換/sakura/anthropic/azure/copilotapi=GitHub Copilot 直接API）
@@ -274,7 +277,7 @@ AI機能は「操作の影響範囲」でティアを分ける。**誰でも使�
 - Rust サーバーは原則として静的ファイル配信のみとし、独自 API は追加しない
 - ただし以下はこの制限から除く:
   - バージョンアップ関連の API (`/api/update/*`)、アプリ終了用の `/api/shutdown`、起動確認用の `/health`
-  - **ローカル開発向けの高権限 API**: `/api/capabilities`（能力通知）、`/api/fetch`（CORSプロキシ）、`/api/mcp`（リモート MCP 中継。`/api/fetch` と同じ SSRF ポリシー）、`/api/reinfolib`（不動産情報ライブラリ API 中継。`https://www.reinfolib.mlit.go.jp/ex-api/external/` 配下限定・`Ocp-Apim-Subscription-Key` はクライアント BYO ヘッダまたは環境変数 `REINFOLIB_API_KEY` を注入）、`/api/plugins`（PLUGIN/ へのプラグイン書き込み・削除）、`/api/files`（`projects/<id>/canvas_data/` へのファイル書き込み・一覧・削除）。これらはローカルサーバー（127.0.0.1）前提の機能であり、公開環境（Pages/Workers）では無制限の書き込み・fetchを無認証で提供してはならない
+  - **ローカル開発向けの高権限 API**: `/api/capabilities`（能力通知）、`/api/fetch`（CORSプロキシ）、`/api/mcp`（リモート MCP 中継。`/api/fetch` と同じ SSRF ポリシー）、`/api/reinfolib`（不動産情報ライブラリ API 中継。`https://www.reinfolib.mlit.go.jp/ex-api/external/` 配下限定・`Ocp-Apim-Subscription-Key` はクライアント BYO ヘッダまたは環境変数 `REINFOLIB_API_KEY` を注入）、`/api/plugins`（PLUGIN/ へのプラグイン書き込み・削除）、`/api/files`（`projects/<id>/canvas_data/` へのファイル書き込み・一覧・削除）。これらはローカルサーバー（127.0.0.1）前提の機能であり、公開環境（Pages/Workers）では無制限の書き込み・fetchを無認証で提供してはならない。bridge-hub の `/mcp/browser/*` は別プロセスの loopback API で、Canvas Origin 許可とユーザー明示の共有ONを必須とする
   - `/api/fetch` は SSRF 対策としてプライベート/ループバック/リンクローカル等への接続を既定で拒否する（ホスト名は名前解決してIPで判定）。LAN内データソースは exe 隣の `kasugai_canvas.fetch.json` に `{"allow":["192.168.0.0/16","my.server.local","127.0.0.1"]}` のように許可リスト（ホスト名・個別IP・IPv4 CIDR）を書いて有効化する。`/api/mcp` も同じ判定を使う
 - 地図タイル・検索等の外部 API へのアクセスは、ブラウザから直接呼ぶか、CORS 対応を前提とする
 

@@ -1,0 +1,6 @@
+# engine-cesium 1.148 監査検証プロジェクト(3D Tiles vector options / FeatureLayer)
+title: エンジンAPI監査 1.148 3D Tiles
+cam: 東京|35.688|139.770|h=3000|p=-85
+base: ベースマップなし | none
+3dtiles: 検証/空タイルセット | canvas_data/tileset.json | tileopts={"maximumScreenSpaceError":7,"skipLevelOfDetail":false,"vectorGeoJson":false,"vectorBlendOption":"opaque","vectorClassificationOnly":false,"vectorKeepDecodedPositions":false} | sse=9 | vectorgeojson=on | vectorclassonly=on | vectorkeeppositions=on | vectorblend=translucent | featureshow=alpha
+3dtiles: 検証/空タイルセットhide | canvas_data/tileset.json | featurehide=beta

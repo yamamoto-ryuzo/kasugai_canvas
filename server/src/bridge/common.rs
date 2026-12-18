@@ -7,10 +7,12 @@
 // 地図操作ツールの実実行はブラウザ側。ここでは呼び出しを actions として
 // 収集して返し、参照系ツール(listLayers/getCamera/listBasemaps)のみ実値を返す。
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
-use std::sync::Mutex as StdMutex;
+use std::sync::{Arc, Mutex as StdMutex};
+use std::time::{Duration, Instant};
+use tokio::sync::{oneshot, Notify};
 
 // 各ブリッジのシステムプロンプト（旧 server.mjs と同一文面）
 pub const SYSTEM_PROMPT: &str = "あなたは3D地図アプリ「KASUGAI Canvas」の操作アシスタントです。\n\
@@ -268,6 +270,8 @@ pub struct McpShared {
     pub decls: StdMutex<HashMap<String, Vec<ToolDecl>>>,
     pub pending: StdMutex<HashMap<String, Vec<Value>>>,
     pub state: StdMutex<HashMap<String, Value>>,
+    browser_sessions: StdMutex<HashMap<String, McpBrowserSession>>,
+    browser_waiters: StdMutex<HashMap<String, oneshot::Sender<Value>>>,
     // agy の MCP 設定はグローバル（/mcp 単一エンドポイント）のため、
     // パス無し /mcp は現在処理中のプロジェクトに紐付ける
     pub current_project: StdMutex<String>,
@@ -275,6 +279,18 @@ pub struct McpShared {
     // agy のターン中に 0 なら agy 側が別（古い）URL を見ている兆候
     pub hits: AtomicU64,
 }
+
+struct McpBrowserSession {
+    id: String,
+    tools: Vec<ToolDecl>,
+    pending: VecDeque<Value>,
+    active_calls: HashSet<String>,
+    last_seen: Instant,
+    notify: Arc<Notify>,
+}
+
+const MCP_BROWSER_SESSION_TTL: Duration = Duration::from_secs(60);
+const MCP_BROWSER_CALL_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub struct McpReply {
     pub status: axum::http::StatusCode,
@@ -292,8 +308,269 @@ fn mcp_tool_text(obj: Value) -> Value {
     json!({ "content": [{ "type": "text", "text": serde_json::to_string(&obj).unwrap_or_default() }] })
 }
 
-// 1 JSON-RPC メッセージの処理（devin/agy 共通ロジック）
-pub fn handle_mcp_rpc(shared: &McpShared, project: &str, msg: &Value) -> McpReply {
+// Canvas が明示的に共有を有効にした間、MCP クライアント向けの宣言を登録する。
+pub fn register_mcp_browser(
+    shared: &McpShared,
+    project: &str,
+    session_id: Option<&str>,
+    tools: &Value,
+) -> Result<String, String> {
+    if project.is_empty() || project.len() > 128 {
+        return Err("invalid project id".to_string());
+    }
+    let tools = normalize_tool_decls(tools);
+    if tools.is_empty() {
+        return Err("no Canvas tools are available".to_string());
+    }
+
+    let mut sessions = shared
+        .browser_sessions
+        .lock()
+        .map_err(|_| "browser session state is unavailable".to_string())?;
+    let now = Instant::now();
+    let existing_id = sessions.get(project).and_then(|session| {
+        (session_id == Some(session.id.as_str())
+            && now.duration_since(session.last_seen) <= MCP_BROWSER_SESSION_TTL)
+            .then(|| session.id.clone())
+    });
+    let (id, cancelled) = if let Some(id) = existing_id {
+        let session = sessions
+            .get_mut(project)
+            .expect("existing browser session remains registered");
+        session.tools = tools;
+        session.last_seen = now;
+        (id, Vec::new())
+    } else {
+        let cancelled = sessions
+            .remove(project)
+            .map(|session| session.active_calls.into_iter().collect::<Vec<_>>())
+            .unwrap_or_default();
+        let id = uuid::Uuid::new_v4().to_string();
+        sessions.insert(
+            project.to_string(),
+            McpBrowserSession {
+                id: id.clone(),
+                tools,
+                pending: VecDeque::new(),
+                active_calls: HashSet::new(),
+                last_seen: now,
+                notify: Arc::new(Notify::new()),
+            },
+        );
+        (id, cancelled)
+    };
+    drop(sessions);
+    if let Ok(mut waiters) = shared.browser_waiters.lock() {
+        for action_id in cancelled {
+            if let Some(tx) = waiters.remove(&action_id) {
+                let _ = tx.send(json!({
+                    "ok": false,
+                    "result": { "message": "Canvas browser session was replaced" }
+                }));
+            }
+        }
+    }
+    if let Ok(mut current) = shared.current_project.lock() {
+        *current = project.to_string();
+    }
+    Ok(id)
+}
+
+pub fn unregister_mcp_browser(shared: &McpShared, project: &str, session_id: &str) -> bool {
+    let pending_ids = {
+        let Ok(mut sessions) = shared.browser_sessions.lock() else {
+            return false;
+        };
+        if !sessions
+            .get(project)
+            .is_some_and(|session| session.id == session_id)
+        {
+            return false;
+        }
+        sessions
+            .remove(project)
+            .map(|session| session.active_calls.into_iter().collect::<Vec<_>>())
+            .unwrap_or_default()
+    };
+    if let Ok(mut waiters) = shared.browser_waiters.lock() {
+        for id in pending_ids {
+            if let Some(tx) = waiters.remove(&id) {
+                let _ = tx.send(json!({
+                    "ok": false,
+                    "result": { "message": "Canvas MCP sharing was disabled" }
+                }));
+            }
+        }
+    }
+    true
+}
+
+pub async fn poll_mcp_browser_actions(
+    shared: &McpShared,
+    project: &str,
+    session_id: &str,
+    wait: Duration,
+) -> Result<Vec<Value>, String> {
+    let notify = {
+        let mut sessions = shared
+            .browser_sessions
+            .lock()
+            .map_err(|_| "browser session state is unavailable".to_string())?;
+        let session = sessions
+            .get_mut(project)
+            .filter(|session| {
+                session.id == session_id
+                    && Instant::now().duration_since(session.last_seen) <= MCP_BROWSER_SESSION_TTL
+            })
+            .ok_or_else(|| "browser session expired".to_string())?;
+        session.last_seen = Instant::now();
+        if !session.pending.is_empty() {
+            return Ok(session.pending.drain(..).collect());
+        }
+        session.notify.clone()
+    };
+
+    let _ = tokio::time::timeout(wait, notify.notified()).await;
+    let mut sessions = shared
+        .browser_sessions
+        .lock()
+        .map_err(|_| "browser session state is unavailable".to_string())?;
+    let session = sessions
+        .get_mut(project)
+        .filter(|session| {
+            session.id == session_id
+                && Instant::now().duration_since(session.last_seen) <= MCP_BROWSER_SESSION_TTL
+        })
+        .ok_or_else(|| "browser session expired".to_string())?;
+    session.last_seen = Instant::now();
+    Ok(session.pending.drain(..).collect())
+}
+
+pub fn submit_mcp_browser_result(
+    shared: &McpShared,
+    project: &str,
+    session_id: &str,
+    action_id: &str,
+    result: Value,
+) -> Result<(), String> {
+    let mut sessions = shared
+        .browser_sessions
+        .lock()
+        .map_err(|_| "browser session state is unavailable".to_string())?;
+    let session = sessions
+        .get_mut(project)
+        .filter(|session| session.id == session_id)
+        .ok_or_else(|| "browser session expired".to_string())?;
+    if !session.active_calls.remove(action_id) {
+        return Err("tool call is no longer waiting".to_string());
+    }
+    session.last_seen = Instant::now();
+    drop(sessions);
+
+    let tx = shared
+        .browser_waiters
+        .lock()
+        .map_err(|_| "browser result state is unavailable".to_string())?
+        .remove(action_id)
+        .ok_or_else(|| "tool call is no longer waiting".to_string())?;
+    tx.send(result)
+        .map_err(|_| "MCP client disconnected before the result arrived".to_string())
+}
+
+fn browser_tools(shared: &McpShared, project: &str) -> Option<Vec<ToolDecl>> {
+    let sessions = shared.browser_sessions.lock().ok()?;
+    sessions.get(project).and_then(|session| {
+        (Instant::now().duration_since(session.last_seen) <= MCP_BROWSER_SESSION_TTL)
+            .then(|| session.tools.clone())
+    })
+}
+
+fn mcp_tool_result(id: &Value, result: Value, is_error: bool) -> McpReply {
+    let mut payload = json!({
+        "content": mcp_tool_text(result)["content"],
+    });
+    if is_error {
+        payload["isError"] = Value::Bool(true);
+    }
+    McpReply {
+        status: axum::http::StatusCode::OK,
+        session_id: None,
+        body: Some(mcp_result(id, payload)),
+    }
+}
+
+async fn call_browser_tool(
+    shared: &McpShared,
+    project: &str,
+    name: &str,
+    args: Value,
+) -> Result<Value, String> {
+    let action_id = uuid::Uuid::new_v4().to_string();
+    let (tx, rx) = oneshot::channel();
+    let notify = {
+        let mut sessions = shared
+            .browser_sessions
+            .lock()
+            .map_err(|_| "browser session state is unavailable".to_string())?;
+        let session = sessions
+            .get_mut(project)
+            .filter(|session| {
+                Instant::now().duration_since(session.last_seen) <= MCP_BROWSER_SESSION_TTL
+            })
+            .ok_or_else(|| "Canvas browser is not connected to this MCP project".to_string())?;
+        if !session.tools.iter().any(|tool| tool.name == name) {
+            return Err(format!("unknown tool: {name}"));
+        }
+        let mut waiters = shared
+            .browser_waiters
+            .lock()
+            .map_err(|_| "browser result state is unavailable".to_string())?;
+        waiters.insert(action_id.clone(), tx);
+        session.active_calls.insert(action_id.clone());
+        session.pending.push_back(json!({
+            "id": action_id.clone(),
+            "name": name,
+            "args": args,
+        }));
+        session.last_seen = Instant::now();
+        session.notify.clone()
+    };
+    notify.notify_one();
+
+    match tokio::time::timeout(MCP_BROWSER_CALL_TIMEOUT, rx).await {
+        Ok(Ok(result)) => Ok(result),
+        Ok(Err(_)) => Err("Canvas browser disconnected before the tool completed".to_string()),
+        Err(_) => {
+            if let Ok(mut waiters) = shared.browser_waiters.lock() {
+                waiters.remove(&action_id);
+            }
+            if let Ok(mut sessions) = shared.browser_sessions.lock() {
+                if let Some(session) = sessions.get_mut(project) {
+                    session.active_calls.remove(&action_id);
+                }
+            }
+            Err("Canvas tool execution timed out after 60 seconds".to_string())
+        }
+    }
+}
+
+// 内部エージェント用のMCP。既存のprovider連携は共有宣言と保留キューを使う。
+pub async fn handle_mcp_rpc(shared: &McpShared, project: &str, msg: &Value) -> McpReply {
+    handle_mcp_rpc_inner(shared, project, msg, false).await
+}
+
+// /mcp/<project> は外部クライアント向け。明示共有中のブラウザーだけを公開し、
+// 共有解除後にprovider用の古い宣言へフォールバックしない。
+pub async fn handle_browser_mcp_rpc(shared: &McpShared, project: &str, msg: &Value) -> McpReply {
+    handle_mcp_rpc_inner(shared, project, msg, true).await
+}
+
+async fn handle_mcp_rpc_inner(
+    shared: &McpShared,
+    project: &str,
+    msg: &Value,
+    require_browser: bool,
+) -> McpReply {
     let Some(id) = msg.get("id") else {
         // 通知（id なし）は受理のみ
         return McpReply {
@@ -324,11 +601,16 @@ pub fn handle_mcp_rpc(shared: &McpShared, project: &str, msg: &Value) -> McpRepl
             body: Some(mcp_result(id, json!({}))),
         },
         "tools/list" => {
-            let decls = shared
-                .decls
-                .lock()
-                .map(|m| m.get(project).cloned().unwrap_or_default())
-                .unwrap_or_default();
+            let active_tools = browser_tools(shared, project);
+            let decls = match active_tools {
+                Some(decls) => decls,
+                None if require_browser => Vec::new(),
+                None => shared
+                    .decls
+                    .lock()
+                    .map(|m| m.get(project).cloned().unwrap_or_default())
+                    .unwrap_or_default(),
+            };
             McpReply {
                 status: axum::http::StatusCode::OK,
                 session_id: None,
@@ -353,22 +635,34 @@ pub fn handle_mcp_rpc(shared: &McpShared, project: &str, msg: &Value) -> McpRepl
                 .pointer("/params/arguments")
                 .cloned()
                 .unwrap_or(json!({}));
-            let decls = shared
-                .decls
-                .lock()
-                .map(|m| m.get(project).cloned().unwrap_or_default())
-                .unwrap_or_default();
+            let active_tools = browser_tools(shared, project);
+            if require_browser && active_tools.is_none() {
+                return mcp_tool_result(
+                    id,
+                    json!({ "error": "Canvas browser sharing is not enabled" }),
+                    true,
+                );
+            }
+            let browser_is_active = active_tools.is_some();
+            let decls = match active_tools {
+                Some(decls) => decls,
+                None => shared
+                    .decls
+                    .lock()
+                    .map(|m| m.get(project).cloned().unwrap_or_default())
+                    .unwrap_or_default(),
+            };
             if !decls.iter().any(|d| d.name == name) {
-                return McpReply {
-                    status: axum::http::StatusCode::OK,
-                    session_id: None,
-                    body: Some(mcp_result(
-                        id,
-                        json!({
-                            "content": mcp_tool_text(json!({ "error": format!("unknown tool: {name}") }))["content"],
-                            "isError": true,
-                        }),
-                    )),
+                return mcp_tool_result(id, json!({ "error": format!("unknown tool: {name}") }), true);
+            }
+            if browser_is_active {
+                return match call_browser_tool(shared, project, name, args).await {
+                    Ok(result) => {
+                        let is_error = result.get("ok").and_then(Value::as_bool) == Some(false);
+                        let output = result.get("result").cloned().unwrap_or(result);
+                        mcp_tool_result(id, output, is_error)
+                    }
+                    Err(error) => mcp_tool_result(id, json!({ "error": error }), true),
                 };
             }
             let state = shared
@@ -445,6 +739,305 @@ pub fn new_command(program: &str) -> tokio::process::Command {
     #[cfg(windows)]
     cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
     cmd
+}
+
+#[cfg(test)]
+mod mcp_tests {
+    use super::*;
+    use serde_json::json;
+
+    async fn tool_call(shared: &McpShared, project: &str, name: &str, args: Value) -> Value {
+        let reply = handle_mcp_rpc(
+            shared,
+            project,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": { "name": name, "arguments": args }
+            }),
+        )
+        .await;
+        reply.body.expect("MCP tool call returns a response")
+    }
+
+    fn queued_action(body: &Value) -> Value {
+        let text = body
+            .pointer("/result/content/0/text")
+            .and_then(Value::as_str)
+            .expect("MCP tool result includes text");
+        serde_json::from_str(text).expect("MCP tool result text is JSON")
+    }
+
+    #[tokio::test]
+    async fn mcp_lists_project_tools_and_normalizes_schema() {
+        let shared = McpShared::default();
+        let decls = normalize_tool_decls(&json!([{
+            "functionDeclarations": [{
+                "name": "setLayerVisible",
+                "description": "Toggle a layer",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": { "visible": { "type": "BOOLEAN" } }
+                }
+            }]
+        }]));
+        prepare_mcp_state(&shared, "project-a", decls, &json!({}));
+        prepare_mcp_state(
+            &shared,
+            "project-b",
+            normalize_tool_decls(&json!([{
+                "name": "flyTo",
+                "parameters": { "type": "OBJECT" }
+            }])),
+            &json!({}),
+        );
+
+        let reply = handle_mcp_rpc(
+            &shared,
+            "project-a",
+            &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+        )
+        .await;
+        let body = reply.body.expect("MCP tools/list returns a response");
+        let tools = body
+            .pointer("/result/tools")
+            .and_then(Value::as_array)
+            .expect("MCP tools/list includes an array");
+
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0]["name"], "setLayerVisible");
+        assert_eq!(tools[0]["inputSchema"]["type"], "object");
+        assert_eq!(
+            tools[0]["inputSchema"]["properties"]["visible"]["type"],
+            "boolean"
+        );
+    }
+
+    #[tokio::test]
+    async fn mcp_reads_live_state_and_queues_actions_for_browser_execution() {
+        let shared = McpShared::default();
+        let decls = normalize_tool_decls(&json!([{
+            "name": "listLayers",
+            "parameters": { "type": "OBJECT" }
+        }, {
+            "name": "getCamera",
+            "parameters": { "type": "OBJECT" }
+        }, {
+            "name": "setLayerVisible",
+            "parameters": { "type": "OBJECT" }
+        }]));
+        let camera = json!({ "longitude": 139.7, "latitude": 35.6 });
+        prepare_mcp_state(
+            &shared,
+            "project-a",
+            decls,
+            &json!({
+                "camera": camera,
+                "layers": [{ "name": "roads", "visible": true }],
+                "basemaps": [{ "id": "osm", "name": "OpenStreetMap" }]
+            }),
+        );
+
+        let state_reply = tool_call(&shared, "project-a", "getCamera", json!({})).await;
+        assert_eq!(queued_action(&state_reply), camera);
+
+        let action_reply = tool_call(
+            &shared,
+            "project-a",
+            "setLayerVisible",
+            json!({ "layer": "roads", "visible": false }),
+        )
+        .await;
+        assert_eq!(queued_action(&action_reply)["queued"], true);
+        assert_eq!(
+            take_pending(&shared, "project-a"),
+            vec![json!({
+                "name": "setLayerVisible",
+                "args": { "layer": "roads", "visible": false }
+            })]
+        );
+    }
+
+    #[tokio::test]
+    async fn mcp_rejects_tools_not_advertised_for_project() {
+        let shared = McpShared::default();
+        prepare_mcp_state(
+            &shared,
+            "project-a",
+            normalize_tool_decls(&json!([{
+                "name": "listLayers",
+                "parameters": { "type": "OBJECT" }
+            }])),
+            &json!({}),
+        );
+
+        let reply = tool_call(&shared, "project-a", "deleteProject", json!({})).await;
+        assert_eq!(reply.pointer("/result/isError"), Some(&json!(true)));
+        assert!(reply
+            .pointer("/result/content/0/text")
+            .and_then(Value::as_str)
+            .is_some_and(|text| text.contains("unknown tool")));
+        assert!(take_pending(&shared, "project-a").is_empty());
+    }
+
+    #[tokio::test]
+    async fn direct_mcp_tool_call_round_trips_through_the_browser() {
+        let shared = Arc::new(McpShared::default());
+        let tools = json!([{
+            "name": "getCamera",
+            "description": "Read the current camera",
+            "parameters": { "type": "OBJECT" }
+        }]);
+        let session_id = register_mcp_browser(&shared, "project-a", None, &tools).unwrap();
+        let call_shared = shared.clone();
+        let call = tokio::spawn(async move {
+            handle_mcp_rpc(
+                &call_shared,
+                "project-a",
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": 9,
+                    "method": "tools/call",
+                    "params": { "name": "getCamera", "arguments": {} }
+                }),
+            )
+            .await
+        });
+
+        let actions = poll_mcp_browser_actions(
+            &shared,
+            "project-a",
+            &session_id,
+            Duration::from_secs(1),
+        )
+        .await
+        .unwrap();
+        assert_eq!(actions.len(), 1);
+        assert_eq!(actions[0]["name"], "getCamera");
+
+        submit_mcp_browser_result(
+            &shared,
+            "project-a",
+            &session_id,
+            actions[0]["id"].as_str().unwrap(),
+            json!({
+                "ok": true,
+                "result": { "camera": { "longitude": 139.7, "latitude": 35.6 } }
+            }),
+        )
+        .unwrap();
+
+        let reply = call.await.unwrap();
+        let result = reply.body.unwrap();
+        assert_eq!(
+            queued_action(&result),
+            json!({ "camera": { "longitude": 139.7, "latitude": 35.6 } })
+        );
+    }
+
+    #[tokio::test]
+    async fn disabling_browser_sharing_cancels_waiting_mcp_calls() {
+        let shared = Arc::new(McpShared::default());
+        let session_id = register_mcp_browser(
+            &shared,
+            "project-a",
+            None,
+            &json!([{
+                "name": "setLayerVisible",
+                "parameters": { "type": "OBJECT" }
+            }]),
+        )
+        .unwrap();
+        let call_shared = shared.clone();
+        let call = tokio::spawn(async move {
+            handle_mcp_rpc(
+                &call_shared,
+                "project-a",
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": 10,
+                    "method": "tools/call",
+                    "params": { "name": "setLayerVisible", "arguments": {} }
+                }),
+            )
+            .await
+        });
+        let actions = poll_mcp_browser_actions(
+            &shared,
+            "project-a",
+            &session_id,
+            Duration::from_secs(1),
+        )
+        .await
+        .unwrap();
+        assert_eq!(actions.len(), 1);
+        assert!(unregister_mcp_browser(&shared, "project-a", &session_id));
+
+        let result = call.await.unwrap().body.unwrap();
+        assert_eq!(result.pointer("/result/isError"), Some(&json!(true)));
+        assert!(queued_action(&result)["message"]
+            .as_str()
+            .unwrap()
+            .contains("disabled"));
+    }
+
+    #[tokio::test]
+    async fn expired_browser_session_does_not_restore_legacy_tools() {
+        let shared = McpShared::default();
+        prepare_mcp_state(
+            &shared,
+            "project-a",
+            normalize_tool_decls(&json!([{
+                "name": "getCamera",
+                "parameters": { "type": "OBJECT" }
+            }])),
+            &json!({}),
+        );
+        register_mcp_browser(
+            &shared,
+            "project-a",
+            None,
+            &json!([{
+                "name": "getCamera",
+                "parameters": { "type": "OBJECT" }
+            }]),
+        )
+        .unwrap();
+        shared
+            .browser_sessions
+            .lock()
+            .unwrap()
+            .get_mut("project-a")
+            .unwrap()
+            .last_seen = Instant::now() - MCP_BROWSER_SESSION_TTL - Duration::from_secs(1);
+
+        let listed = handle_browser_mcp_rpc(
+            &shared,
+            "project-a",
+            &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }),
+        )
+        .await
+        .body
+        .unwrap();
+        assert_eq!(listed.pointer("/result/tools"), Some(&json!([])));
+
+        let called = handle_browser_mcp_rpc(
+            &shared,
+            "project-a",
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": { "name": "getCamera", "arguments": {} }
+            }),
+        )
+        .await
+        .body
+        .unwrap();
+        assert_eq!(called.pointer("/result/isError"), Some(&json!(true)));
+        assert!(take_pending(&shared, "project-a").is_empty());
+    }
 }
 
 // ---- /setup（CLI導入支援）で使う共通部品 ----

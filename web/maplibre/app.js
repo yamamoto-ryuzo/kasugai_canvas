@@ -1,6 +1,6 @@
 // KASUGAI Canvas — MapLibre フロント
 // .kasc プレイヤーモード: projects/<id>/ の .kasc+canvas_data/ を MapLibre GL で再生する
-import * as maplibregl from "https://cdn.jsdelivr.net/npm/maplibre-gl@6.19.0/dist/maplibre-gl.mjs";
+import * as maplibregl from "https://cdn.jsdelivr.net/npm/maplibre-gl@6.22.0/dist/maplibre-gl.mjs";
 import { loadKascProject, NON_LAYER_TYPES, parseKasc, resolveKascUrl, camToZoom, zoomToCamHeightView, heightToViewZoom, viewZoomToHeight, groundCenterFromCam, camFromGroundCenter, parseUrlView, hasUrlView, writeUrlView, geojsonExtent, splitKascTitle, appendGroupedTitleOptions, syncBasemapList, sanitizeAttributionFragment, layerAttribution, loadKascInfoContent, buildWmsTileTemplate, buildWmtsTileTemplate, rewriteKascVisibility, rewriteKascLineVisibility, rewriteKascLineOpt, themeShowSet, kascTitleInTheme, normKascTitle, fillThemeSelect, loadKascBookmarks, parseQgisBookmarksXml, qgisBookmarkToCam, downloadQgisBookmarksXml, downloadKascCamLines, projectsBaseUrl, applyPanelTitle, defaultPointRadius, cssColorAlpha, markerSymbolSpec, togeojsonIconSpec, kascOptOn, parseImageOverlay, kascScaleZoomRange, applyKascGroupStates, setAllLayerGroupsExpanded, parseKascPluginLine } from "../shared/kasc.js";
 import { initI18n, t, applyI18n } from "../shared/i18n.js";
 import { createKascPortal } from "../shared/portal.js";
@@ -1411,23 +1411,21 @@ async function addKascLayer(item, baseUrl, preloaded, beforeIdFn) {
       ? extrudeOpt : (item._qml?.d25?.height || 0);
     const extrudeBase = Number(item.opts?.z) || 0;
     if (extrudeH > 0) {
-      // fill-extrusion-opacity/base 関連はデータ駆動不可のため、QML 側は
-      // アルファ込みの __kasc_fillx を色へ使い opacity は定数化する
+      // maplibre-gl 6.20 から fill-extrusion-opacity はデータ駆動可。
+      // fill の色/不透明度式をそのまま引き継ぎ、QML でも地物ごとの
+      // アルファ( __kasc_fopa )を extrusion へ反映する
       kinds = kinds.map(([kind, filter, paint, layout]) => {
         if (kind !== "fill") return [kind, filter, paint, layout];
         const usesQmlFill = JSON.stringify(paint?.["fill-color"] ?? "").includes("__kasc_fill");
-        const opa = paint?.["fill-opacity"];
-        const opaConst = typeof opa === "number" ? opa : usesQmlFill ? 1
-          : (Array.isArray(opa) ? opa[opa.length - 1] : 1) ?? 1;
         return ["fill-extrusion", filter, {
-          // fill-pattern レイヤは fill-color を持たないため色未定義になる。
-          // その場合も QML のアルファ込み塗り色(__kasc_fillx)へ倒す
+          // fill-pattern レイヤは fill-color を持たないため、QML の不透明化済み
+          // 塗り色(__kasc_fill_opaque)をshade計算の基色へ使う
           "fill-extrusion-color": (usesQmlFill || paint["fill-color"] === undefined)
-            ? ["coalesce", ["get", "__kasc_fillx"], "rgba(58,123,213,0.5)"]
+            ? ["coalesce", ["get", "__kasc_fill_opaque"], ["get", "__kasc_fill"], "#3a7bd5"]
             : paint["fill-color"],
-          "fill-extrusion-opacity": opaConst,
+          "fill-extrusion-opacity": paint["fill-opacity"] ?? 1,
           ...(paint["fill-pattern"] ? { "fill-extrusion-pattern": paint["fill-pattern"] } : {}),
-          ...(paint["fill-layer-blend"] ? { "fill-extrusion-layer-blend": paint["fill-layer-blend"] } : {}),
+          // fill-extrusion-layer-blend は Style Spec に無いため転送しない
           "fill-extrusion-height": extrudeH,
           "fill-extrusion-base": extrudeBase,
         }, layout];

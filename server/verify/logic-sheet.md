@@ -1,7 +1,7 @@
 # server — 完全ロジックシート (feature-verify)
 
-- 種別: `rust_app` / バージョン: `6.24.0` / 生成: 2026-11-14 / 機能数: 62
-- 結果: pass=42 fail=0 skip=20 untested=0
+- 種別: `rust_app` / バージョン: `7.3.3` / 生成: 2026-12-18 / 機能数: 66
+- 結果: pass=46 fail=0 skip=20 untested=0
 - driver: `http` detect=`GET http://127.0.0.1:8510/health -> {status:ok,name:kasugai_canvas} / 8511も同様` launch=`server/target/debug/kasugai_canvas.exe --no-browser または cargo run -p kasugai_canvas`
 
 ## トポロジ
@@ -663,7 +663,7 @@ flowchart LR
 ```
 
 ### `hub.status_page` ✅ status_page
-- kind=api_route / source=`server/src/bridge/mod.rs:496-514` / needs_runtime=True standalone_ok=False
+- kind=api_route / source=`server/src/bridge/mod.rs` / needs_runtime=True standalone_ok=False
 - ハブ状態ページ(hub_status.html)
 - signature: `GET /`
 - 依存: bridge-hub.exe :8511
@@ -678,7 +678,7 @@ flowchart LR
 ```
 
 ### `hub.health` ✅ health
-- kind=api_route / source=`server/src/bridge/mod.rs:496-514` / needs_runtime=True standalone_ok=False
+- kind=api_route / source=`server/src/bridge/mod.rs` / needs_runtime=True standalone_ok=False
 - 稼働・プロバイダ状態応答
 - signature: `GET /health`
 - 依存: bridge-hub.exe :8511
@@ -693,7 +693,7 @@ flowchart LR
 ```
 
 ### `hub.models` ✅ models
-- kind=api_route / source=`server/src/bridge/mod.rs:496-514` / needs_runtime=True standalone_ok=False
+- kind=api_route / source=`server/src/bridge/mod.rs` / needs_runtime=True standalone_ok=False
 - 利用可能モデル一覧
 - signature: `GET /models`
 - 依存: bridge-hub.exe :8511
@@ -708,7 +708,7 @@ flowchart LR
 ```
 
 ### `hub.agent` ⏭ agent
-- kind=api_route / source=`server/src/bridge/mod.rs:496-514` / needs_runtime=True standalone_ok=False
+- kind=api_route / source=`server/src/bridge/mod.rs` / needs_runtime=True standalone_ok=False
 - エージェント実行要求(プロバイダCLIへ中継)
 - signature: `POST /agent`
 - 依存: bridge-hub.exe :8511
@@ -723,7 +723,7 @@ flowchart LR
 ```
 
 ### `hub.setup` ⏭ setup
-- kind=api_route / source=`server/src/bridge/mod.rs:496-514` / needs_runtime=True standalone_ok=False
+- kind=api_route / source=`server/src/bridge/mod.rs` / needs_runtime=True standalone_ok=False
 - ブリッジセットアップ状態/実行
 - signature: `GET,POST /setup`
 - 依存: bridge-hub.exe :8511
@@ -738,7 +738,7 @@ flowchart LR
 ```
 
 ### `hub.setup_job` ✅ setup_job
-- kind=api_route / source=`server/src/bridge/mod.rs:496-514` / needs_runtime=True standalone_ok=False
+- kind=api_route / source=`server/src/bridge/mod.rs` / needs_runtime=True standalone_ok=False
 - セットアップジョブ状態
 - signature: `GET /setup/job/{id}`
 - 依存: bridge-hub.exe :8511
@@ -753,7 +753,7 @@ flowchart LR
 ```
 
 ### `hub.mcp_root` ✅ mcp_root
-- kind=api_route / source=`server/src/bridge/mod.rs:496-514` / needs_runtime=True standalone_ok=False
+- kind=api_route / source=`server/src/bridge/mod.rs` / needs_runtime=True standalone_ok=False
 - MCPルート(セッション)
 - signature: `POST,DELETE /mcp`
 - 依存: bridge-hub.exe :8511
@@ -768,7 +768,7 @@ flowchart LR
 ```
 
 ### `hub.mcp_project` ✅ mcp_project
-- kind=api_route / source=`server/src/bridge/mod.rs:496-514` / needs_runtime=True standalone_ok=False
+- kind=api_route / source=`server/src/bridge/mod.rs` / needs_runtime=True standalone_ok=False
 - プロジェクト別MCP(ツールdecls注入)
 - signature: `POST,DELETE /mcp/{project}`
 - 依存: bridge-hub.exe :8511
@@ -782,8 +782,80 @@ flowchart LR
   l --> out[レスポンス/副作用]
 ```
 
+### `hub.mcp_browser_register` ✅ mcp_browser_register
+- kind=api_route / source=`server/src/bridge/mod.rs` / needs_runtime=True standalone_ok=False
+- 明示共有された Canvas ブラウザの MCP ツール登録・解除。信頼済み Canvas Origin のみ受け付ける
+- signature: `POST,DELETE /mcp/browser/register`
+- 依存: bridge-hub.exe :8511 / `McpShared`
+- 検証: `cargo test bridge::mcp_browser_route_tests`
+- 結果: **pass** — route 統合テストで登録・解除と未許可Origin拒否を確認
+
+```mermaid
+flowchart LR
+  user[共有ON/OFF] -->|POST/DELETE| hub[bridge-hub]
+  hub -->|project/session/tools| state[McpShared browser_sessions]
+```
+
+### `hub.mcp_browser_actions` ✅ mcp_browser_actions
+- kind=api_route / source=`server/src/bridge/mod.rs` / needs_runtime=True standalone_ok=False
+- MCP tools/call をブラウザへ long-poll 配送。session id と project を検証し最大30秒待機
+- signature: `GET /mcp/browser/actions`
+- 依存: `hub.mcp_browser_register`
+- 検証: `cargo test bridge::mcp_browser_route_tests`
+- 結果: **pass** — MCP tool call が browser action として配送されることを確認
+
+```mermaid
+sequenceDiagram
+  participant M as MCP client
+  participant H as bridge-hub
+  participant B as Canvas browser
+  M->>H: tools/call
+  B->>H: GET /mcp/browser/actions
+  H-->>B: {id,name,args}
+```
+
+### `hub.mcp_browser_results` ✅ mcp_browser_result
+- kind=api_route / source=`server/src/bridge/mod.rs` / needs_runtime=True standalone_ok=False
+- ブラウザ実行結果を待機中 oneshot に返し、MCP tools/call の JSON-RPC 結果として返送
+- signature: `POST /mcp/browser/results`
+- 依存: `hub.mcp_browser_actions`
+- 検証: `cargo test bridge::mcp_browser_route_tests`
+- 結果: **pass** — browser result の往復を確認
+
+```mermaid
+sequenceDiagram
+  participant B as Canvas browser
+  participant H as bridge-hub
+  participant M as MCP client
+  B->>H: POST /mcp/browser/results
+  H-->>M: tools/call result
+```
+
+### `hub.mcp_browser_control` ❌ MCP direct Canvas control
+- kind=ai_integration / source=`web/shared/ai-chat.js; server/src/bridge/common.rs; server/src/bridge/mod.rs`
+- Canvas の AI → データソースで明示共有ONにした場合だけ、`activeChatTools` を登録して外部MCPクライアントから呼べる
+- CDN/WebGIS とアプリ版で同じ loopback bridge-hub を使用。ブラウザは既存 `executeChatTool` で実行し、確認ダイアログも共有する
+- standalone: `cargo test --locked` — 27 tests pass; `cargo check --locked` pass. Route regressions cover explicit-share-off/expiry gating, internal `/mcp` provider compatibility, Origin rejection, and browser result round-trip
+- integrated: 実ブラウザの共有ON後、外部MCP client から tools/list と getCamera を呼ぶ
+- 結果: **fail** — 現行 `web/` の :8510 app・:8520 static・GitHub Pages Origin fixture は Playwright + Chrome 159 と公式 `@modelcontextprotocol/sdk 1.32.3` でpass。実公開stable/unstableは version 7.3.4 だが `cesium/index.html` / `shared/ai-chat.js` にMCP bridgeがなく、ライブUIに共有toggleなし。CDN同期は明示許可待ち
+
+```mermaid
+sequenceDiagram
+  participant U as Canvas user
+  participant B as Browser
+  participant H as bridge-hub :8511
+  participant M as MCP client
+  U->>B: 共有ON
+  B->>H: register activeChatTools
+  M->>H: tools/list / tools/call
+  H-->>B: browser action
+  B->>B: executeChatTool + confirmation
+  B->>H: result
+  H-->>M: actual tool result
+```
+
 ### `hub.vector_status` ✅ vector_status
-- kind=api_route / source=`server/src/bridge/mod.rs:496-514` / needs_runtime=True standalone_ok=False
+- kind=api_route / source=`server/src/bridge/mod.rs` / needs_runtime=True standalone_ok=False
 - DuckDB空間基盤状態
 - signature: `GET /vector/status`
 - 依存: bridge-hub.exe :8511
@@ -798,7 +870,7 @@ flowchart LR
 ```
 
 ### `hub.vector_sources` ✅ vector_sources
-- kind=api_route / source=`server/src/bridge/mod.rs:496-514` / needs_runtime=True standalone_ok=False
+- kind=api_route / source=`server/src/bridge/mod.rs` / needs_runtime=True standalone_ok=False
 - ベクタソース一覧/登録
 - signature: `GET,POST /vector/sources`
 - 依存: bridge-hub.exe :8511
@@ -813,7 +885,7 @@ flowchart LR
 ```
 
 ### `hub.vector_source` ✅ vector_source
-- kind=api_route / source=`server/src/bridge/mod.rs:496-514` / needs_runtime=True standalone_ok=False
+- kind=api_route / source=`server/src/bridge/mod.rs` / needs_runtime=True standalone_ok=False
 - ソース取得/削除
 - signature: `GET,DELETE /vector/sources/{name}`
 - 依存: bridge-hub.exe :8511
@@ -828,7 +900,7 @@ flowchart LR
 ```
 
 ### `hub.vector_geojson` ✅ vector_geojson
-- kind=api_route / source=`server/src/bridge/mod.rs:496-514` / needs_runtime=True standalone_ok=False
+- kind=api_route / source=`server/src/bridge/mod.rs` / needs_runtime=True standalone_ok=False
 - ソースをGeoJSON出力
 - signature: `GET /vector/geojson/{name}`
 - 依存: bridge-hub.exe :8511
@@ -843,7 +915,7 @@ flowchart LR
 ```
 
 ### `hub.vector_probe` ✅ probe_geojson
-- kind=api_route / source=`server/src/bridge/mod.rs:496-514` / needs_runtime=True standalone_ok=False
+- kind=api_route / source=`server/src/bridge/mod.rs` / needs_runtime=True standalone_ok=False
 - プローブGeoJSON
 - signature: `GET /vector/probe.geojson`
 - 依存: bridge-hub.exe :8511
@@ -858,7 +930,7 @@ flowchart LR
 ```
 
 ### `hub.vector_query` ✅ vector_query
-- kind=api_route / source=`server/src/bridge/mod.rs:496-514` / needs_runtime=True standalone_ok=False
+- kind=api_route / source=`server/src/bridge/mod.rs` / needs_runtime=True standalone_ok=False
 - DuckDB SQLクエリ実行
 - signature: `POST /vector/query`
 - 依存: bridge-hub.exe :8511
@@ -973,6 +1045,10 @@ flowchart LR
 | `hub.setup_job` | api_route | ● | - | ✅ pass |
 | `hub.mcp_root` | api_route | ● | - | ✅ pass |
 | `hub.mcp_project` | api_route | ● | - | ✅ pass |
+| `hub.mcp_browser_register` | api_route | ● | - | ✅ pass |
+| `hub.mcp_browser_actions` | api_route | ● | - | ✅ pass |
+| `hub.mcp_browser_results` | api_route | ● | - | ✅ pass |
+| `hub.mcp_browser_control` | ai_integration | ● | ● | ❌ fail |
 | `hub.vector_status` | api_route | ● | - | ✅ pass |
 | `hub.vector_sources` | api_route | ● | - | ✅ pass |
 | `hub.vector_source` | api_route | ● | - | ✅ pass |

@@ -1,0 +1,128 @@
+{
+  "api": {
+    "version": "1.148.1",
+    "hasVectorPrimitive": true,
+    "hasCircleVectorPrimitive": true,
+    "hasGeoJsonFeatureLayerProvider": true,
+    "hasIonChangeDetectionService": true,
+    "privateForEachRemoved": true,
+    "privateAddBufferRemoved": true
+  },
+  "tile": {
+    "missing": false,
+    "count": 2,
+    "maximumScreenSpaceError": 9,
+    "skipLevelOfDetail": false,
+    "vectorGeoJson": true,
+    "vectorClassificationOnly": true,
+    "vectorKeepDecodedPositions": true,
+    "vectorBlendOption": 1,
+    "translucent": 1,
+    "featureLayers": [
+      {
+        "name": "alpha",
+        "show": true
+      },
+      {
+        "name": "beta",
+        "show": false
+      }
+    ],
+    "hide": {
+      "maximumScreenSpaceError": 16,
+      "skipLevelOfDetail": true,
+      "vectorGeoJson": false,
+      "vectorClassificationOnly": false,
+      "vectorKeepDecodedPositions": false,
+      "vectorBlendOption": 1,
+      "translucent": 1,
+      "featureLayers": [
+        {
+          "name": "alpha",
+          "show": true
+        },
+        {
+          "name": "beta",
+          "show": false
+        }
+      ]
+    }
+  },
+  "checks": [
+    {
+      "name": "Cesium pin 1.148.1",
+      "pass": true,
+      "extra": "1.148.1"
+    },
+    {
+      "name": "1.148 新規 exports(VectorPrimitive/CircleVectorPrimitive)",
+      "pass": true,
+      "extra": "{\"version\":\"1.148.1\",\"hasVectorPrimitive\":true,\"hasCircleVectorPrimitive\":true,\"hasGeoJsonFeatureLayerProvider\":true,\"hasIonChangeDetectionService\":true,\"privateForEachRemoved\":true,\"privateAddBufferRemoved\":true}"
+    },
+    {
+      "name": "1.148 新規 exports(FeatureLayer provider/Ion service)",
+      "pass": true,
+      "extra": "{\"version\":\"1.148.1\",\"hasVectorPrimitive\":true,\"hasCircleVectorPrimitive\":true,\"hasGeoJsonFeatureLayerProvider\":true,\"hasIonChangeDetectionService\":true,\"privateForEachRemoved\":true,\"privateAddBufferRemoved\":true}"
+    },
+    {
+      "name": "1.148 private glTF utility exports 削除",
+      "pass": true,
+      "extra": "{\"version\":\"1.148.1\",\"hasVectorPrimitive\":true,\"hasCircleVectorPrimitive\":true,\"hasGeoJsonFeatureLayerProvider\":true,\"hasIonChangeDetectionService\":true,\"privateForEachRemoved\":true,\"privateAddBufferRemoved\":true}"
+    },
+    {
+      "name": "3D Tiles tileset 読込(2件)",
+      "pass": true,
+      "extra": "{\"missing\":false,\"count\":2,\"maximumScreenSpaceError\":9,\"skipLevelOfDetail\":false,\"vectorGeoJson\":true,\"vectorClassificationOnly\":true,\"vectorKeepDecodedPositions\":true,\"vectorBlendOption\":1,\"translucent\":1,\"featureLayers\":[{\"name\":\"alpha\",\"show\":true},{\"name\":\"beta\",\"show\":false}],\"hide\":{\"maximumScreenSpaceError\":16,\"skipLevelOfDetail\":true,\"vectorGeoJson\":false,\"vectorClassificationOnly\":false,\"vectorKeepDecodedPositions\":false,\"vectorBlendOption\":1,\"translucent\":1,\"featureLayers\":[{\"name\":\"alpha\",\"show\":true},{\"name\":\"beta\",\"show\":false}]}}"
+    },
+    {
+      "name": "tileopts + sse 個別優先(maximumScreenSpaceError=9)",
+      "pass": true,
+      "extra": "9"
+    },
+    {
+      "name": "tileopts 汎用キー(skipLevelOfDetail=false)",
+      "pass": true,
+      "extra": "false"
+    },
+    {
+      "name": "vectorgeojson=on → vectorGeoJson",
+      "pass": true,
+      "extra": "true"
+    },
+    {
+      "name": "vectorclassonly=on → vectorClassificationOnly",
+      "pass": true,
+      "extra": "true"
+    },
+    {
+      "name": "vectorkeeppositions=on → vectorKeepDecodedPositions",
+      "pass": true,
+      "extra": "true"
+    },
+    {
+      "name": "vectorblend=translucent → BlendOption",
+      "pass": true,
+      "extra": "1/1"
+    },
+    {
+      "name": "FeatureLayerCollection 生成(alpha/beta)",
+      "pass": true,
+      "extra": "[{\"name\":\"alpha\",\"show\":true},{\"name\":\"beta\",\"show\":false}]"
+    },
+    {
+      "name": "featureshow=alpha → alpha 表示/beta 非表示",
+      "pass": true,
+      "extra": "[{\"name\":\"alpha\",\"show\":true},{\"name\":\"beta\",\"show\":false}]"
+    },
+    {
+      "name": "featurehide=beta → beta のみ非表示",
+      "pass": true,
+      "extra": "[{\"name\":\"alpha\",\"show\":true},{\"name\":\"beta\",\"show\":false}]"
+    },
+    {
+      "name": "viewer 生存・描画継続",
+      "pass": true,
+      "extra": "{\"destroyed\":false,\"ready\":true}"
+    }
+  ]
+}

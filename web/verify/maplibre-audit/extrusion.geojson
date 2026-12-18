@@ -1,0 +1,4 @@
+{"type":"FeatureCollection","features":[
+ {"type":"Feature","properties":{"name":"alpha20","fill":"#e41a1c","fill-opacity":0.2,"stroke":"#660000","stroke-width":1},"geometry":{"type":"Polygon","coordinates":[[[139.7600,35.6800],[139.7620,35.6800],[139.7620,35.6820],[139.7600,35.6820],[139.7600,35.6800]]]}},
+ {"type":"Feature","properties":{"name":"alpha100","fill":"#377eb8","fill-opacity":1,"stroke":"#003366","stroke-width":1},"geometry":{"type":"Polygon","coordinates":[[[139.7630,35.6800],[139.7650,35.6800],[139.7650,35.6820],[139.7630,35.6820],[139.7630,35.6800]]]}}
+]}

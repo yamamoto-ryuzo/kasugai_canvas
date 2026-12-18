@@ -1,0 +1,27 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>hub.mcp_browser_register — server</title>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+<style>body{font-family:system-ui,sans-serif;max-width:960px;margin:2em auto;padding:0 1em}code,pre{background:#f4f4f4;padding:.15em .4em;border-radius:4px}pre{padding:1em;overflow-x:auto}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:.4em .8em}.pass{color:#188038}.fail{color:#d93025}.skip{color:#e8710a}</style></head>
+<body><a href="../index.html">← server 一覧</a>
+<h1>✅ <code>hub.mcp_browser_register</code></h1>
+<table>
+<tr><th>name</th><td>mcp_browser_register</td></tr>
+<tr><th>kind</th><td>api_route</td></tr>
+<tr><th>source</th><td><code>server/src/bridge/mod.rs</code></td></tr>
+<tr><th>signature</th><td><code>POST,DELETE /mcp/browser/register</code></td></tr>
+<tr><th>summary</th><td>明示共有された Canvas ブラウザの MCP ツール登録・解除</td></tr>
+<tr><th>needs_runtime / standalone_ok</th><td>True / False</td></tr>
+<tr><th>depends</th><td>bridge-hub.exe :8511、信頼済み Canvas Origin</td></tr>
+</table>
+<h2>ロジック</h2><pre class="mermaid">flowchart LR
+  user[ユーザーが共有ON] -->|POST /mcp/browser/register| hub[bridge-hub]
+  hub -->|project/session/tools を登録| shared[McpShared]
+  user -->|共有OFF| del[DELETE /mcp/browser/register]
+  del --> shared</pre>
+<h2>検証手順</h2>
+<table><tr><th>standalone</th><td><code></code></td></tr>
+<tr><th>integrated</th><td><code>cargo test bridge::mcp_browser_route_tests</code></td></tr></table>
+<h2>最新結果</h2>
+<p class="pass"><b>✅ pass</b> — router 統合テストで登録・解除と不許可 Origin 拒否を確認</p>
+<p>実 bridge-hub :8511 と Chrome 実ブラウザから :8510・:8520・GitHub Pages Origin simulator の登録/解除を確認。</p>
+<script>mermaid.initialize({startOnLoad:true});</script>
+</body></html>

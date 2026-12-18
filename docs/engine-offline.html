@@ -81,7 +81,7 @@ flowchart LR
         <h2>2. Cesium 本体のローカル化（手順例）</h2>
         <p>バージョンは <code>cesium/index.html</code> のピンに合わせてください。他エンジンも同じ考え方です。</p>
         <ol>
-          <li><strong>Cesium の取得</strong> — <code>cesium@1.147.0</code> の <code>Build/Cesium/</code> 一式を取得します
+          <li><strong>Cesium の取得</strong> — <code>cesium@1.148.1</code> の <code>Build/Cesium/</code> 一式を取得します
             （npm パッケージ <code>cesium</code>、GitHub Release、jsdelivr いずれでも同じ内容です）。
             <code>Cesium.js</code> 単体では動きません — <code>Workers/</code>・<code>Assets/</code>・<code>Widgets/</code>・<code>ThirdParty/</code> を含む<strong>ディレクトリ丸ごと</strong>が必要です</li>
           <li><strong>配置</strong> — <code>web/engine/cesium/</code> に Build/Cesium の中身を置きます
@@ -107,7 +107,7 @@ flowchart LR
         <table>
           <thead><tr><th>エンジン</th><th>ダウンロードするもの</th><th>差し替え箇所</th></tr></thead>
           <tbody>
-            <tr><td><code>maplibre</code></td><td><code>maplibre-gl@6.19.0</code> の <code>dist/maplibre-gl.mjs</code> + <code>maplibre-gl.css</code> → <code>engine/maplibre/</code></td><td><code>index.html</code> の css と <code>app.js</code> 先頭の import</td></tr>
+            <tr><td><code>maplibre</code></td><td><code>maplibre-gl@6.22.0</code> の <code>dist/maplibre-gl.mjs</code> + <code>maplibre-gl.css</code> → <code>engine/maplibre/</code></td><td><code>index.html</code> の css と <code>app.js</code> 先頭の import</td></tr>
             <tr><td><code>openlayers</code></td><td><code>ol@10.11.0</code> のモジュール一式 ＋ <code>rbush</code>/<code>earcut</code>/<code>pbf</code>/<code>geotiff</code>/<code>zarrita</code> → <code>engine/ol/</code> 等</td><td><code>index.html</code> の importmap と <code>app.js</code> 先頭の import 群</td></tr>
             <tr><td><code>leaflet</code></td><td><code>leaflet@1.9.4</code> の <code>dist/leaflet.js</code> + <code>leaflet.css</code>（+ images）→ <code>engine/leaflet/</code></td><td><code>index.html</code> の script/link</td></tr>
           </tbody>

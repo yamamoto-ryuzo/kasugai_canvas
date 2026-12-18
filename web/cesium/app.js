@@ -3717,6 +3717,76 @@ async function clipPolygonRings(item) {
   return rings;
 }
 
+// tileopts=<JSON> / vector*= の値を Cesium3DTileset コンストラクタオプションへ変換する。
+// 「JSON のキー名 = Cesium オプション名」方式。enum は文字列名を解決し、
+// 色・NearFarScalar・Cartesian 配列など JSON で表せる Cesium 型だけここで復元する。
+// 未知キーは Cesium 側で無視されるためそのまま渡す(将来版の新規オプション逃がし)。
+function convertTilesetOptionValue(key, value) {
+  const k = String(key || "").toLowerCase();
+  if (typeof value === "string") {
+    const enumMaps = {
+      classificationtype: ["ClassificationType", { terrain: "TERRAIN", cesium3dtile: "CESIUM_3D_TILE", both: "BOTH" }],
+      vectorblendoption: ["BlendOption", { opaque: "OPAQUE", translucent: "TRANSLUCENT" }],
+      heightreference: ["HeightReference", { none: "NONE", clamp: "CLAMP_TO_GROUND", clamptoground: "CLAMP_TO_GROUND", relative: "RELATIVE_TO_GROUND", relativetoground: "RELATIVE_TO_GROUND" }],
+      splitdirection: ["SplitDirection", { left: "LEFT", right: "RIGHT", none: "NONE" }],
+    };
+    const enumDef = enumMaps[k];
+    if (enumDef) {
+      const [enumName, aliases] = enumDef;
+      const enumObj = Cesium[enumName];
+      const normalized = String(value).replace(/[\s_-]+/g, "").toLowerCase();
+      const enumKey = aliases[normalized] || String(value).toUpperCase();
+      if (enumObj?.[enumKey] !== undefined) return enumObj[enumKey];
+    }
+    if (/color$/i.test(String(key)) && !/^https?:\/\//i.test(value)) {
+      try { return Cesium.Color.fromCssColorString(value); } catch { return value; }
+    }
+    return value;
+  }
+  if (Array.isArray(value) && value.every(n => typeof n === "number")) {
+    // Cesium3DTileset の2要素ベクトル(例: imageBasedLightingFactor)は Cartesian2。
+    // NearFarScalar を取るオプションは現行 ConstructorOptions に無いため拡大解釈しない
+    if (/factor$/i.test(String(key)) && value.length === 2) return new Cesium.Cartesian2(...value);
+  }
+  return value;
+}
+
+function applyTilesetConstructorSpec(tilesetOptions, jsonText) {
+  try {
+    const spec = JSON.parse(jsonText);
+    if (!spec || typeof spec !== "object" || Array.isArray(spec)) return;
+    for (const [key, value] of Object.entries(spec)) {
+      tilesetOptions[key] = convertTilesetOptionValue(key, value);
+    }
+  } catch (error) {
+    console.warn("tileopts= の JSON 解釈に失敗しました:", error);
+  }
+}
+
+// featureshow=<名前,…> / featurehide=<名前,…> → 3D Tiles 1.1 groups 由来の
+// FeatureLayer.show(1.148 実験的 API)。show 指定時は列挙外を隠し、hide は個別に隠す。
+function applyTilesetFeatureLayers(item, tileset) {
+  try {
+    const layers = tileset?.featureLayers;
+    if (!layers || typeof layers.length !== "number" || !layers.length) return;
+    const splitNames = value => String(value || "").split(",").map(s => s.trim()).filter(Boolean);
+    const showNames = splitNames(item.featureShow);
+    const hideNames = splitNames(item.featureHide);
+    if (showNames.length) {
+      const wanted = new Set(showNames);
+      for (let i = 0; i < layers.length; i++) {
+        const layer = layers.get(i);
+        if (layer) layer.show = wanted.has(layer.name);
+      }
+    }
+    for (const name of hideNames) {
+      for (const layer of layers.getByName?.(name) || []) layer.show = false;
+    }
+  } catch (error) {
+    console.warn(`3D Tiles featureLayers の適用に失敗しました: ${item.url}`, error);
+  }
+}
+
 // 3dtiles: 行の追加オプション → 未露出 Cesium3DTileset プロパティ(engine-3dtiles 監査)。
 // clippoly=/clipinverse= / customshader= / colorblend=・blendamount= / splitdir= /
 // debug= / pcshade= / tiletime=。失敗は警告のみでタイルセット全体は落とさない
@@ -5612,6 +5682,9 @@ async function refreshLayersImpl() {
     if (item.type === "3dtiles") {
       try {
         const tilesetOptions = getCesiumTilesetOptions();
+        // tileopts=<JSON>: ConstructorOptions 全般の逃がし(engine-cesium 監査)。
+        // 先に適用し、sse=/debug=/foveated=/vector*= 等の個別指定を優先する
+        if (item.tileOptsJson) applyTilesetConstructorSpec(tilesetOptions, item.tileOptsJson);
         // sse=<n>: レイヤー単位の maximumScreenSpaceError 上書き(未指定はグローバル設定)
         if (Number.isFinite(item.tilesetSse)) tilesetOptions.maximumScreenSpaceError = item.tilesetSse;
         // ionkey=<トークン>: Cesium ion アセット(osm 建物等)用のアクセストークン
@@ -5622,6 +5695,11 @@ async function refreshLayersImpl() {
         if (Number.isFinite(item.foveatedCone)) tilesetOptions.foveatedConeSize = item.foveatedCone;
         if (Number.isFinite(item.foveatedMin)) tilesetOptions.foveatedMinimumScreenSpaceErrorRelaxation = item.foveatedMin;
         if (Number.isFinite(item.foveatedDelay)) tilesetOptions.foveatedTimeDelay = item.foveatedDelay;
+        // vector*= は tileopts= の後に適用し、個別指定を優先する
+        if (item.vectorGeoJson !== undefined) tilesetOptions.vectorGeoJson = item.vectorGeoJson;
+        if (item.vectorClassificationOnly !== undefined) tilesetOptions.vectorClassificationOnly = item.vectorClassificationOnly;
+        if (item.vectorKeepDecodedPositions !== undefined) tilesetOptions.vectorKeepDecodedPositions = item.vectorKeepDecodedPositions;
+        if (item.vectorBlendOption !== undefined) tilesetOptions.vectorBlendOption = item.vectorBlendOption;
         // url=osm 予約トークン → Cesium ion の OSM Buildings(createOsmBuildingsAsync)
         const tileset = item.osmBuildings
           ? await Cesium.createOsmBuildingsAsync(tilesetOptions)
@@ -5638,6 +5716,8 @@ async function refreshLayersImpl() {
         }
         // clippoly=/customshader=/colorblend=/splitdir=/debug=/pcshade=/tiletime=
         await applyTilesetExtras(item, tileset);
+        // featureshow=/featurehide= → 3D Tiles 1.1 groups の FeatureLayer.show
+        applyTilesetFeatureLayers(item, tileset);
         viewer.scene.primitives.add(tileset);
         activePrimitives.push(tileset);
         layerRuntimeTargets.set(item.id, tileset);
@@ -8633,6 +8713,30 @@ function applyInspector(text) {
         // tiletime=<ISO8601>: time-dynamic タイルセットの表示時刻(tileset.time)
         const ttOpt = parts.find(part => /^tiletime\s*=\s*\S/i.test(part));
         if (ttOpt) item.tileTime = ttOpt.slice(ttOpt.indexOf("=") + 1).trim();
+        // --- Cesium 1.148 vector tiles / ConstructorOptions の露出(engine-cesium 監査) ---
+        // tileopts=<JSON>: Cesium3DTileset ConstructorOptions 全般の一括指定。
+        // JSON のキーは Cesium 名のまま(camelCase)。個別キーより先に読み、個別指定が勝つ
+        const topts = parts.find(part => /^tileopts\s*=\s*\S/i.test(part));
+        if (topts) item.tileOptsJson = topts.slice(topts.indexOf("=") + 1).trim();
+        // vectorgeojson=on: MAXAR_content_geojson を Model ではなく vector primitive で読む(1.148)
+        const vgjOpt = parts.find(part => /^(?:vectorgeojson|vectorgj)\s*=\s*\S/i.test(part));
+        if (vgjOpt) item.vectorGeoJson = !/=\s*(off|none|false|0)\s*$/i.test(vgjOpt);
+        // vectorclassonly=on / vectorkeeppositions=on / vectorblend=opaque|translucent
+        const vcoOpt = parts.find(part => /^(?:vectorclassonly|vectorclassificationonly)\s*=\s*\S/i.test(part));
+        if (vcoOpt) item.vectorClassificationOnly = !/=\s*(off|none|false|0)\s*$/i.test(vcoOpt);
+        const vkpOpt = parts.find(part => /^(?:vectorkeeppositions|vectorkeepdecodedpositions)\s*=\s*\S/i.test(part));
+        if (vkpOpt) item.vectorKeepDecodedPositions = !/=\s*(off|none|false|0)\s*$/i.test(vkpOpt);
+        const vbOpt = parts.find(part => /^vectorblend\s*=\s*\S/i.test(part));
+        if (vbOpt) {
+          const v = vbOpt.slice(vbOpt.indexOf("=") + 1).trim().replace(/[\s_-]+/g, "").toUpperCase();
+          const blend = { OPAQUE: "OPAQUE", TRANSLUCENT: "TRANSLUCENT" }[v];
+          if (blend && Cesium.BlendOption?.[blend] !== undefined) item.vectorBlendOption = Cesium.BlendOption[blend];
+        }
+        // featureshow=名前,… / featurehide=名前,…: 3D Tiles 1.1 groups の FeatureLayer 表示制御(1.148)
+        const fsOpt = parts.find(part => /^(?:featureshow|featurelayershow)\s*=\s*\S/i.test(part));
+        if (fsOpt) item.featureShow = fsOpt.slice(fsOpt.indexOf("=") + 1).trim();
+        const fhOpt = parts.find(part => /^(?:featurehide|featurelayerhide)\s*=\s*\S/i.test(part));
+        if (fhOpt) item.featureHide = fhOpt.slice(fhOpt.indexOf("=") + 1).trim();
       }
       // render=primitive|entity: ベクター系の描画方式指定(duckdb:/sql: と同じ意味。
       // primitive は GeoJsonPrimitive バッチ描画、entity は GeoJsonDataSource 描画)
