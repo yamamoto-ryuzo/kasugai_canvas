@@ -1,7 +1,7 @@
 # server — 完全ロジックシート (feature-verify)
 
 - 種別: `rust_app` / バージョン: `7.3.5` / 生成: 2026-12-18 / 機能数: 66
-- 結果: pass=46 fail=1 skip=19 untested=0
+- 結果: pass=47 fail=0 skip=19 untested=0
 - driver: `http` detect=`GET http://127.0.0.1:8510/health -> {status:ok,name:kasugai_canvas} / 8511も同様` launch=`server/target/debug/kasugai_canvas.exe --no-browser または cargo run -p kasugai_canvas`
 
 ## トポロジ
@@ -831,13 +831,13 @@ sequenceDiagram
   H-->>M: tools/call result
 ```
 
-### `hub.mcp_browser_control` ❌ MCP direct Canvas control
+### `hub.mcp_browser_control` ✅ MCP direct Canvas control
 - kind=ai_integration / source=`web/shared/ai-chat.js; server/src/bridge/common.rs; server/src/bridge/mod.rs`
 - Canvas の AI → データソースで明示共有ONにした場合だけ、`activeChatTools` を登録して外部MCPクライアントから呼べる
 - CDN/WebGIS とアプリ版で同じ loopback bridge-hub を使用。ブラウザは既存 `executeChatTool` で実行し、確認ダイアログも共有する
 - standalone: `cargo test --locked` — 27 tests pass; `cargo check --locked` pass. Route regressions cover explicit-share-off/expiry gating, internal `/mcp` provider compatibility, Origin rejection, and browser result round-trip
 - integrated: 実ブラウザの共有ON後、外部MCP client から tools/list と getCamera を呼ぶ
-- 結果: **fail** — 現行 `web/` の :8510 app・:8520 static・GitHub Pages Origin fixture は Playwright + Chrome 159 と公式 `@modelcontextprotocol/sdk 1.32.3` でpass。実公開stable/unstableは version 7.3.4 だが `cesium/index.html` / `shared/ai-chat.js` にMCP bridgeがなく、ライブUIに共有toggleなし。CDN同期は明示許可待ち
+- 結果: **pass** — app 7.3.5 は76 tools、公開stable/unstable 7.3.5 は各69 tools。Playwright + Chrome 159 と公式 `@modelcontextprotocol/sdk 1.32.3` で tools/list / getCamera を実行し、ブラウザの実結果を確認。共有OFF後は0 tools、pageerror 0（2026-12-18）
 
 ```mermaid
 sequenceDiagram
@@ -1048,7 +1048,7 @@ flowchart LR
 | `hub.mcp_browser_register` | api_route | ● | - | ✅ pass |
 | `hub.mcp_browser_actions` | api_route | ● | - | ✅ pass |
 | `hub.mcp_browser_results` | api_route | ● | - | ✅ pass |
-| `hub.mcp_browser_control` | ai_integration | ● | ● | ❌ fail |
+| `hub.mcp_browser_control` | ai_integration | ● | ● | ✅ pass |
 | `hub.vector_status` | api_route | ● | - | ✅ pass |
 | `hub.vector_sources` | api_route | ● | - | ✅ pass |
 | `hub.vector_source` | api_route | ● | - | ✅ pass |

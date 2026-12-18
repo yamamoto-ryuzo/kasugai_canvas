@@ -2,7 +2,7 @@
 <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
 <style>body{font-family:system-ui,sans-serif;max-width:960px;margin:2em auto;padding:0 1em}code,pre{background:#f4f4f4;padding:.15em .4em;border-radius:4px}pre{padding:1em;overflow-x:auto}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:.4em .8em}.pass{color:#188038}.fail{color:#d93025}.skip{color:#e8710a}</style></head>
 <body><a href="../index.html">← server 一覧</a>
-<h1>❌ <code>hub.mcp_browser_control</code></h1>
+<h1>✅ <code>hub.mcp_browser_control</code></h1>
 <table>
 <tr><th>name</th><td>MCP direct Canvas control</td></tr>
 <tr><th>kind</th><td>ai_integration</td></tr>
@@ -30,9 +30,9 @@
 <table><tr><th>standalone</th><td><code>cargo test --locked</code></td></tr>
 <tr><th>integrated</th><td>共有をONにし、ローカル MCP クライアントから表示 endpoint の <code>tools/list</code> と <code>getCamera</code> を呼ぶ</td></tr></table>
 <h2>最新結果</h2>
-<p class="fail"><b>❌ fail</b> — 現行 <code>web/</code> を使った :8510 app、:8520 static、GitHub Pages Origin fixture は Playwright + Chrome 159 でpass。公式 <code>@modelcontextprotocol/sdk 1.32.3</code> の connect/listTools/callTool getCamera で実ブラウザ結果の往復を確認。一方、公開CDN stable/unstable は 7.3.4 を配信しているが、MCP共有toggleがなく直接MCPを使えない。</p>
+<p class="pass"><b>✅ pass</b> — 7.3.5 app と公開 stable/unstable の両方で、Playwright + Chrome 159 と公式 <code>@modelcontextprotocol/sdk 1.32.3</code> による <code>tools/list</code> / <code>getCamera</code> を確認。app は76 tools、各CDNは69 toolsを公開し、ブラウザ実行結果を返した。共有OFF後は0 tools、pageerror 0。</p>
 <p class="pass"><b>✅ server tests pass</b> — <code>cargo test --locked</code> で27 tests pass、<code>cargo check --locked</code> もpass。MCP route regressions verify untrusted Origin rejection, browser tool result round-trip, and that direct <code>/mcp/{project}</code> hides legacy provider tools when sharing is off or its session expires while internal <code>/mcp</code> remains available.</p>
-<p>公開URLの <code>cesium/index.html</code> と <code>shared/ai-chat.js</code> は両チャンネルで HTTP 200 だが、<code>mcp-canvas-bridge-enabled</code> / <code>setMcpBrowserBridgeEnabled</code> が見つからず、実ブラウザの管理→AIにもtoggleがない。CDNへの同期・pushは未実施で、明示許可後の別作業。</p>
+<p>公開 stable/unstable の <code>version.json</code> はともに 7.3.5。GitHub Pages の公開後に両チャンネルから実E2Eを再実行し、共有ON/OFFと実結果の往復を確認。</p>
 <p>共有はページの sessionStorage に保存し、OFF で解除、ページ終了後はハブ側で失効する。ハブは loopback のみで待受け、browser 登録系は信頼済み Canvas Origin に限定。</p>
 <script>mermaid.initialize({startOnLoad:true});</script>
 </body></html>

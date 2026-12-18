@@ -3,7 +3,7 @@
 <style>body{font-family:system-ui,sans-serif;max-width:1200px;margin:2em auto;padding:0 1em}code{background:#f4f4f4;padding:.1em .3em;border-radius:3px}table{border-collapse:collapse;width:100%;font-size:.85em}td,th{border:1px solid #ddd;padding:.3em .6em;text-align:left}tr.pass td:nth-child(5){color:#188038}tr.fail td:nth-child(5){color:#d93025}tr.skip td:nth-child(5){color:#e8710a}.stat{display:inline-block;margin-right:1.5em;font-size:1.1em}</style></head>
 <body><a href="../../verify/index.html">← 全体ダッシュボード</a>
 <h1>server <small>v7.3.5 — 2026-12-18</small></h1>
-<p><span class="stat">✅ pass <b>46</b></span><span class="stat">❌ fail <b>1</b></span><span class="stat">⏭ skip <b>19</b></span><span class="stat">計 <b>66</b></span></p>
+<p><span class="stat">✅ pass <b>47</b></span><span class="stat">❌ fail <b>0</b></span><span class="stat">⏭ skip <b>19</b></span><span class="stat">計 <b>66</b></span></p>
 <pre class="mermaid">flowchart TB
   client[ブラウザ/外部クライアント] -->|HTTP :8510| axum[Axum Router]
   axum --> api[/api/* ハンドラ群 main.rs/]
@@ -19,6 +19,6 @@
 <tr class="pass"><td><a href="features/hub.mcp_browser_register.html"><code>hub.mcp_browser_register</code></a></td><td>api_route</td><td>●</td><td></td><td>✅ pass</td><td>registration + origin gate</td></tr>
 <tr class="pass"><td><a href="features/hub.mcp_browser_actions.html"><code>hub.mcp_browser_actions</code></a></td><td>api_route</td><td>●</td><td></td><td>✅ pass</td><td>tool-call action delivery</td></tr>
 <tr class="pass"><td><a href="features/hub.mcp_browser_results.html"><code>hub.mcp_browser_results</code></a></td><td>api_route</td><td>●</td><td></td><td>✅ pass</td><td>result returned to MCP caller</td></tr>
-<tr class="fail"><td><a href="features/hub.mcp_browser_control.html"><code>hub.mcp_browser_control</code></a></td><td>ai_integration</td><td>●</td><td>●</td><td>❌ fail</td><td>Source/app pass; published stable/unstable 7.3.4 lacks MCP UI</td></tr></table>
+<tr class="pass"><td><a href="features/hub.mcp_browser_control.html"><code>hub.mcp_browser_control</code></a></td><td>ai_integration</td><td>●</td><td>●</td><td>✅ pass</td><td>app + public stable/unstable 7.3.5; official MCP SDK E2E passed</td></tr></table>
 <script>mermaid.initialize({startOnLoad:true});</script>
 </body></html>
