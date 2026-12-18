@@ -151,13 +151,27 @@ style SVC fill:#e6f4ea
 </div>        
 </div>        
 <p>
-<small>逆方向の「外部 → ブラウザを操る」はアプリ本体（
+<small>逆方向の「外部 → ブラウザを操る」は、外部MCPクライアントから bridge-hub のMCPへ接続する方法と、ローカルプロセスからアプリ本体（
 <code>127.0.0.1:8510
 </code>）の 
 <code>/api/command
-</code> 経路です。
+</code> を使う方法があります。MCP の設定手順は次節を参照してください。
 </small>
 </p>        
+<div class="url-box">
+<h3>外部 MCP クライアントから Canvas を直接操作
+</h3>
+<p>Canvas 内のチャットを経由せず、Claude Desktop など同じ PC 上の MCP クライアントから現在の地図を操作する場合は、管理（⚙）→ AI → データソースで「ローカル MCP 接続を有効にする」を ON にします。表示された URL を MCP クライアントへ登録してください:
+</p>
+<pre>
+<code>http://127.0.0.1:8511/mcp/&lt;project-id&gt;
+</code>
+</pre>
+<p>これはアプリ版（:8510）と CDN/WebGIS の両方で使える同じローカル bridge-hub の MCP エンドポイントです。ブラウザがツール定義をハブへ登録し、MCP の tools/call を受けるとブラウザが <code>executeChatTool</code> で実行して結果を MCP クライアントへ返します。アプリの高権限機能は実行環境の capabilities で除外され、破壊的操作には Canvas の確認ダイアログが残ります。
+</p>
+<p><strong>共有は明示的な ON が必要で、ブラウザページを開いている間だけ有効</strong>です。OFF にすると登録を解除します。CDN 版では Chrome のローカルネットワークアクセス許可と、同じ PC への bridge-hub インストールが必要です。ハブは <code>127.0.0.1</code> のみで待ち受けるため、この URL をインターネットへ公開しないでください。
+</p>
+</div>
 <div class="url-box">          
 <h3>通信シーケンス（queued-action 往復）
 </h3>          

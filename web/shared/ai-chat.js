@@ -189,6 +189,9 @@ const GITHUB_ACCESS_TOKEN_URL = "https://github.com/login/oauth/access_token";
 let webgisHub = undefined; // {endpoint, providers:{...}} = 検出 / null = 未検出
 let webgisHubAt = 0;
 const WEBGIS_HUB_TTL_MS = 15000;
+const MCP_BROWSER_BRIDGE_KEY = "canvasMcpBridgeEnabled";
+let mcpBrowserBridgeRunning = false;
+let mcpBrowserBridgeSession = null;
 // Chrome LNA でローカル疎通がブロック確定した場合 true（denied は再プロンプト
 // されないため、ハブ未検出ではなくブロック診断へ回す判定材料）
 let webgisHubBlocked = false;
@@ -202,6 +205,132 @@ function webgisHubLnaState() {
   if (webgisHubBlocked) return "denied";
   if (webgisHubPermWatch) return "prompt";
   return null;
+}
+function mcpBrowserBridgeEnabled() {
+  try { return sessionStorage.getItem(MCP_BROWSER_BRIDGE_KEY) === "true"; } catch (e) { return false; }
+}
+function setMcpBrowserBridgeStatus(message) {
+  const status = document.querySelector("#mcp-canvas-bridge-status");
+  if (status) status.textContent = message || "";
+}
+function mcpHubBaseUrl(hub) {
+  return hub?.endpoint?.replace(/\/agent\/?$/, "") || "";
+}
+async function unregisterMcpBrowserSession(session) {
+  if (!session?.sessionId) return;
+  try {
+    await fetch(`${session.base}/mcp/browser/register`, {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ project: session.project, sessionId: session.sessionId }),
+    });
+  } catch (e) { /* Hub shutdown or tab close */ }
+}
+function setMcpBrowserBridgeEnabled(enabled) {
+  try { sessionStorage.setItem(MCP_BROWSER_BRIDGE_KEY, enabled ? "true" : "false"); } catch (e) {}
+  if (enabled) {
+    setMcpBrowserBridgeStatus(t("mcp.canvasBridge.connecting"));
+    startMcpBrowserBridge();
+    return;
+  }
+  const session = mcpBrowserBridgeSession;
+  mcpBrowserBridgeSession = null;
+  if (session) void unregisterMcpBrowserSession(session);
+  const endpointInput = document.querySelector("#mcp-canvas-bridge-url");
+  if (endpointInput) endpointInput.value = "";
+  setMcpBrowserBridgeStatus(t("mcp.canvasBridge.disabled"));
+}
+function startMcpBrowserBridge() {
+  if (mcpBrowserBridgeRunning || !mcpBrowserBridgeEnabled()) return;
+  mcpBrowserBridgeRunning = true;
+  void (async () => {
+    try {
+      while (mcpBrowserBridgeEnabled()) {
+        try {
+          const hub = await probeWebgisHub();
+          if (!hub) {
+            const statusKey = webgisHubLnaState() === "denied"
+              ? "mcp.canvasBridge.permissionDenied"
+              : "mcp.canvasBridge.waiting";
+            setMcpBrowserBridgeStatus(t(statusKey));
+            await new Promise(resolve => setTimeout(resolve, 3000));
+            continue;
+          }
+          const base = mcpHubBaseUrl(hub);
+          const project = chatProjectId();
+          if (mcpBrowserBridgeSession
+            && (mcpBrowserBridgeSession.base !== base || mcpBrowserBridgeSession.project !== project)) {
+            await unregisterMcpBrowserSession(mcpBrowserBridgeSession);
+            mcpBrowserBridgeSession = null;
+          }
+
+          const register = await fetch(`${base}/mcp/browser/register`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            cache: "no-store",
+            body: JSON.stringify({
+              project,
+              sessionId: mcpBrowserBridgeSession?.sessionId,
+              tools: activeChatTools()[0]?.functionDeclarations || [],
+            }),
+          });
+          const registration = await register.json().catch(() => ({}));
+          if (!register.ok || !registration.sessionId) {
+            throw new Error(registration.error || `HTTP ${register.status}`);
+          }
+          mcpBrowserBridgeSession = { base, project, sessionId: registration.sessionId };
+          const endpoint = `${base}/mcp/${encodeURIComponent(project)}`;
+          const endpointInput = document.querySelector("#mcp-canvas-bridge-url");
+          if (endpointInput) endpointInput.value = endpoint;
+          setMcpBrowserBridgeStatus(t("mcp.canvasBridge.connected", { project }));
+
+          const query = new URLSearchParams({
+            project,
+            sessionId: registration.sessionId,
+            wait: "25",
+          });
+          const actionsResponse = await fetch(`${base}/mcp/browser/actions?${query}`, {
+            cache: "no-store",
+            signal: AbortSignal.timeout(30000),
+          });
+          const actionsData = await actionsResponse.json().catch(() => ({}));
+          if (!actionsResponse.ok) throw new Error(actionsData.error || `HTTP ${actionsResponse.status}`);
+
+          for (const action of Array.isArray(actionsData.actions) ? actionsData.actions : []) {
+            if (!action || typeof action.id !== "string" || typeof action.name !== "string") continue;
+            let result;
+            let ok = true;
+            try {
+              result = await executeChatTool(action.name, action.args || {});
+              ok = result?.ok !== false;
+            } catch (error) {
+              ok = false;
+              result = { message: String(error && error.message || error) };
+            }
+            await fetch(`${base}/mcp/browser/results`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                project,
+                sessionId: registration.sessionId,
+                id: action.id,
+                ok,
+                result: result ?? null,
+              }),
+            });
+          }
+        } catch (error) {
+          if (!mcpBrowserBridgeEnabled()) break;
+          setMcpBrowserBridgeStatus(t("mcp.canvasBridge.error", {
+            error: String(error?.message || error),
+          }));
+          await new Promise(resolve => setTimeout(resolve, 3000));
+        }
+      }
+    } finally {
+      mcpBrowserBridgeRunning = false;
+    }
+  })();
 }
 function watchWebgisHubPermission(perm) {
   if (!perm || webgisHubPermWatch === perm) return;
@@ -383,6 +512,79 @@ function setupDataSources() {
   const boxStatus = document.querySelector("#box-status");
   const allowWriteInput = document.querySelector("#mcp-allow-write");
   const setStatus = message => { if (status) status.textContent = message || ""; };
+
+  if (!document.querySelector("#mcp-canvas-bridge")) {
+    const share = document.createElement("div");
+    share.id = "mcp-canvas-bridge";
+    const title = document.createElement("div");
+    title.className = "section-title";
+    title.textContent = t("mcp.canvasBridge.title");
+    const hint = document.createElement("p");
+    hint.className = "hint";
+    hint.textContent = t("mcp.canvasBridge.hint");
+    const label = document.createElement("label");
+    label.style.display = "block";
+    const toggle = document.createElement("input");
+    toggle.id = "mcp-canvas-bridge-enabled";
+    toggle.type = "checkbox";
+    toggle.checked = mcpBrowserBridgeEnabled();
+    const labelText = document.createElement("span");
+    labelText.textContent = t("mcp.canvasBridge.enable");
+    label.append(toggle, " ", labelText);
+    const endpointLabel = document.createElement("label");
+    endpointLabel.className = "field-label";
+    endpointLabel.htmlFor = "mcp-canvas-bridge-url";
+    endpointLabel.textContent = t("mcp.canvasBridge.endpoint");
+    const endpointRow = document.createElement("div");
+    endpointRow.style.display = "flex";
+    endpointRow.style.gap = "6px";
+    endpointRow.style.flexWrap = "wrap";
+    const endpoint = document.createElement("input");
+    endpoint.id = "mcp-canvas-bridge-url";
+    endpoint.type = "url";
+    endpoint.readOnly = true;
+    endpoint.size = 36;
+    endpoint.autocomplete = "off";
+    endpoint.style.maxWidth = "100%";
+    endpoint.style.minWidth = "0";
+    endpoint.style.flex = "1 1 220px";
+    const copy = document.createElement("button");
+    copy.id = "mcp-canvas-bridge-copy";
+    copy.type = "button";
+    copy.textContent = t("mcp.canvasBridge.copy");
+    copy.addEventListener("click", async () => {
+      if (!endpoint.value) return;
+      try {
+        await navigator.clipboard.writeText(endpoint.value);
+        setMcpBrowserBridgeStatus(t("mcp.canvasBridge.copied"));
+      } catch (error) {
+        setMcpBrowserBridgeStatus(t("mcp.canvasBridge.error", {
+          error: String(error?.message || error),
+        }));
+      }
+    });
+    endpointRow.append(endpoint, copy);
+    const bridgeStatus = document.createElement("p");
+    bridgeStatus.id = "mcp-canvas-bridge-status";
+    bridgeStatus.className = "hint";
+    bridgeStatus.setAttribute("aria-live", "polite");
+    share.append(title, hint, label, endpointLabel, endpointRow, bridgeStatus);
+    const firstSection = panel.querySelector(".section-title");
+    panel.insertBefore(share, firstSection || panel.firstChild);
+    toggle.addEventListener("change", () => setMcpBrowserBridgeEnabled(toggle.checked));
+    if (toggle.checked) {
+      const session = mcpBrowserBridgeSession;
+      if (session) {
+        endpoint.value = `${session.base}/mcp/${encodeURIComponent(session.project)}`;
+        setMcpBrowserBridgeStatus(t("mcp.canvasBridge.connected", { project: session.project }));
+      } else {
+        setMcpBrowserBridgeStatus(t("mcp.canvasBridge.connecting"));
+      }
+      startMcpBrowserBridge();
+    } else {
+      setMcpBrowserBridgeStatus(t("mcp.canvasBridge.disabled"));
+    }
+  }
 
   if (boxClientInput) boxClientInput.value = getBoxClientId();
   if (allowWriteInput) allowWriteInput.checked = getMcpAllowWrite();
@@ -6019,6 +6221,7 @@ export function startAiBackend() {
   void connectEnabledMcpServers();
   void autoConnectQgis();
   startRemoteCommandLoop();
+  if (mcpBrowserBridgeEnabled()) startMcpBrowserBridge();
 }
 
 // 起動時の QGIS Live 自動接続。稼働中のセッションを検出できれば
