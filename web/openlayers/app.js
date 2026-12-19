@@ -51,7 +51,7 @@ import { formatLatLng } from "../shared/coords-format.js";
 import { installLocalCrsUI } from "../shared/coords-local.js";
 
 import { groundDeckTileset, groundDeckBuildingBases } from "../shared/deck-ground.js";
-import { buildDeckDrapeLayers, invalidateDeckTerrainCovers, isGoogle3dTilesUrl, withGoogleTileKey, ensureGoogleTileKeyFetch, parseDeckTile3dOpts, applyI3sMeshSubLayerType, ensureI3sLoader, deckWantsI3s } from "../shared/deck-drape.js";
+import { buildDeckDrapeLayers, invalidateDeckTerrainCovers, isGoogle3dTilesUrl, withGoogleTileKey, ensureGoogleTileKeyFetch, parseDeckTile3dOpts, applyI3sMeshSubLayerType, ensureI3sLoader, deckWantsI3s, ensureCesiumIonLoader, deckWantsCesiumIon } from "../shared/deck-drape.js";
 import { qmlLegendSwatchDataUrl, defaultVectorLegendSpec } from "../shared/qml-2d.js";
 import Style from "https://cdn.jsdelivr.net/npm/ol@10.11.0/style/Style.js";
 import Fill from "https://cdn.jsdelivr.net/npm/ol@10.11.0/style/Fill.js";
@@ -309,6 +309,31 @@ const deckDefs = new globalThis.Map(); // lid("deck-N") → { item, url, opacity
 // basemap-drape-3dtiles・drape-xyz/​geojson-tiles3d）に相当）
 const drapeTiles3d = { enabled: true, basemap: true, xyz: true, vector: true, google: false };
 
+// OL ビューを deck viewState へ反映する。初期化が OL の初回 postrender より
+// 後れると base=none では以後の postrender が発生せず世界全体(zoom0)のまま
+// 残るため、ensureDeck 直後にも必ず1回呼ぶ（Leaflet 版と同じ対策）
+function syncDeckView() {
+  if (!deckInst) return;
+  const size = map.getSize();
+  if (!size) return;
+  const view = map.getView();
+  const [lon, lat] = toLonLat(view.getCenter() || [0, 0]);
+  deckInst.setProps({
+    width: size[0],
+    height: size[1],
+    viewState: {
+      longitude: lon,
+      latitude: lat,
+      zoom: (view.getZoom() ?? 0) - 1,
+      bearing: -(view.getRotation() * 180 / Math.PI),
+      pitch: 0,
+      // 3D Tiles の地表面以下の頂点が far クリップされないよう引き上げる
+      // （既定 1.01 では pitch0 の俯瞰で z<0 のメッシュが丸ごと消える）
+      farZMultiplier: 10,
+    },
+  });
+}
+
 async function ensureDeck() {
   const deck = await loadDeck();
   if (deckInst) return deckInst;
@@ -325,6 +350,7 @@ async function ensureDeck() {
     useDevicePixels: true,
   });
   window.kascDeckInst = deckInst; // デバッグ/外部連携用参照（kascMap と同じ公開範囲）
+  syncDeckView();
   return deckInst;
 }
 
@@ -427,27 +453,7 @@ async function syncDeckLayersAsync() {
 
 // OL の各フレームでビューを deck へ反映する。OL zoom0=世界256px / deck(Mapbox系)
 // zoom0=世界512px なので -1 換算。bearing は OL 回転(反時計)の符号反転、pitch は 0 固定
-map.on("postrender", () => {
-  if (!deckInst) return;
-  const size = map.getSize();
-  if (!size) return;
-  const view = map.getView();
-  const [lon, lat] = toLonLat(view.getCenter() || [0, 0]);
-  deckInst.setProps({
-    width: size[0],
-    height: size[1],
-    viewState: {
-      longitude: lon,
-      latitude: lat,
-      zoom: (view.getZoom() ?? 0) - 1,
-      bearing: -(view.getRotation() * 180 / Math.PI),
-      pitch: 0,
-      // 3D Tiles の地表面以下の頂点が far クリップされないよう引き上げる
-      // （既定 1.01 では pitch0 の俯瞰で z<0 のメッシュが丸ごと消える）
-      farZMultiplier: 10,
-    },
-  });
-});
+map.on("postrender", syncDeckView);
 
 function xyzSource(item, baseUrl) {
   const opts = item.opts || {};
@@ -556,11 +562,14 @@ async function buildLayer(item, baseUrl, preloaded) {
     };
     const lid = `deck-${deckDefs.size}`;
     deckDefs.set(lid, def);
-    // loader=i3s: @loaders.gl/i3s は UMD 未同梱のため遅延ロードして反映。
+    // loader=i3s / loader=cesium-ion: 各 loader は deck.gl UMD 未同梱または非公開のため遅延ロードして反映。
     // 初回 sync 前に待つ（先に Tiles3DLoader 既定で tileset 読込が走ると
-    // I3S URL を誤判定し、loader 差替え時に deck 内部状態も壊れる）
+    // URL を誤判定し、loader 差替え時に deck 内部状態も壊れる）
     if (deckWantsI3s(opts)) {
       try { def.loaderObj = await ensureI3sLoader(); }
+      catch (e) { console.warn(e?.message || e); }
+    } else if (deckWantsCesiumIon(opts, def.url)) {
+      try { def.loaderObj = await ensureCesiumIonLoader(); }
       catch (e) { console.warn(e?.message || e); }
     }
     // 可視の 3dtiles がある時だけ deck.gl 本体(CDN)を初期化する。

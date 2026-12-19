@@ -3,7 +3,7 @@
 // 利用時だけ jsdelivr から遅延ロードするため常時コストはゼロ。
 import { computeGroupStats } from "./attr-stats.js";
 
-const TURF_URL = "https://cdn.jsdelivr.net/npm/@turf/turf@7.4.0/+esm";
+const TURF_URL = "https://cdn.jsdelivr.net/npm/@turf/turf@7.5.1/+esm";
 
 const DEG = 180 / Math.PI;
 const RAD = Math.PI / 180;

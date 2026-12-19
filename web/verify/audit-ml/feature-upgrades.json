@@ -1,0 +1,30 @@
+{
+  "checks": [
+    {
+      "name": "fill-rounded-corner-distance reaches fill paint",
+      "pass": true,
+      "detail": "150"
+    },
+    {
+      "name": "extrusion roof and ambient-occlusion paint reaches layer",
+      "pass": true,
+      "detail": "{\"fill-extrusion-color\":[\"case\",[\"has\",\"fill\"],[\"to-color\",[\"get\",\"fill\"]],\"#3a7bd5\"],\"fill-extrusion-opacity\":[\"case\",[\"has\",\"fill-opacity\"],[\"to-number\",[\"get\",\"fill-opacity\"]],0.4],\"fill-extrusion-roof-color\":\"#cc8844\",\"fill-extrusion-roof-height\":12,\"fill-extrusion-ambient-occlusion-wall-intensity\":0.6,\"fill-extrusion-ambient-occlusion-wall-radius\":5,\"fill-extrusion-ambient-occlusion-ground-intensity\":0.4,\"fill-extrusion-ambient-occlusion-ground-radius\":8,\"fill-extrusion-height\":80,\"fill-extrusion-base\":0}"
+    },
+    {
+      "name": "camera-dependent mlfilter reaches symbol layer",
+      "pass": true,
+      "detail": "[\"all\",[\"all\",[\"all\",[\"!=\",[\"geometry-type\"],\"Point\"],[\"!\",[\"has\",\"__kasc_empty\"]]],[\"has\",\"__kasc_cicon\"]],[\"<\",[\"distance-from-camera\"],10000]]"
+    },
+    {
+      "name": "zoomSnap URL options are honored",
+      "pass": true,
+      "detail": "{\"zoomSnap\":0.5,\"zoomSnapOffset\":0.25}"
+    },
+    {
+      "name": "no uncaught page errors",
+      "pass": true,
+      "detail": "[]"
+    }
+  ],
+  "pageErrors": []
+}

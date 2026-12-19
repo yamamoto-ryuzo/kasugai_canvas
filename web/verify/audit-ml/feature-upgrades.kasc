@@ -1,0 +1,5 @@
+base: No basemap | none
+cam:Test|35.682|139.762|h=3500|p=-45|d=0
+geojson: Rounded fill | ../../projects/extrude_test/canvas_data/block.geojson | on | mlround=150
+geojson: Extrusion AO | ../../projects/extrude_test/canvas_data/block.geojson | on | extrude=80 | roofcolor=#cc8844 | roofheight=12 | aowall=0.6 | aowallradius=5 | aoground=0.4 | aogroundradius=8
+geojson: Camera-filtered labels | ../../projects/label_test/canvas_data/pts.geojson | on | style=../../projects/label_test/canvas_data/pts.qml | mlfilter=["<",["distance-from-camera"],10000]

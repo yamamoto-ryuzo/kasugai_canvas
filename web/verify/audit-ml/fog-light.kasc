@@ -1,0 +1,4 @@
+base: ベースマップなし | none
+cam:テスト|35.68|139.75|h=8000|p=-30|d=0
+light: 主光 | az=210 | el=45 | intensity=0.5 | color=#ffffff | ambientcolor=#334455 | ambient=0.4 | shadow=0.7
+scene3d: 3D | background=#112233 | fogcolor=#aabbcc | horizoncolor=#ddeeff | horizonfogblend=0.3 | foggroundblend=0.2 | atmosphereblend=0.8

@@ -3,7 +3,7 @@
 //  ArcGIS SceneServer(SanFrancisco_Bldgs)を loader=i3s で読み、
 //  nodepages/ノードコンテンツ取得と I3S 初期化エラー有無を3エンジンで確認する。
 import { createServer } from "node:http";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mkdirSync } from "node:fs";
@@ -118,8 +118,17 @@ for (const eng of ["maplibre", "openlayers", "leaflet"]) {
     if (net.nodepages === 0) throw new Error("I3S nodepages が60秒以内に取得できませんでした");
     // ノードページだけでなく実ジオメトリ/テクスチャ要求も少し待つ
     for (let i = 0; i < 60 && net.nodes === 0; i++) await page.waitForTimeout(500);
-    // タイル decode/draw を待ってから meshcolor=red の実描画を確認する
-    await page.waitForTimeout(5000);
+    // タイル decode/draw を待ってから meshcolor=red の実描画を確認する。
+    // OpenLayers は nodepages 到達後も refinement/decode が遅れることがあり、
+    // 固定5秒では赤ピクセルがまだ 0 のことがあるため実画像で収束を待つ
+    let shot = null;
+    let redPixels = 0;
+    for (let i = 0; i < 35; i++) {
+      await page.waitForTimeout(1000);
+      shot = await page.screenshot({ fullPage: false }).catch(() => null);
+      redPixels = shot ? countRedPixelsPng(shot) : 0;
+      if (redPixels >= 100) break;
+    }
     const info = await page.evaluate(() => {
       const entries = performance.getEntriesByType("resource").map(e => e.name);
       const inst = window.kascDeckInst || window.kascDeckOverlay?._deck || window.kascDeckOverlay?.deck;
@@ -139,8 +148,7 @@ for (const eng of ["maplibre", "openlayers", "leaflet"]) {
     info.nodepages = net.nodepages;
     info.nodes = net.nodes;
     info.sceneJson = net.sceneJson;
-    const shot = await page.screenshot({ path: join(OUT, `i3s-${eng}.png`), fullPage: false }).catch(() => null);
-    const redPixels = shot ? countRedPixelsPng(shot) : 0;
+    if (shot) await writeFile(join(OUT, `i3s-${eng}.png`), shot).catch(() => {});
     const i3sErrors = errors.filter(e => /I3S|nodepages|yf\.load|load is not a function/i.test(e));
     rec(`${eng}.i3s`, info.deck === "9.4.2" && info.hasLayer && info.nodepages > 0 && info.nodes > 0
       && redPixels >= 100 && i3sErrors.length === 0,

@@ -29,7 +29,7 @@ import { initUiConfig } from "../shared/ui-config.js";
 
 import { mvtStyle, loadMvtDecoder, stripPmtilesScheme, readPmtilesArchive } from "../shared/mvt.js";
 import { groundDeckTileset, groundDeckBuildingBases } from "../shared/deck-ground.js";
-import { buildDeckDrapeLayers, invalidateDeckTerrainCovers, isGoogle3dTilesUrl, withGoogleTileKey, ensureGoogleTileKeyFetch, parseDeckTile3dOpts, applyI3sMeshSubLayerType, ensureI3sLoader, deckWantsI3s } from "../shared/deck-drape.js";
+import { buildDeckDrapeLayers, invalidateDeckTerrainCovers, isGoogle3dTilesUrl, withGoogleTileKey, ensureGoogleTileKeyFetch, parseDeckTile3dOpts, applyI3sMeshSubLayerType, ensureI3sLoader, deckWantsI3s, ensureCesiumIonLoader, deckWantsCesiumIon } from "../shared/deck-drape.js";
 import { qmlLegendSwatchDataUrl, defaultVectorLegendSpec, specToStyle, loadCompiledQml, compiledScaleToResRange, resToZoom, installLayerVisibilityResolver, installExprFeatureResolver, qmlLabelElement, setMapScaleGetter, trimGeoJsonLine, TRIM_PX_TO_M, linRefSamplesGeojson, splitInterpolatedGeojson, interpolatedSegmentStyle, qmlExpandGeneratedFeatures, qmlSpecHasVisual } from "../shared/qml-2d.js";
 import { markerLayersToCanvas, fillPartsToTile, shapeburstDistanceCanvas, projectPolysWebMercator, rgbaToCss, linRefFormatText } from "../shared/qml-style.js";
 import { applyInvertedMaskGeojson } from "../shared/qml-2d.js";
@@ -1074,11 +1074,14 @@ async function addKascLayer(item, baseUrl, preloaded, paneName) {
     };
     const lid = `deck-${deckDefs.size}`;
     deckDefs.set(lid, def);
-    // loader=i3s: @loaders.gl/i3s は UMD 未同梱のため遅延ロードして反映。
+    // loader=i3s / loader=cesium-ion: 各 loader は deck.gl UMD 未同梱または非公開のため遅延ロードして反映。
     // 初回 sync 前に待つ（先に Tiles3DLoader 既定で tileset 読込が走ると
-    // I3S URL を誤判定し、loader 差替え時に deck 内部状態も壊れる）
+    // URL を誤判定し、loader 差替え時に deck 内部状態も壊れる）
     if (deckWantsI3s(opts)) {
       try { def.loaderObj = await ensureI3sLoader(); }
+      catch (e) { console.warn(e?.message || e); }
+    } else if (deckWantsCesiumIon(opts, def.url)) {
+      try { def.loaderObj = await ensureCesiumIonLoader(); }
       catch (e) { console.warn(e?.message || e); }
     }
     // 可視の 3dtiles がある時だけ deck.gl 本体(CDN)を初期化する。
@@ -1213,11 +1216,11 @@ async function addKascLayer(item, baseUrl, preloaded, paneName) {
       if (wantCluster) {
         try {
           await Promise.all([
-            loadCssOnce("https://cdn.jsdelivr.net/npm/leaflet.markercluster@1.5.3/dist/MarkerCluster.css"),
-            loadCssOnce("https://cdn.jsdelivr.net/npm/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css"),
-            loadScriptOnce("https://cdn.jsdelivr.net/npm/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"),
+            loadCssOnce("https://cdn.jsdelivr.net/npm/leaflet.markercluster@2.0.0/dist/MarkerCluster.Default.css"),
+            loadScriptOnce("https://cdn.jsdelivr.net/npm/leaflet.markercluster@2.0.0/dist/leaflet.markercluster-global.js"),
           ]);
-          if (L.markerClusterGroup) {
+          const ClusterGroup = L.MarkerClusterGroup || L.markerClusterGroup;
+          if (ClusterGroup) {
             // KASUGAI の地図は maxZoom 未設定で、markercluster が内部で
             // map.getMaxZoom() を呼んで例外になるため、未設定時のみ仮の上限を置く
             if (map.options.maxZoom == null) map.options.maxZoom = 22;
@@ -1226,7 +1229,7 @@ async function addKascLayer(item, baseUrl, preloaded, paneName) {
             // clustercoverage=off/clusterzoomonclick=off/clusterspiderfy=off/
             // clustersingle=on/clusterchunked=on)
             const qmlc = item._qml?.cluster;
-            const mcOpts = { pane };
+            const mcOpts = { pane, clusterPane: pane };
             const mcr = Number(cOpts.clusterradius) || Number(qmlc?.distancePx);
             if (Number.isFinite(mcr) && mcr > 0) mcOpts.maxClusterRadius = mcr;
             const dcz = Number(cOpts.clusterdisableat);
@@ -1277,7 +1280,7 @@ async function addKascLayer(item, baseUrl, preloaded, paneName) {
                 className: "kasc-cluster", iconSize: [d, d], iconAnchor: [d / 2, d / 2],
               });
             };
-            const group = L.markerClusterGroup(mcOpts);
+            const group = L.MarkerClusterGroup ? new L.MarkerClusterGroup(mcOpts) : L.markerClusterGroup(mcOpts);
             for (const f of pointFeatures) {
               const [lon, lat] = f.geometry.type === "Point" ? f.geometry.coordinates : f.geometry.coordinates[0];
               // QML アイコンマーカーがあれば marker、無ければスタイル済み circleMarker

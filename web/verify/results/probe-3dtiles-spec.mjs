@@ -27,6 +27,7 @@ const MIME = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/jav
   ".wasm": "application/wasm", ".b3dm": "application/octet-stream" };
 
 const reqLog = [];
+const reqMeta = [];
 const srv = createServer(async (req, res) => {
   const p = decodeURIComponent(new URL(req.url, "http://x").pathname);
   try {
@@ -35,6 +36,7 @@ const srv = createServer(async (req, res) => {
     if (!fp.startsWith(WEB)) { res.writeHead(403); res.end(); return; }
     const data = await readFile(fp);
     reqLog.push(q);
+    reqMeta.push({ path: q, auth: req.headers.authorization || "" });
     res.writeHead(200, { "content-type": MIME[extname(q)] || "application/octet-stream",
       "accept-ranges": "bytes" });
     res.end(data);
@@ -54,6 +56,33 @@ catch { browser = await chromium.launch({ channel: "msedge", headless: true }); 
 const page = await browser.newPage();
 page.on("pageerror", e => console.log("PAGEERR:", String(e).slice(0, 200)));
 
+// Cesium ion の2段認証経路を外部サービスなしで実検証するモック。
+// deck の Tile3DLayer は CesiumIonLoader.preload → endpoint の url/accessToken で
+// tileset.json を取りに行く。api.cesium.com だけを intercept し、tileset 本体は
+// ローカル検証資産(min11)へ向ける（Authorization ヘッダの引継ぎもサーバ側で記録）
+const ionProbe = { asset: 0, endpoint: 0, assetAuth: "", endpointAuth: "" };
+const ionCors = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-methods": "GET,OPTIONS",
+  "access-control-allow-headers": "authorization,content-type",
+};
+async function fulfillIon(route, body, kind) {
+  const req = route.request();
+  const auth = req.headers().authorization || "";
+  if (auth) ionProbe[`${kind}Auth`] = auth;
+  if (req.method() === "OPTIONS") {
+    await route.fulfill({ status: 204, headers: ionCors });
+    return;
+  }
+  ionProbe[kind]++;
+  await route.fulfill({ status: 200, contentType: "application/json",
+    headers: ionCors, body: JSON.stringify(body) });
+}
+await page.route("https://api.cesium.com/v1/assets/96188", route =>
+  fulfillIon(route, { type: "3DTILES" }, "asset"));
+await page.route("https://api.cesium.com/v1/assets/96188/endpoint", route =>
+  fulfillIon(route, { type: "3DTILES", url: `${base}/verify/3dtiles-spec/ion/tileset.json`, accessToken: "endpoint-token" }, "endpoint"));
+
 const KASC_URL = `${base}/verify/3dtiles-spec/spec-3dtiles.kasc`;
 const KASC_PARAM = encodeURIComponent(KASC_URL);
 
@@ -69,8 +98,8 @@ const a = await page.evaluate(async (u) => {
 const un3d = (a.un || []).filter(i => i.type === "3dtiles");
 const o0 = un3d[0]?.opts || {};
 const o3 = un3d[3]?.opts || {};
-rec("A.parse.unsupported", a.layers.length === 0 && un3d.length === 5,
-  `3dtiles は doc.unsupported 経由(5行) layers=${a.layers.length}`);
+rec("A.parse.unsupported", a.layers.length === 0 && un3d.length === 6,
+  `3dtiles は doc.unsupported 経由(6行) layers=${a.layers.length}`);
 rec("A.parse.opts", o0.sse === "4" && o0.edl === "off" && /orange/.test(o0.tilecolor || "")
   && /height/.test(o0.tileshow || "") && o0.tilepointsize === "8",
   `opts kv 保持 sse=${o0.sse} edl=${o0.edl} tilecolor=${o0.tilecolor} tileshow=${o0.tileshow} pointsize=${o0.tilepointsize}`);
@@ -226,13 +255,48 @@ for (const eng of ["maplibre", "openlayers", "leaflet"]) {
         mesh: typeof l?.props?._getMeshColor === "function" ? l.props._getMeshColor({}) : null,
         thr: l?.props?.loadOptions?.tileset?.throttleRequests,
         hasOnError: typeof l?.props?.onError === "function",
+        loaderId: l?.props?.loader?.id || "",
+        ionToken: l?.props?.loadOptions?.["cesium-ion"]?.accessToken || "",
       }));
     });
     const ext = deckInfo.find(l => l.op === "terrain");
+    const ion = deckInfo.find(l => l.ionToken === "probe-token");
     const deckVersion = await page.evaluate(() => window.deck?.VERSION || "");
     rec(`C.${eng}.deckopts`, deckVersion === "9.4.2" && !!ext && Array.isArray(ext.pc) && ext.pc[0] === 255
       && Array.isArray(ext.mesh) && ext.mesh[1] === 255 && ext.thr === false && ext.hasOnError,
       `${eng}: deck=${deckVersion} operation/pointcolor/meshcolor/deckopts/onError 反映 ${JSON.stringify(ext ?? `layers=${deckInfo.length}`)}`);
+    rec(`C.${eng}.ion`, ion?.loaderId === "cesium-ion",
+      `${eng}: loader=cesium-ion + ionkey → loader=${ion?.loaderId || "なし"} token注入=${ion?.ionToken === "probe-token"}`);
+
+    // hidden 行を ON にし、ion モック経由の preload→endpoint→tileset 取得まで確認する。
+    // asset API には probe-token、endpoint が返した tileset 取得には endpoint-token が
+    // 乗れば CesiumIonLoader の認証引継ぎが deck Tile3DLayer 内で機能している
+    ionProbe.asset = ionProbe.endpoint = 0;
+    ionProbe.assetAuth = ionProbe.endpointAuth = "";
+    const metaMark = reqMeta.length;
+    await page.evaluate(() => window.kasugaiApi?.setLayerVisible?.("deck ion", true));
+    let ionRuntime = false;
+    let ionTilesetReady = false;
+    for (let i = 0; i < 40 && !ionRuntime; i++) {
+      await new Promise(r => setTimeout(r, 250));
+      const tileReq = reqMeta.slice(metaMark).find(q => q.path.includes("ion/tileset.json") && q.auth);
+      ionRuntime = ionProbe.asset >= 1 && ionProbe.endpoint >= 1
+        && ionProbe.assetAuth === "Bearer probe-token"
+        && tileReq?.auth === "Bearer endpoint-token";
+      if (ionRuntime) {
+        ionTilesetReady = await page.evaluate(() => {
+          const inst = window.kascDeckInst || window.kascDeckOverlay?._deck || window.kascDeckOverlay?.deck;
+          const l = (inst?.props?.layers || []).find(x => x?.props?.loader?.id === "cesium-ion");
+          return !!l?.state?.tileset3d;
+        });
+      }
+    }
+    rec(`C.${eng}.ion.runtime`, ionRuntime && ionTilesetReady,
+      `${eng}: ion preload/asset=${ionProbe.asset} endpoint=${ionProbe.endpoint} auth=${ionProbe.assetAuth || "なし"}→tileset=${reqMeta.slice(metaMark).find(q => q.path.includes("ion/tileset.json") && q.auth)?.auth || "なし"} tileset3d=${ionTilesetReady}`);
+    // 同一ページ・同一 .kasc URL で次エンジンへ遷移すると session-state が
+    // 「deck ion=表示」を引き継ぎ、計測前に preload 済みになるため必ず OFF に戻す
+    await page.evaluate(() => window.kasugaiApi?.setLayerVisible?.("deck ion", false));
+    await page.waitForTimeout(300);
   } catch (e) {
     rec(`C.${eng}.load`, false, `${eng}: ${String(e).slice(0, 120)}`);
     rec(`C.${eng}.lazy`, false, `${eng}: 未到達`);

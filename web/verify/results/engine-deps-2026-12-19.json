@@ -1,0 +1,41 @@
+{
+  "date": "2026-12-19T10:41:10.060Z",
+  "checks": [
+    {
+      "name": "cesium 1.148.1 実起動",
+      "pass": true,
+      "extra": "{\"version\":\"1.148.1\",\"canvas\":3}"
+    },
+    {
+      "name": "maplibre-gl 6.23.0 実起動",
+      "pass": true,
+      "extra": "{\"version\":\"6.23.0\",\"layers\":0}"
+    },
+    {
+      "name": "openlayers 10.11.0 + 更新依存で実起動",
+      "pass": true,
+      "extra": "{\"layers\":15,\"canvas\":3}"
+    },
+    {
+      "name": "leaflet.markercluster 2.0.0 実描画",
+      "pass": true,
+      "extra": "{\"leaflet\":\"1.9.4\",\"classGlobal\":\"function\",\"factory\":\"function\",\"groups\":1,\"clusters\":4,\"dom\":4}"
+    },
+    {
+      "name": "mvt 依存 pbf 5.2.1 / fflate 0.8.4 / zarrita 0.7.7",
+      "pass": true,
+      "extra": "{\"vectorTile\":\"function\",\"pbf\":\"function\",\"fflate\":\"function\",\"zarritaKeys\":34}"
+    },
+    {
+      "name": "@turf/turf 7.5.1 buffer 動作",
+      "pass": true,
+      "extra": "{\"type\":\"Polygon\",\"coords\":1,\"turfLoaded\":true}"
+    },
+    {
+      "name": "gsimaps e1791a1f カタログ更新",
+      "pass": true,
+      "extra": "{\"boot\":true,\"updatedCatalog\":true,\"bytes\":170220}"
+    }
+  ],
+  "pageErrors": []
+}

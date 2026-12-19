@@ -9,9 +9,9 @@
 //   pmtiles                 … PMTiles アーカイブ読み出し (BSD-3-Clause)
 
 const VT_URL = "https://cdn.jsdelivr.net/npm/@mapbox/vector-tile@3.0.0/+esm";
-const PBF_URL = "https://cdn.jsdelivr.net/npm/pbf@5.2.0/+esm";
+const PBF_URL = "https://cdn.jsdelivr.net/npm/pbf@5.2.1/+esm";
 const PMTILES_URL = "https://cdn.jsdelivr.net/npm/pmtiles@4.5.0/+esm";
-const FFLATE_URL = "https://cdn.jsdelivr.net/npm/fflate@0.8.2/+esm";
+const FFLATE_URL = "https://cdn.jsdelivr.net/npm/fflate@0.8.4/+esm";
 const BROTLI_URL = "https://cdn.jsdelivr.net/npm/brotli@2.2.0/+esm";
 const FZSTD_URL = "https://cdn.jsdelivr.net/npm/fzstd@0.1.1/+esm";
 

@@ -237,11 +237,13 @@ export function parseKasc(text) {
     }
     if (type === "scene3d") {
       // scene3d: 名前 | background=#RRGGBB | skybox=on|off | shadows=on|off | ao=on|off | edl=on|off — QGIS 3Dシーン設定(#60)
+      //   MapLibre 拡張: fogcolor=/horizoncolor=#RRGGBB horizonfogblend=N foggroundblend=N skyhorizonblend=N atmosphereblend=N → setSky の fog/大気
       doc.scene3d = classifyParts(parts.slice(1), { type, title: parts[0] || "", url: "", line });
       continue;
     }
     if (type === "light") {
       // light: 名前 | az=方位度 | el=仰角度 | intensity=N | color=#RRGGBB — 平行光源(#60)
+      //   MapLibre 拡張(6.23): ambientcolor=#RRGGBB ambient=N shadow=N → ambient-color/ambient-intensity/shadow-intensity
       doc.lights.push(classifyParts(parts.slice(1), { type, title: parts[0] || "", url: "", line }));
       continue;
     }

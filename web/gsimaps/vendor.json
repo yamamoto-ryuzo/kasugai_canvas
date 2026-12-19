@@ -3,7 +3,7 @@
   "title": "地理院地図 (gsimaps)",
   "repo": "gsi-cyberjapan/gsimaps",
   "ref": "gh-pages",
-  "sha": "3cc3b492a76e65d173d86f23ecb712a5faa38991",
+  "sha": "e1791a1f80e54466b92c2a79140850e9bd5f57e7",
   "vendorDir": "../vendor/gsimaps",
   "entry": "index_pm.html",
   "license": "BSD-2-Clause",

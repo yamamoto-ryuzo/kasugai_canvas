@@ -161,8 +161,10 @@ function featureDeckStyle(item, feature) {
 // loaders.gl 4.5 系は deck.gl/luma.gl 9.4 との整合を upstream が明示した系列。
 const LOADERS_CORE_CDN = "https://cdn.jsdelivr.net/npm/@loaders.gl/core@4.5.5/dist/dist.min.js";
 const I3S_CDN = "https://cdn.jsdelivr.net/npm/@loaders.gl/i3s@4.5.5/dist/dist.min.js";
+const TILES3D_CDN = "https://cdn.jsdelivr.net/npm/@loaders.gl/3d-tiles@4.5.5/dist/dist.min.js";
 let loadersCorePromise = null;
 let i3sLoadPromise = null;
+let tiles3dLoadPromise = null;
 
 function appendScript(src) {
   return new Promise((resolve, reject) => {
@@ -226,6 +228,20 @@ export async function ensureI3sLoader() {
   return i3sLoadPromise;
 }
 
+// @loaders.gl/3d-tiles 単体 dist にある CesiumIonLoader を遅延取得する。
+// deck.gl UMD は Tiles3DLoader を Tile3DLayer 内部では使うが loader クラスを
+// window.loaders へ公開しないため、ionkey=/loader=cesium-ion 指定時だけ外部 dist を足す。
+export async function ensureCesiumIonLoader() {
+  if (window.loaders?.CesiumIonLoader) return window.loaders.CesiumIonLoader;
+  const core = await ensureLoadersCore();
+  tiles3dLoadPromise ||= appendScript(TILES3D_CDN).then(() => {
+    const merged = replaceLoadersWithMutableCopy(core);
+    if (!merged.CesiumIonLoader) throw new Error("CesiumIonLoader が初期化されませんでした");
+    return merged.CesiumIonLoader;
+  }).catch(err => { tiles3dLoadPromise = null; throw err; });
+  return tiles3dLoadPromise;
+}
+
 // plain object 同士だけを再帰マージする（配列・クラス・関数は override 優先）。
 // i3s の既定 workaround を壊さずに deckopts のネスト指定を効かせるための小ヘルパー。
 function mergePlainDeep(base, override) {
@@ -244,6 +260,8 @@ function mergePlainDeep(base, override) {
 //   pointcolor=<CSS色> … pnts に色情報が無い場合の代替色（getPointColor 定数）
 //   meshcolor=<CSS色> … I3S/メッシュタイルの getColor（_getMeshColor 定数）
 //   loader=i3s … ensureI3sLoader で取得した I3SLoader を loader に使う目印
+//   loader=cesium-ion|ion / ionkey= … ensureCesiumIonLoader で取得した
+//     CesiumIonLoader を loader に使い、loadOptions['cesium-ion'].accessToken を注入
 //     （def 側が非同期的に loaderObj を保持して opts.loader へ入れる）
 //   deckopts=<JSON> … Tile3DLayer props へそのままマージする最終エスケープハッチ。
 //     loadOptions/_subLayerProps/getPointColor 配列等を自由指定できる。
@@ -260,6 +278,14 @@ export function parseDeckTile3dOpts(opts = {}, deckApi = window.deck) {
   if (opts.meshcolor != null && String(opts.meshcolor).trim() !== "") {
     const meshColor = cssToRgba(String(opts.meshcolor).trim(), [255, 255, 255, 255]);
     out._getMeshColor = () => meshColor;
+  }
+  // ionkey= は CesiumIonLoader.preload へ渡す accessToken。deckopts= 側で
+  // loadOptions['cesium-ion'] を明示した場合はそちらが後勝ちで上書きできるよう、
+  // エスケープハッチのマージより先に既定値を入れる
+  if (opts.ionkey != null && String(opts.ionkey).trim() !== "") {
+    out.loadOptions = mergePlainDeep(out.loadOptions || {}, {
+      "cesium-ion": { accessToken: String(opts.ionkey).trim() },
+    });
   }
   if (opts.deckopts != null && String(opts.deckopts).trim() !== "") {
     try {
@@ -311,6 +337,21 @@ export function parseDeckTile3dOpts(opts = {}, deckApi = window.deck) {
 // .kasc opts の loader=i3s 指定判定（ensureI3sLoader を呼ぶかの目印）
 export function deckWantsI3s(opts = {}) {
   return /^i3s$/i.test(String(opts.loader ?? ""));
+}
+
+// .kasc opts/url の Cesium ion 指定判定（ensureCesiumIonLoader を呼ぶかの目印）。
+// 明示 loader=cesium-ion|ion を優先し、ionkey= 付き行と ion アセット URL も対象にする。
+export function deckWantsCesiumIon(opts = {}, url = "") {
+  if (deckWantsI3s(opts)) return false;
+  const loader = String(opts.loader ?? "").trim().toLowerCase();
+  if (["cesium-ion", "cesiumion", "ion"].includes(loader)) return true;
+  if (String(opts.ionkey ?? "").trim()) return true;
+  try {
+    const host = new URL(String(url), window.location.href).hostname;
+    return host === "assets.ion.cesium.com" || host === "assets.cesium.com";
+  } catch (_) {
+    return false;
+  }
 }
 
 // parse 時点では deck.gl UMD 未ロードのエンジン（OpenLayers/Leaflet）があるため、
