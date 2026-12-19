@@ -8,11 +8,11 @@
 
 // serialize 合成用の深部モジュール(上流 geojson.serialize は features[0] のみで
 // スキーマ推定するため、全地物の属性和集合で構築する自前合成に置き換える)
-const FGB_GENFC_URL = "https://cdn.jsdelivr.net/npm/flatgeobuf@4.6.1/lib/mjs/generic/featurecollection.js/+esm";
-const FGB_GENFEAT_URL = "https://cdn.jsdelivr.net/npm/flatgeobuf@4.6.1/lib/mjs/generic/feature.js/+esm";
-const FGB_GENHDR_URL = "https://cdn.jsdelivr.net/npm/flatgeobuf@4.6.1/lib/mjs/generic/header.js/+esm";
-const FGB_GJGEOM_URL = "https://cdn.jsdelivr.net/npm/flatgeobuf@4.6.1/lib/mjs/geojson/geometry.js/+esm";
-const FGB_CONST_URL = "https://cdn.jsdelivr.net/npm/flatgeobuf@4.6.1/lib/mjs/constants.js/+esm";
+const FGB_GENFC_URL = "https://cdn.jsdelivr.net/npm/flatgeobuf@4.8.0/lib/mjs/generic/featurecollection.js/+esm";
+const FGB_GENFEAT_URL = "https://cdn.jsdelivr.net/npm/flatgeobuf@4.8.0/lib/mjs/generic/feature.js/+esm";
+const FGB_GENHDR_URL = "https://cdn.jsdelivr.net/npm/flatgeobuf@4.8.0/lib/mjs/generic/header.js/+esm";
+const FGB_GJGEOM_URL = "https://cdn.jsdelivr.net/npm/flatgeobuf@4.8.0/lib/mjs/geojson/geometry.js/+esm";
+const FGB_CONST_URL = "https://cdn.jsdelivr.net/npm/flatgeobuf@4.8.0/lib/mjs/constants.js/+esm";
 const te = new TextEncoder();
 const td = new TextDecoder();
 
@@ -170,7 +170,7 @@ export function toEncodedPolyline(fc, { factor = 1e5 } = {}) {
 
 // ---------- FlatGeobuf（動的 import・未読み込み時のみネットワーク取得） ----------
 // 第2引数 crsCode=4326: GeoJSON 正規化済みのため座標系は常に WGS84。
-// ライブラリの serialize は indexNodeSize=0 固定で索引を書けない(4.6.1 仕様)ため、
+// ライブラリの serialize は indexNodeSize=0 固定で索引を書けない(4.8.0 仕様)ため、
 // FGB 仕様の packed Hilbert R-tree を自前生成して挿入する:
 //   1) 地物を bbox 中心の Hilbert 値でソート(索引の局所性要件)
 //   2) serialize → ヘッダ flatbuffer の index_node_size(field id 9)を vtable 経由でパッチ

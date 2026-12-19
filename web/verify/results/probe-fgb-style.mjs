@@ -121,7 +121,7 @@ const a = await page.evaluate(async (b) => {
   // A3: ヘッダ再構築(title/description/metadata 注入) → readFlatGeobufMeta
   try {
     const fb = await import("https://cdn.jsdelivr.net/npm/flatbuffers@25.9.23/+esm");
-    const { Header } = await import("https://cdn.jsdelivr.net/npm/flatgeobuf@4.6.1/lib/mjs/flat-geobuf/header.js/+esm");
+    const { Header } = await import("https://cdn.jsdelivr.net/npm/flatgeobuf@4.8.0/lib/mjs/flat-geobuf/header.js/+esm");
     const bytes = await ef.toFlatGeobuf(POLY);
     const hdrLen = new DataView(bytes.buffer, 8, 4).getUint32(0, true);
     const bb = new fb.ByteBuffer(bytes.subarray(8, 8 + 4 + hdrLen));
@@ -129,7 +129,7 @@ const a = await page.evaluate(async (b) => {
     const builder = new fb.Builder(256);
     const nameOff = h.name() ? builder.createString(h.name()) : 0;
     const colOffs = [];
-    const { Column } = await import("https://cdn.jsdelivr.net/npm/flatgeobuf@4.6.1/lib/mjs/flat-geobuf/column.js/+esm");
+    const { Column } = await import("https://cdn.jsdelivr.net/npm/flatgeobuf@4.8.0/lib/mjs/flat-geobuf/column.js/+esm");
     for (let i = 0; i < h.columnsLength(); i++) {
       const c = h.columns(i);
       const nOff = builder.createString(c.name());

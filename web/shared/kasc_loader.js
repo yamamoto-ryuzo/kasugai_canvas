@@ -704,8 +704,8 @@
   function loadFlatGeobufModule() {
     if (!fgbPromise) {
       fgbPromise = Promise.all([
-        import('https://cdn.jsdelivr.net/npm/flatgeobuf@4.6.1/lib/mjs/generic.js/+esm'),
-        import('https://cdn.jsdelivr.net/npm/flatgeobuf@4.6.1/lib/mjs/geojson/geometry.js/+esm'),
+        import('https://cdn.jsdelivr.net/npm/flatgeobuf@4.8.0/lib/mjs/generic.js/+esm'),
+        import('https://cdn.jsdelivr.net/npm/flatgeobuf@4.8.0/lib/mjs/geojson/geometry.js/+esm'),
       ]).then(function (mods) {
         var g = mods[0], geom = mods[1];
         var fromFeature = function (id, feature, header) {
@@ -788,8 +788,8 @@
   function loadHyparquet() {
     if (!pqPromise) {
       pqPromise = Promise.all([
-        import('https://cdn.jsdelivr.net/npm/hyparquet@1.33.1/+esm'),
-        import('https://cdn.jsdelivr.net/npm/hyparquet-compressors@1.1.3/+esm')
+        import('https://cdn.jsdelivr.net/npm/hyparquet@1.35.2/+esm'),
+        import('https://cdn.jsdelivr.net/npm/hyparquet-compressors@1.1.5/+esm')
       ]).then(function (mods) {
         var hp = mods[0], hc = mods[1];
         return {

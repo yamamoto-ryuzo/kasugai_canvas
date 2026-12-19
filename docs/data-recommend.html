@@ -131,7 +131,7 @@ flowchart TD
       <div class="features">
         <div class="feature-card">
           <h3>🧭 FlatGeobuf <span class="badge recommended">推奨</span></h3>
-          <p><code>flatgeobuf:</code> / <code>fgb:</code>。ベクターの第一推奨。<code>bbox=auto</code>（既定 ON）で空間インデックス＋HTTP Range による表示範囲のみの部分読み込み。カメラ移動で自動再クエリ。索引なし・Range 非対応サーバーは全件読み込みへフォールバック。<code>bbox=off</code> で全件読み込み系（ベクター検索対象）に戻る。<code>where=</code> 対応。</p>
+          <p><code>flatgeobuf:</code> / <code>fgb:</code>。ベクターの第一推奨。<code>bbox=auto</code>（既定 ON）で空間インデックス＋HTTP Range による表示範囲のみの部分読み込み。カメラ移動で自動再クエリ。索引なし・Range 非対応サーバーは全件読み込みへフォールバック。<code>bbox=off</code> で全件読み込み系（ベクター検索対象）に戻る。<code>where=</code> 対応。<code>where=</code> の数値 eq/範囲・<code>BETWEEN</code>・bool・<code>LIKE/ILIKE</code> の3文字以上の固定片は、データ URL+<code>.fgx</code> の属性索引 sidecar（<code>fgx=</code>/<code>sidecar=</code> で明示・<code>fgx=off</code> で無効）を使って候補だけ Range 読みする。厳密評価はクライアントで行い、sidecar 不在・索引欠落時は空間索引または全件へフォールバック。</p>
         </div>
         <div class="feature-card">
           <h3>📦 GeoParquet + duckdb: <span class="badge recommended">推奨</span></h3>
