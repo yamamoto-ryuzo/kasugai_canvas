@@ -198,11 +198,15 @@ for (const eng of ["maplibre", "openlayers", "leaflet"]) {
   const mark = reqLog.length;
   try {
     await page.goto(`${base}/${eng}/?kasc=${KASC_PARAM}`, { waitUntil: "domcontentloaded" });
-    // deck.gl CDN 遅延ロード後に tileset.json を取得するまで待つ
+    // deck.gl CDN 遅延ロード後に両タイルセットの取得開始まで待つ。
+    // min11 だけで判定すると nested は loaders.gl の初期化順でまだ未要求のことがあり、
+    // 特に OpenLayers でタイミング依存の偽 FAIL になる
     let ok = false;
     for (let i = 0; i < 180 && !ok; i++) {
       await new Promise(r => setTimeout(r, 500));
-      ok = reqLog.slice(mark).some(q => q.includes("min11/tileset.json"));
+      const reqs = reqLog.slice(mark);
+      ok = reqs.some(q => q.includes("min11/tileset.json"))
+        && reqs.some(q => q.includes("nested/root.json"));
     }
     const cMin = reqLog.slice(mark).filter(q => q.includes("min11/tileset.json")).length;
     const cNested = reqLog.slice(mark).filter(q => q.includes("nested/root.json")).length;
