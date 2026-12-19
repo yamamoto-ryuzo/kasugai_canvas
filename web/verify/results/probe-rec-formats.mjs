@@ -412,8 +412,14 @@ await smoke("gsimaps",
   () => document.getElementById("gsi-frame")?.contentWindow?.GSI?.GLOBALS,
   () => window.kasugaiApi.listLayers().length);
 
+// keep-alive 接続と browser.close() の待機でプロセスが残らないようにする。
+// gsimaps 経路では iframe/外部タイルの通信が残り、close が完了しないことがある
+srv.closeAllConnections?.();
 srv.close();
-await ctx.close();
+await Promise.race([
+  ctx.close(),
+  new Promise(r => setTimeout(r, 10000)),
+]);
 const fails = results.filter(r => !r.ok).length;
 console.log(`\n${results.length - fails}/${results.length} PASS`);
 process.exit(fails ? 1 : 0);
