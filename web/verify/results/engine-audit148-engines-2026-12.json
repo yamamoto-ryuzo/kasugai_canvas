@@ -3,27 +3,27 @@
     {
       "name": "maplibre 起動・Cesium専用opts無視",
       "pass": true,
-      "extra": "{\"title\":\"エンジンAPI監査 1.148 3D Tiles\",\"canvas\":2,\"panels\":263}"
+      "extra": "{\"title\":\"エンジンAPI監査 1.148 3D Tiles\",\"canvas\":2,\"panels\":260}"
     },
     {
       "name": "openlayers 起動・Cesium専用opts無視",
       "pass": true,
-      "extra": "{\"title\":\"エンジンAPI監査 1.148 3D Tiles\",\"canvas\":3,\"panels\":250}"
+      "extra": "{\"title\":\"エンジンAPI監査 1.148 3D Tiles\",\"canvas\":3,\"panels\":247}"
     },
     {
       "name": "leaflet 起動・Cesium専用opts無視",
       "pass": true,
-      "extra": "{\"title\":\"エンジンAPI監査 1.148 3D Tiles\",\"canvas\":2,\"panels\":250}"
+      "extra": "{\"title\":\"エンジンAPI監査 1.148 3D Tiles\",\"canvas\":2,\"panels\":247}"
     },
     {
       "name": "navara 起動・Cesium専用opts無視",
       "pass": true,
-      "extra": "{\"title\":\"エンジンAPI監査 1.148 3D Tiles\",\"canvas\":2,\"panels\":258}"
+      "extra": "{\"title\":\"エンジンAPI監査 1.148 3D Tiles\",\"canvas\":2,\"panels\":161}"
     },
     {
       "name": "gsimaps 起動・Cesium専用opts無視",
       "pass": true,
-      "extra": "{\"title\":\"エンジンAPI監査 1.148 3D Tiles\",\"canvas\":1,\"panels\":195}"
+      "extra": "{\"title\":\"エンジンAPI監査 1.148 3D Tiles\",\"canvas\":1,\"panels\":192}"
     }
   ]
 }
