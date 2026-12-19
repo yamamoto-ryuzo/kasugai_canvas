@@ -207,6 +207,33 @@ Unblock-File "$env:TEMP\bridge-hub-setup.exe"
 <code>bridge-hub-setup.exe
 </code> をダウンロードして実行すれば、インストーラーが旧ハブを停止して新版へ置き換えます（ブラウザ側は更新後の応答まで検出を待ちます）。
 </p>        
+</div>
+<div class="install-steps">
+<h3 id="hub-av-falsepositive">セキュリティソフトの誤検知について
+</h3>
+<p>
+<code>bridge-hub.exe
+</code> /
+<code>bridge-hub-setup.exe
+</code> はコード署名を持たないため、リリース直後はレピュテーション実績がなく、セキュリティソフトにマルウェアと誤判定される場合があります（ESET の LiveGrid 判定
+<code>@Object.Suspicious
+</code>・汎用検知
+<code>Win32/Trojan.Generik.*
+</code>、Microsoft Defender SmartScreen の「認識されないアプリ」警告など）。これは誤検知です。配布側では、runtime をサーバー機能のみに限定しインストール処理を NSIS インストーラーへ分離する設計に加え、リリースビルド時に配布物一式のローカル AV スキャンをゲートとして実施しています。
+</p>
+<p>ブロック・隔離された場合の対処:
+</p>
+<ul>
+<li>セキュリティソフトの定義ファイルを最新へ更新してから再スキャンしてください。過去の誤検知はシグネチャ更新で解消されることがあります</li>
+<li>隔離された場合は復元し、
+<code>%LOCALAPPDATA%\kasugai\bridge-hub\
+</code> をスキャン除外へ追加してください</li>
+<li>SmartScreen の警告は「詳細情報」→「実行」で続行できます</li>
+<li>繰り返し検出される場合は製品の誤検知報告窓口へ報告してください（ESET は製品 UI の「サンプルの送信（誤検知）」、Microsoft は
+<a href="https://www.microsoft.com/en-us/wdsi/filesubmission">WDSI file submission
+</a>）
+</li>
+</ul>
 </div>      
 </section>      
 <section>        

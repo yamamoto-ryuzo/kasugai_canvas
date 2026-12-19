@@ -353,6 +353,32 @@ def _regenerate_bridge_bundle(cargo_version: str) -> None:
     print(f"bridge-hub 配布物のバージョン確認完了: {cargo_version}", flush=True)
 
 
+def _av_scan_release_artifacts(channel: dict) -> None:
+    """配布物一式をローカル AV でスキャンする。検出があれば配布をブロックする。
+
+    署名なし exe は ESET LiveGrid(@Object.Suspicious)や汎用検知
+    (Win32/Trojan.Generik.*)で誤検知されやすく、検出されたままの配布物を
+    公開するとユーザー環境でも警告される。スキャナが無い環境では警告のみ
+    継続する。除外は tools/av_scan.py 側の KASUGAI_SKIP_AV_SCAN を使う。
+    """
+    artifacts = [
+        TARGET_EXE,
+        SERVER_DIR / "target" / "release" / "bridge-hub.exe",
+        WEB_DIR / "download" / "bridge-hub.exe",
+        WEB_DIR / "download" / "bridge-hub-setup.exe",
+        WEB_DIR / "download" / "bridge-hub-setup.zip",
+        DOWNLOAD_DIR / channel["zip_name"],
+        DOWNLOAD_DIR / channel["installer_name"],
+        DOWNLOAD_DIR / channel["installer_zip_name"],
+    ]
+    existing = [str(p) for p in artifacts if p.exists()]
+    subprocess.run(
+        [sys.executable, str(ROOT / "tools" / "av_scan.py"), *existing],
+        cwd=ROOT,
+        check=True,
+    )
+
+
 def run_dev() -> None:
     """開発モードで起動する。"""
     _kill_existing_kasugai()
@@ -470,6 +496,8 @@ def build_release() -> None:
     _verify_zip_version(download_zip, cargo_version)
 
     build_installer(channel)
+    print("配布物をローカル AV でスキャンします...", flush=True)
+    _av_scan_release_artifacts(channel)
     sync_versions(write_latest=True)
     check_versions(check_latest=True)
 
