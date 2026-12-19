@@ -51,7 +51,7 @@ import { formatLatLng } from "../shared/coords-format.js";
 import { installLocalCrsUI } from "../shared/coords-local.js";
 
 import { groundDeckTileset, groundDeckBuildingBases } from "../shared/deck-ground.js";
-import { buildDeckDrapeLayers, invalidateDeckTerrainCovers, isGoogle3dTilesUrl, withGoogleTileKey, ensureGoogleTileKeyFetch, parseDeckTile3dOpts, ensureI3sLoader, deckWantsI3s } from "../shared/deck-drape.js";
+import { buildDeckDrapeLayers, invalidateDeckTerrainCovers, isGoogle3dTilesUrl, withGoogleTileKey, ensureGoogleTileKeyFetch, parseDeckTile3dOpts, applyI3sMeshSubLayerType, ensureI3sLoader, deckWantsI3s } from "../shared/deck-drape.js";
 import { qmlLegendSwatchDataUrl, defaultVectorLegendSpec } from "../shared/qml-2d.js";
 import Style from "https://cdn.jsdelivr.net/npm/ol@10.11.0/style/Style.js";
 import Fill from "https://cdn.jsdelivr.net/npm/ol@10.11.0/style/Fill.js";
@@ -284,7 +284,7 @@ function getViewBounds() {
 // （OL は2Dビューだが deck 側は perspective 投影の3D表示を維持し、高さは
 // deck-ground.js で最下端を z=0 の接地基準へ平行移動する（建物の相対高さは保持）。
 // キャンバス単位のため全 OL レイヤより手前に1枚で描かれ、OL レイヤとの相互挿入はしない）
-const DECK_CDN = "https://cdn.jsdelivr.net/npm/deck.gl@9.4.1/dist.min.js";
+const DECK_CDN = "https://cdn.jsdelivr.net/npm/deck.gl@9.4.2/dist.min.js";
 let deckLoadPromise = null;
 function loadDeck() {
   if (window.deck) return Promise.resolve(window.deck);
@@ -396,9 +396,16 @@ function syncDeckLayers() {
       onTileError: (tile, url, message) => {
         console.warn(`3dtiles タイル読込失敗 (${def.item?.title || lid}): ${url} ${message || ""}`);
       },
+      // tileset.json 自体の失敗・レイヤー内部エラーも黙殺しない。
+      // true を返して deck 側へ handled とし、地図全体の描画は継続する
+      onError: error => {
+        console.warn(`3dtiles レイヤーエラー (${def.item?.title || lid}):`, error?.message || error);
+        return true;
+      },
     };
     if (def.pointSize) opts.pointSize = def.pointSize;
     if (def.loaderObj) opts.loader = def.loaderObj;
+    if (deckWantsI3s(def.item?.opts)) applyI3sMeshSubLayerType(def.deckProps, deck);
     // operation=/pointcolor=/deckopts= の反映（operation 指定時は自動値を上書き）
     Object.assign(opts, def.deckProps);
     layers.push(new deck.Tile3DLayer(opts));
@@ -435,6 +442,9 @@ map.on("postrender", () => {
       zoom: (view.getZoom() ?? 0) - 1,
       bearing: -(view.getRotation() * 180 / Math.PI),
       pitch: 0,
+      // 3D Tiles の地表面以下の頂点が far クリップされないよう引き上げる
+      // （既定 1.01 では pitch0 の俯瞰で z<0 のメッシュが丸ごと消える）
+      farZMultiplier: 10,
     },
   });
 });
@@ -546,11 +556,12 @@ async function buildLayer(item, baseUrl, preloaded) {
     };
     const lid = `deck-${deckDefs.size}`;
     deckDefs.set(lid, def);
-    // loader=i3s: @loaders.gl/i3s は UMD 未同梱のため遅延ロードして反映
+    // loader=i3s: @loaders.gl/i3s は UMD 未同梱のため遅延ロードして反映。
+    // 初回 sync 前に待つ（先に Tiles3DLoader 既定で tileset 読込が走ると
+    // I3S URL を誤判定し、loader 差替え時に deck 内部状態も壊れる）
     if (deckWantsI3s(opts)) {
-      ensureI3sLoader()
-        .then(l => { def.loaderObj = l; syncDeckLayers(); })
-        .catch(e => console.warn(e?.message || e));
+      try { def.loaderObj = await ensureI3sLoader(); }
+      catch (e) { console.warn(e?.message || e); }
     }
     // 可視の 3dtiles がある時だけ deck.gl 本体(CDN)を初期化する。
     // 全て | off なら CDN ロード自体を発生させない

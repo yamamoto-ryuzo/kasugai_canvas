@@ -219,12 +219,16 @@ for (const eng of ["maplibre", "openlayers", "leaflet"]) {
         id: l?.id,
         op: l?.props?.operation,
         pc: l?.props?.getPointColor,
+        mesh: typeof l?.props?._getMeshColor === "function" ? l.props._getMeshColor({}) : null,
         thr: l?.props?.loadOptions?.tileset?.throttleRequests,
+        hasOnError: typeof l?.props?.onError === "function",
       }));
     });
     const ext = deckInfo.find(l => l.op === "terrain");
-    rec(`C.${eng}.deckopts`, !!ext && Array.isArray(ext.pc) && ext.pc[0] === 255 && ext.thr === false,
-      `${eng}: operation/pointcolor/deckopts 反映 ${JSON.stringify(ext ?? `layers=${deckInfo.length}`)}`);
+    const deckVersion = await page.evaluate(() => window.deck?.VERSION || "");
+    rec(`C.${eng}.deckopts`, deckVersion === "9.4.2" && !!ext && Array.isArray(ext.pc) && ext.pc[0] === 255
+      && Array.isArray(ext.mesh) && ext.mesh[1] === 255 && ext.thr === false && ext.hasOnError,
+      `${eng}: deck=${deckVersion} operation/pointcolor/meshcolor/deckopts/onError 反映 ${JSON.stringify(ext ?? `layers=${deckInfo.length}`)}`);
   } catch (e) {
     rec(`C.${eng}.load`, false, `${eng}: ${String(e).slice(0, 120)}`);
     rec(`C.${eng}.lazy`, false, `${eng}: 未到達`);

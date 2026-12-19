@@ -155,35 +155,101 @@ function featureDeckStyle(item, feature) {
 // @loaders.gl/i3s は deck.gl dist.min.js に同梱されないため、3dtiles 行の
 // loader=i3s 指定時のみモジュール単体の dist バンドルを遅延読み込みする。
 // バンドルは UMD で window.loaders 名前空間を公開する（I3SLoader 等）。
-// deck.gl 同梱の loaders.gl(^4.4.3)とメジャーを揃えて 4.4.x をピンする
-const I3S_CDN = "https://cdn.jsdelivr.net/npm/@loaders.gl/i3s@4.4.5/dist/dist.min.js";
+// ただし i3s dist は @loaders.gl/core を内部へバンドルせず、実行時に
+// globalThis.loaders（core UMD の exports）を参照する。core を先に読み込まないと
+// nodepages 取得時に load is not a function になるため、同版 core を必ず先行させる。
+// loaders.gl 4.5 系は deck.gl/luma.gl 9.4 との整合を upstream が明示した系列。
+const LOADERS_CORE_CDN = "https://cdn.jsdelivr.net/npm/@loaders.gl/core@4.5.5/dist/dist.min.js";
+const I3S_CDN = "https://cdn.jsdelivr.net/npm/@loaders.gl/i3s@4.5.5/dist/dist.min.js";
+let loadersCorePromise = null;
 let i3sLoadPromise = null;
-export function ensureI3sLoader() {
-  if (window.loaders?.I3SLoader) return Promise.resolve(window.loaders.I3SLoader);
-  i3sLoadPromise ||= new Promise((resolve, reject) => {
+
+function appendScript(src) {
+  return new Promise((resolve, reject) => {
     const s = document.createElement("script");
-    s.src = I3S_CDN;
+    s.src = src;
     s.crossOrigin = "anonymous";
-    s.onload = () => window.loaders?.I3SLoader
-      ? resolve(window.loaders.I3SLoader)
-      : reject(new Error("I3SLoader が初期化されませんでした"));
-    s.onerror = () => { i3sLoadPromise = null; reject(new Error("@loaders.gl/i3s の読み込みに失敗しました")); };
+    s.onload = resolve;
+    s.onerror = () => reject(new Error(`${src} の読み込みに失敗しました`));
     document.head.append(s);
   });
+}
+
+// webpack UMD の exports は getter-only なため、そのまま window.loaders に置くと
+// deck.gl dist 末尾の Object.assign(globalThis.loaders, ...) が
+// "Cannot set property fetchFile" で落ちる（deck を後から読む OL/Leaflet 経路）。
+// core/i3s ロード後は全 export を値コピーした書込み可能な素のオブジェクトへ置き換え、
+// deck.gl との読込順に依存しないようにする。base を残すのは core の load 等を
+// i3s exports が再exportしない場合への保険。
+function replaceLoadersWithMutableCopy(base = {}) {
+  const src = window.loaders || {};
+  const out = { ...base };
+  for (const key of Reflect.ownKeys(src)) {
+    if (typeof key !== "string") continue;
+    try { out[key] = src[key]; } catch (_) {}
+  }
+  window.loaders = out;
+  return out;
+}
+
+function ensureLoadersCore() {
+  if (typeof window.loaders?.load === "function") return Promise.resolve(window.loaders);
+  loadersCorePromise ||= appendScript(LOADERS_CORE_CDN).then(() => {
+    const core = replaceLoadersWithMutableCopy();
+    if (typeof core.load !== "function") throw new Error("@loaders.gl/core が初期化されませんでした");
+    return core;
+  }).catch(err => { loadersCorePromise = null; throw err; });
+  return loadersCorePromise;
+}
+
+function prepareI3sUmdLoader(merged) {
+  // UMD では I3SContentLoader の worker 内で Draco/texture 用 ArrayBuffer が
+  // 二重に transfer され、"Cannot perform Construct on a detached ArrayBuffer"
+  // になることがある。content loader だけ main thread へ戻し、Draco 自体の
+  // worker 利用は保つ（描画より先に落ちる既知の統合問題を避けるための回避策）。
+  try {
+    if (merged.I3SContentLoader) merged.I3SContentLoader.worker = false;
+  } catch (_) {}
+  return merged.I3SLoader;
+}
+
+export async function ensureI3sLoader() {
+  if (window.loaders?.I3SLoader) return prepareI3sUmdLoader(window.loaders);
+  const core = await ensureLoadersCore();
+  // i3s UMD は評価中に globalThis.loaders（core）を捕捉し、返り値の
+  // I3S exports で window.loaders を上書きする。この順序依存で動作する
+  i3sLoadPromise ||= appendScript(I3S_CDN).then(() => {
+    const merged = replaceLoadersWithMutableCopy(core);
+    if (!merged.I3SLoader) throw new Error("I3SLoader が初期化されませんでした");
+    return prepareI3sUmdLoader(merged);
+  }).catch(err => { i3sLoadPromise = null; throw err; });
   return i3sLoadPromise;
+}
+
+// plain object 同士だけを再帰マージする（配列・クラス・関数は override 優先）。
+// i3s の既定 workaround を壊さずに deckopts のネスト指定を効かせるための小ヘルパー。
+function mergePlainDeep(base, override) {
+  const out = { ...(base || {}) };
+  for (const [key, value] of Object.entries(override || {})) {
+    const old = out[key];
+    const plain = v => v && typeof v === "object" && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
+    out[key] = plain(old) && plain(value) ? mergePlainDeep(old, value) : value;
+  }
+  return out;
 }
 
 // .kasc の 3dtiles 行オプション → Tile3DLayer 追加 props（3エンジン共通の反映点）。
 //   operation=draw|terrain|terrain+draw … operation 上書き。
 //     terrain は自身を描画せずドレープの地形ソースだけになる（未指定はドレープ連動の自動値）
 //   pointcolor=<CSS色> … pnts に色情報が無い場合の代替色（getPointColor 定数）
+//   meshcolor=<CSS色> … I3S/メッシュタイルの getColor（_getMeshColor 定数）
 //   loader=i3s … ensureI3sLoader で取得した I3SLoader を loader に使う目印
 //     （def 側が非同期的に loaderObj を保持して opts.loader へ入れる）
 //   deckopts=<JSON> … Tile3DLayer props へそのままマージする最終エスケープハッチ。
 //     loadOptions/_subLayerProps/getPointColor 配列等を自由指定できる。
 //     JSON では関数を書けないためコールバック系(onTileLoad 等)は対象外
 // 戻り値は Tile3DLayer opts へ Object.assign するための props オブジェクト
-export function parseDeckTile3dOpts(opts = {}) {
+export function parseDeckTile3dOpts(opts = {}, deckApi = window.deck) {
   const out = {};
   const op = String(opts.operation ?? "").toLowerCase();
   if (["draw", "terrain", "terrain+draw"].includes(op)) out.operation = op;
@@ -191,14 +257,53 @@ export function parseDeckTile3dOpts(opts = {}) {
   if (opts.pointcolor != null && String(opts.pointcolor).trim() !== "") {
     out.getPointColor = cssToRgba(String(opts.pointcolor).trim(), [0, 0, 0, 255]);
   }
+  if (opts.meshcolor != null && String(opts.meshcolor).trim() !== "") {
+    const meshColor = cssToRgba(String(opts.meshcolor).trim(), [255, 255, 255, 255]);
+    out._getMeshColor = () => meshColor;
+  }
   if (opts.deckopts != null && String(opts.deckopts).trim() !== "") {
     try {
       const extra = JSON.parse(String(opts.deckopts));
-      if (extra && typeof extra === "object") Object.assign(out, extra);
+      if (extra && typeof extra === "object") Object.assign(out, mergePlainDeep(out, extra));
       else console.warn("3dtiles: deckopts= は JSON オブジェクトで指定してください");
     } catch (e) {
       console.warn(`3dtiles: deckopts= の JSON を解釈できません: ${e.message}`);
     }
+  }
+
+  if (deckWantsI3s(opts)) {
+    // deck.gl 9.4 同梱の Tile3DLayer 内部 MeshLayer は I3S の PBR/uvRegion 経路で
+    // 実ピクセルが出ない upstream 不整合がある（tile 読込・sublayer 生成は成功する）。
+    // 実データ検証で描画が確認できた最小 workaround として、mesh sublayer だけ
+    // 標準 SimpleMeshLayer へ差し替える。featureIds による個別 picking と uvRegion
+    // 補正は簡略化されるが、建物メッシュ自体は表示できる。
+    const i3sDefaults = {
+      // upstream ArcGIS example と同じく compressed texture を避ける。
+      // lnglat-offsets は I3SLoader 側で ECEF へ変換せず、タイル原点からの
+      // 小さいローカル値を保つ選択肢。SimpleMeshLayer ではローカルメートル値が
+      // そのまま安定して投影できる（ECEF 大値の fp32 打ち消しを避ける）。
+      loadOptions: { i3s: { useCompressedTextures: false, coordinateSystem: "lnglat-offsets" } },
+      _subLayerProps: { mesh: {} },
+    };
+    const merged = mergePlainDeep(i3sDefaults, out);
+    // meshcolor 指定時は照明で指定色が濁らないよう ambient 1.0/diffuse 0 の
+    // フラット material を与える。I3S compressed geometry は法線が欠落/未変換で
+    // diffuse 成分が 0 になり、指定色の約35%（ambient だけ）の暗い色に見えるため。
+    // deck.gl 9.x では material:false は照明無効化にならないためオブジェクト指定する
+    // （deckopts で material を明示した場合はそちらを優先）
+    if (out._getMeshColor) {
+      merged._subLayerProps ||= {};
+      merged._subLayerProps.mesh ||= {};
+      if (merged._subLayerProps.mesh.material === undefined) {
+        merged._subLayerProps.mesh.material = { ambient: 1.0, diffuse: 0.0, specularColor: [0, 0, 0], shininess: 1 };
+      }
+    }
+    if (deckApi?.SimpleMeshLayer) {
+      merged._subLayerProps ||= {};
+      merged._subLayerProps.mesh ||= {};
+      if (!merged._subLayerProps.mesh.type) merged._subLayerProps.mesh.type = deckApi.SimpleMeshLayer;
+    }
+    return merged;
   }
   return out;
 }
@@ -206,6 +311,16 @@ export function parseDeckTile3dOpts(opts = {}) {
 // .kasc opts の loader=i3s 指定判定（ensureI3sLoader を呼ぶかの目印）
 export function deckWantsI3s(opts = {}) {
   return /^i3s$/i.test(String(opts.loader ?? ""));
+}
+
+// parse 時点では deck.gl UMD 未ロードのエンジン（OpenLayers/Leaflet）があるため、
+// Tile3DLayer 生成直前に SimpleMeshLayer クラスを補う。parseDeckTile3dOpts が
+// 作った _subLayerProps.mesh 入れ物へ1度だけ入れ、以後の sync で props 関数群を
+// 再生成しない（同一 class 参照なら deck の差分検出でタイルセット再読込を避けられる）。
+export function applyI3sMeshSubLayerType(deckProps, deckApi = window.deck) {
+  const meshProps = deckProps?._subLayerProps?.mesh;
+  if (meshProps && !meshProps.type && deckApi?.SimpleMeshLayer) meshProps.type = deckApi.SimpleMeshLayer;
+  return deckProps;
 }
 
 // ドレープ対象レイヤー集合 → deck レイヤー配列。

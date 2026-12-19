@@ -30,7 +30,7 @@ import { initUiConfig } from "../shared/ui-config.js";
 
 import { stripPmtilesScheme, pmtilesProtocolUrl, readPmtilesArchive, mvtStyle } from "../shared/mvt.js";
 import { groundDeckTileset } from "../shared/deck-ground.js";
-import { buildDeckDrapeLayers, invalidateDeckTerrainCovers, isGoogle3dTilesUrl, withGoogleTileKey, ensureGoogleTileKeyFetch, parseDeckTile3dOpts, ensureI3sLoader, deckWantsI3s } from "../shared/deck-drape.js";
+import { buildDeckDrapeLayers, invalidateDeckTerrainCovers, isGoogle3dTilesUrl, withGoogleTileKey, ensureGoogleTileKeyFetch, parseDeckTile3dOpts, applyI3sMeshSubLayerType, ensureI3sLoader, deckWantsI3s } from "../shared/deck-drape.js";
 import { qmlLegendSwatchDataUrl, defaultVectorLegendSpec, installLayerVisibilityResolver, installExprFeatureResolver, bakeQmlLabels, maplibreApplyQml, setMapScaleGetter } from "../shared/qml-2d.js";
 import { shapeburstDistanceCanvas, projectPolysWebMercator } from "../shared/qml-style.js";
 import { renderLayerLegendPicker } from "../shared/legend-tab.js";
@@ -663,7 +663,7 @@ function removeManaged() {
 
 // ---- deck.gl（3dtiles: 行専用・初回利用時にCDNから遅延ロード） ----
 // 軽量プレイヤー維持のため 3dtiles を含む .kasc の時だけ読み込む
-const DECK_CDN = "https://cdn.jsdelivr.net/npm/deck.gl@9.4.1/dist.min.js";
+const DECK_CDN = "https://cdn.jsdelivr.net/npm/deck.gl@9.4.2/dist.min.js";
 let deckLoadPromise = null;
 function loadDeck() {
   if (window.deck) return Promise.resolve(window.deck);
@@ -775,9 +775,16 @@ function syncDeckLayers() {
       onTileError: (tile, url, message) => {
         console.warn(`3dtiles タイル読込失敗 (${def.item?.title || lid}): ${url} ${message || ""}`);
       },
+      // tileset.json 自体の失敗・レイヤー内部エラーも黙殺しない。
+      // true を返して deck 側へ handled とし、地図全体の描画は継続する
+      onError: error => {
+        console.warn(`3dtiles レイヤーエラー (${def.item?.title || lid}):`, error?.message || error);
+        return true;
+      },
     };
     if (def.pointSize) opts.pointSize = def.pointSize;
     if (def.loaderObj) opts.loader = def.loaderObj;
+    if (deckWantsI3s(def.item?.opts)) applyI3sMeshSubLayerType(def.deckProps, deck);
     // operation=/pointcolor=/deckopts= の反映（operation 指定時は自動値を上書き）
     Object.assign(opts, def.deckProps);
     layers.push(new deck.Tile3DLayer(opts));
@@ -1223,11 +1230,12 @@ async function addKascLayer(item, baseUrl, preloaded, beforeIdFn) {
       deckProps: parseDeckTile3dOpts(opts),
     };
     deckDefs.set(lid, def);
-    // loader=i3s: @loaders.gl/i3s は UMD 未同梱のため遅延ロードして反映
+    // loader=i3s: @loaders.gl/i3s は UMD 未同梱のため遅延ロードして反映。
+    // 初回 sync 前に待つ（先に Tiles3DLoader 既定で tileset 読込が走ると
+    // I3S URL を誤判定し、loader 差替え時に deck 内部状態も壊れる）
     if (deckWantsI3s(opts)) {
-      ensureI3sLoader()
-        .then(l => { def.loaderObj = l; syncDeckLayers(); })
-        .catch(e => console.warn(e?.message || e));
+      try { def.loaderObj = await ensureI3sLoader(); }
+      catch (e) { console.warn(e?.message || e); }
     }
     lids.push(lid);
     opas.set(lid, { prop: "opacity", base: opacity });

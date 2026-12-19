@@ -1,0 +1,4 @@
+title: deck i3s probe
+base: none
+cam: San Francisco|37.7749|-122.4194|h=2500|p=-90
+3dtiles: SanFrancisco_Bldgs(I3S) | https://tiles.arcgis.com/tiles/z2tnIkrLQ2BRzr6P/arcgis/rest/services/SanFrancisco_Bldgs/SceneServer/layers/0 | loader=i3s | operation=draw | meshcolor=#d83232
