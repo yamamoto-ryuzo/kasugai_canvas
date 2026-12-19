@@ -119,6 +119,55 @@ export function toKml(fc, docName = "layer") {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>${xmlEsc(docName)}</name>${marks}</Document></kml>`;
 }
 
+// ---------- Encoded Polyline（Google Polyline Algorithm・XY/既定 1e5） ----------
+// GeoJSON [lon,lat] を仕様の lat,lon 順へ入れ替え、差分 → zigzag 相当 →
+// 5bit チャンク(継続ビット) → +63 の手順で符号化する。属性と Z/M は形式に
+// 載らない。1地物=1行、MultiLineString はパートごとに複数行へ展開する
+function encodePolylineSignedInteger(num) {
+  let value = num < 0 ? ~(num << 1) : num << 1;
+  let out = "";
+  while (value >= 0x20) {
+    out += String.fromCharCode((0x20 | (value & 0x1f)) + 63);
+    value >>= 5;
+  }
+  return out + String.fromCharCode(value + 63);
+}
+
+function encodePolylinePart(coords, factor) {
+  if (!Array.isArray(coords) || coords.length < 2) return "";
+  if (!coords.every(c => Array.isArray(c) && Number.isFinite(+c[0]) && Number.isFinite(+c[1]))) return "";
+  const round = v => v < 0 ? Math.ceil(v - 0.5) : Math.round(v);
+  let lastLat = 0, lastLng = 0, out = "";
+  for (const c of coords) {
+    const lat = round(+c[1] * factor);
+    const lng = round(+c[0] * factor);
+    out += encodePolylineSignedInteger(lat - lastLat) + encodePolylineSignedInteger(lng - lastLng);
+    lastLat = lat; lastLng = lng;
+  }
+  return out;
+}
+
+export function toEncodedPolyline(fc, { factor = 1e5 } = {}) {
+  factor = Number(factor);
+  if (!Number.isFinite(factor) || factor <= 0) throw new Error("encoded polyline factor は正の数値で指定してください");
+  const lines = [];
+  let count = 0, skipped = 0;
+  for (const f of fc?.features || []) {
+    const g = f?.geometry;
+    const parts = g?.type === "LineString" ? [g.coordinates]
+      : g?.type === "MultiLineString" ? (g.coordinates || [])
+      : [];
+    const encoded = parts.map(part => encodePolylinePart(part, factor)).filter(Boolean);
+    if (encoded.length) {
+      count++;
+      lines.push(...encoded);
+    } else {
+      skipped++;
+    }
+  }
+  return lines.length ? { text: lines.join("\n") + "\n", count, skipped, lines: lines.length } : null;
+}
+
 // ---------- FlatGeobuf（動的 import・未読み込み時のみネットワーク取得） ----------
 // 第2引数 crsCode=4326: GeoJSON 正規化済みのため座標系は常に WGS84。
 // ライブラリの serialize は indexNodeSize=0 固定で索引を書けない(4.6.1 仕様)ため、
@@ -731,6 +780,11 @@ export async function exportFeatureCollection(fc, format, baseName = "layer") {
       return { data: toDelimited(fc, "\t"), ext: "tsv", mime: "text/tab-separated-values;charset=utf-8", count };
     case "kml":
       return { data: toKml(fc, baseName), ext: "kml", mime: "application/vnd.google-earth.kml+xml", count };
+    case "polyline": {
+      const r = toEncodedPolyline(fc);
+      if (!r) return null;
+      return { data: r.text, ext: "polyline", mime: "text/plain;charset=utf-8", count: r.count, skipped: r.skipped };
+    }
     case "xlsx": {
       // 属性キーの和集合を列にして型を保持（number/boolean はセル値のまま）
       const keys = [...new Set(features.flatMap(f => Object.keys(f.properties || {})))];

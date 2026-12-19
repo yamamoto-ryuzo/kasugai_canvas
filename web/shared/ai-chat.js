@@ -2520,12 +2520,12 @@ const CHAT_TOOLS = [{
     },
     {
       name: "exportLayer",
-      description: "レイヤーをファイルとしてダウンロード出力する（ブラウザのダウンロードに保存）。format: geojson(既定)/csv/tsv/kml/fgb/shp。csv・tsv はジオメトリを WKT 列として出力（QGIS の CSV エクスポート互換）、kml は GoogleEarth 向け、fgb は FlatGeobuf バイナリ、shp はジオメトリ種別ごとの Shapefile を .zip に同梱",
+      description: "レイヤーをファイルとしてダウンロード出力する（ブラウザのダウンロードに保存）。format: geojson(既定)/csv/tsv/kml/polyline/fgb/shp。csv・tsv はジオメトリを WKT 列として出力（QGIS の CSV エクスポート互換）、kml は GoogleEarth 向け、polyline は LineString/MultiLineString を Google Encoded Polyline（XY・1e5）で出力、fgb は FlatGeobuf バイナリ、shp はジオメトリ種別ごとの Shapefile を .zip に同梱",
       parameters: {
         type: "OBJECT",
         properties: {
           name: { type: "STRING", description: "レイヤ名またはID(listLayersで確認)" },
-          format: { type: "STRING", description: "出力形式 geojson/csv/tsv/kml/fgb/shp（省略時 geojson）" },
+          format: { type: "STRING", description: "出力形式 geojson/csv/tsv/kml/polyline/fgb/shp（省略時 geojson）" },
         },
         required: ["name"],
       },

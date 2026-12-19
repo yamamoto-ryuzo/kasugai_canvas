@@ -932,7 +932,7 @@
   "tools.drawLayerTitle": "注记",
   "tools.exportFail": "导出失败。",
   "tools.exportSkipped": "跳过 {count} 个",
-  "tools.exportHintFormats": "CSV/TSV 附带 WKT 列；Shapefile 按几何类型分割打包为 ZIP。",
+  "tools.exportHintFormats": "CSV/TSV 附带 WKT 列；Encoded Polyline 仅导出线条；Shapefile 按几何类型分割打包为 ZIP。",
   "chat.openai.presetLabel": "Connection preset",
   "chat.openai.presetCustom": "Custom (manual)",
   "chat.openai.fetchModels": "Fetch model list",

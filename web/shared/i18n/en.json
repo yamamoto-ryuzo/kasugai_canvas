@@ -989,7 +989,7 @@
   "tools.drawLayerTitle": "Annotations",
   "tools.exportFail": "Export failed.",
   "tools.exportSkipped": "{count} skipped",
-  "tools.exportHintFormats": "CSV/TSV include a WKT column; Shapefile is split per geometry type into a ZIP.",
+  "tools.exportHintFormats": "CSV/TSV include a WKT column; Encoded Polyline exports lines only; Shapefile is split per geometry type into a ZIP.",
   "app.openInApp": "Open in Canvas app",
   "app.importRemote": "Import into Canvas app",
   "app.localNetTitle": "Cannot reach the local app",

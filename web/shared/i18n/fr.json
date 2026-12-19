@@ -932,7 +932,7 @@
   "tools.drawLayerTitle": "Annotations",
   "tools.exportFail": "Échec de l'export.",
   "tools.exportSkipped": "{count} ignorées",
-  "tools.exportHintFormats": "CSV/TSV incluent une colonne WKT ; le Shapefile est divisé par type de géométrie dans un ZIP.",
+  "tools.exportHintFormats": "CSV/TSV incluent une colonne WKT ; Encoded Polyline exporte uniquement les lignes ; le Shapefile est divisé par type de géométrie dans un ZIP.",
   "chat.openai.presetLabel": "Connection preset",
   "chat.openai.presetCustom": "Custom (manual)",
   "chat.openai.fetchModels": "Fetch model list",

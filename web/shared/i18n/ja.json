@@ -989,7 +989,7 @@
   "tools.drawLayerTitle": "注記",
   "tools.exportFail": "エクスポートに失敗しました。",
   "tools.exportSkipped": "{count} 件スキップ",
-  "tools.exportHintFormats": "CSV/TSV は WKT 列付き、Shapefile はジオメトリ種別ごとに分割して ZIP にまとめます。",
+  "tools.exportHintFormats": "CSV/TSV は WKT 列付き、Encoded Polyline はラインのみ、Shapefile はジオメトリ種別ごとに分割して ZIP にまとめます。",
   "app.openInApp": "アプリで開く",
   "app.importRemote": "アプリへ取り込み",
   "app.localNetTitle": "ローカルアプリに接続できません",

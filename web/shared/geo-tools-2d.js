@@ -223,6 +223,7 @@ function injectDock(sections) {
           <option value="csv">CSV (WKT)</option>
           <option value="tsv">TSV (WKT)</option>
           <option value="kml">KML</option>
+          <option value="polyline">Encoded Polyline</option>
           <option value="fgb">FlatGeobuf</option>
           <option value="shp">Shapefile (.zip)</option>
         </select>
@@ -231,7 +232,7 @@ function injectDock(sections) {
       </div>
       <div id="tool-export-status" class="tool-result" aria-live="polite"></div>
       <p class="hint" data-i18n="tools.exportHint">* 付きのレイヤーは読み込み済み（表示範囲）のデータのみ出力されます。</p>
-      <p class="hint" data-i18n="tools.exportHintFormats">CSV/TSV は WKT 列付き、Shapefile はジオメトリ種別ごとに分割して ZIP にまとめます。</p>
+      <p class="hint" data-i18n="tools.exportHintFormats">CSV/TSV は WKT 列付き、Encoded Polyline はラインのみ、Shapefile はジオメトリ種別ごとに分割して ZIP にまとめます。</p>
     </section>`);
   if (sections.print) parts.push(`
     <section id="tools-print-panel" class="settings-subpanel"${hideAttr("tools-print-panel")}>

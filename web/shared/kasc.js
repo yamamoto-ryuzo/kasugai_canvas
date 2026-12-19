@@ -96,7 +96,9 @@ export function parseKasc(text) {
     if (!line || line.startsWith("#") || line.startsWith("//")) continue;
     const sep = line.indexOf(":");
     if (sep < 0) continue;
-    const type = line.slice(0, sep).trim().toLowerCase();
+    const rawType = line.slice(0, sep).trim().toLowerCase();
+    // encodedpolyline: は polyline: の明示別名として受理し、内部型は正規形へ揃える
+    const type = rawType === "encodedpolyline" ? "polyline" : rawType;
     // sql:/ogrsql: はクエリ全体が行末までの値なので where= マージを適用しない
     // (クエリ内の `| where=` は式ではなくクエリ本文の一部として残す)
     const parts = (type === "sql" || type === "ogrsql")

@@ -1,7 +1,8 @@
 // ベクター系 .kasc 行 → GeoJSON FeatureCollection（エンジン非依存ローダー）
 // 対象: geojson:/layer: / geoparquet:/parquet: / flatgeobuf:/fgb: / gpkg:/geopackage: /
 //       csv:/tsv: / duckdb: / sql: / kml:/kmz: / gpx: / czml: / topojson: /
-//       esrijson:/arcgis: / geojsonl:/ndjson:/jsonl: / geojsonseq:/fgseq: / wkt: / wkb: / wfs: / shp:
+//       esrijson:/arcgis: / geojsonl:/ndjson:/jsonl: / geojsonseq:/fgseq: / wkt: / wkb: /
+//       igc: / polyline:(encodedpolyline:) / gml: / wfs: / shp:
 // duckdb:/sql: のクエリ実行は window.KascLoader(shared/kasc_loader.js) へ委譲する。
 // bounds = {ranges:[{west,east}],south,north} は bbox=auto/:bbox 系の表示範囲として使う
 import { wkbToGeoJsonGeometry, sanitizeVectorPropertyValue, transformGeoJsonGeometry } from "./vector-decode.js";
@@ -1391,24 +1392,115 @@ async function loadIgc(url) {
 }
 
 // エンコードドポリライン（Google Polyline Algorithm）。ファイルは1行1本の
-// エンコード文字列を想定（複数行は各地物化）。factor=/geometryLayout= で
-// 精度・座標次元を指定可能（既定 1e5/XY）
+// エンコード文字列を想定（複数行は各地物化）。factor= は倍率、precision= は
+// 小数桁数（6 → 1e6）、geometryLayout= で座標次元を指定可能（既定 1e5/XY）
+function polylineFactor(opts) {
+  if (opts.factor != null && opts.factor !== "") {
+    const factor = Number(opts.factor);
+    if (!Number.isFinite(factor) || factor <= 0) {
+      throw new Error(`polyline factor は正の数値で指定してください: ${opts.factor}`);
+    }
+    return factor;
+  }
+  if (opts.precision != null && opts.precision !== "") {
+    const precision = Number(opts.precision);
+    if (!Number.isInteger(precision) || precision < 0 || precision > 10) {
+      throw new Error(`polyline precision は 0〜10 の整数で指定してください: ${opts.precision}`);
+    }
+    return 10 ** precision;
+  }
+  return undefined;
+}
+
+function polylineLayout(opts) {
+  const raw = opts.geometryLayout || opts.geometrylayout || opts.layout;
+  if (raw == null || raw === "") return undefined;
+  const layout = String(raw).trim().toUpperCase();
+  if (!["XY", "XYZ", "XYM", "XYZM"].includes(layout)) {
+    throw new Error(`polyline geometryLayout は XY/XYZ/XYM/XYZM で指定してください: ${raw}`);
+  }
+  return layout;
+}
+
+// Google 仕様の文字列構造を事前検査する。ol/format/Polyline は範囲外文字や
+// 継続ビットのまま終わる切断列でも例外を出さず、欠損した座標を返すことがあるため、
+// ここで不正行を確実に識別する（デコード自体は引き続き ol/format/Polyline）
+function encodedPolylineStructureError(line, stride) {
+  let integers = 0;
+  let continued = false;
+  for (let i = 0; i < line.length; i++) {
+    const code = line.charCodeAt(i);
+    // +63 後の出力は ASCII 63('?')〜126('~')。backslash もデータ上は通常文字
+    if (code < 63 || code > 126) return `範囲外文字 U+${code.toString(16).padStart(4, "0")} (位置${i + 1})`;
+    continued = (code - 63) >= 0x20;
+    if (!continued) integers++;
+  }
+  if (continued) return "継続ビットのまま終端しています";
+  if (!integers) return "座標値がありません";
+  if (integers % stride) return `座標値数 ${integers} が次元数 ${stride} の倍数ではありません`;
+  return null;
+}
+
+// ol LineString(XY/XYZ/XYM/XYZM) → GeoJSON Feature。M 次元は GeoJSON ジオメトリで
+// 表現できないため properties.m（座標順の配列）へ保持し、描画座標は XY(Z) に限定する
+function olPolylineFeatureToGeoJSON(feature) {
+  const geometry = feature?.getGeometry?.();
+  if (!geometry || geometry.getType?.() !== "LineString") return null;
+  const flat = geometry.getFlatCoordinates();
+  const stride = geometry.getStride?.() || 2;
+  const layout = geometry.getLayout?.() || "XY";
+  const hasZ = layout.includes("Z");
+  const hasM = layout.includes("M");
+  const coordinates = [];
+  const measures = [];
+  for (let i = 0; i + stride <= flat.length; i += stride) {
+    const c = [flat[i], flat[i + 1]];
+    let offset = 2;
+    if (hasZ) c.push(flat[i + offset++]);
+    coordinates.push(c);
+    if (hasM) measures.push(flat[i + offset]);
+  }
+  const properties = { ...(feature.getProperties?.() || {}) };
+  delete properties.geometry;
+  if (hasM) properties.m = measures;
+  return { type: "Feature", properties, geometry: { type: "LineString", coordinates } };
+}
+
 async function loadPolyline(url, opts = {}) {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`polyline ${res.status}`);
   const ol = await loadOlFormats();
+  const layout = polylineLayout(opts);
   const fmt = new ol.Polyline({
-    factor: opts.factor ? Number(opts.factor) : undefined,
-    geometryLayout: opts.geometryLayout || opts.layout || undefined,
+    factor: polylineFactor(opts),
+    geometryLayout: layout,
   });
+  const stride = { XY: 2, XYZ: 3, XYM: 3, XYZM: 4 }[layout || "XY"];
   const lines = stripBom(await res.text()).split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-  const feats = [];
-  for (const line of lines) {
+  const features = [];
+  const invalid = [];
+  lines.forEach((line, index) => {
+    const structureError = encodedPolylineStructureError(line, stride);
+    if (structureError) {
+      invalid.push(`${index + 1}行目: ${structureError}`);
+      return;
+    }
     try {
-      feats.push(...fmt.readFeatures(line, { dataProjection: "EPSG:4326", featureProjection: "EPSG:4326" }));
-    } catch {}
+      const decoded = fmt.readFeatures(line, { dataProjection: "EPSG:4326", featureProjection: "EPSG:4326" });
+      const converted = decoded.map(olPolylineFeatureToGeoJSON).filter(f => f?.geometry?.coordinates?.length);
+      if (!converted.length) invalid.push(`${index + 1}行目: 有効な座標へデコードできません`);
+      else features.push(...converted);
+    } catch (e) {
+      invalid.push(`${index + 1}行目: ${e?.message || e}`);
+    }
+  });
+  if (invalid.length) {
+    const shown = invalid.slice(0, 5).join(" / ");
+    console.warn(`encoded polyline (${url}): ${invalid.length}行を読み飛ばしました — ${shown}${invalid.length > 5 ? " / …" : ""}`);
   }
-  return olFeaturesToGeoJSON(ol, feats);
+  const fc = { type: "FeatureCollection", features };
+  for (const f of fc.features) cleanOlGeometry(f.geometry);
+  return fc;
 }
 
 // GML（OGC 地物 XML・WFS GetFeature の GML 応答も同様）。srsName は文書宣言を

@@ -932,7 +932,7 @@
   "tools.drawLayerTitle": "주기",
   "tools.exportFail": "내보내기에 실패했습니다.",
   "tools.exportSkipped": "{count}개 건너뜀",
-  "tools.exportHintFormats": "CSV/TSV는 WKT 열 포함, Shapefile은 지오메트리 종류별로 나누어 ZIP으로 묶습니다.",
+  "tools.exportHintFormats": "CSV/TSV는 WKT 열 포함, Encoded Polyline은 라인만 출력하며, Shapefile은 지오메트리 종류별로 나누어 ZIP으로 묶습니다.",
   "chat.openai.presetLabel": "Connection preset",
   "chat.openai.presetCustom": "Custom (manual)",
   "chat.openai.fetchModels": "Fetch model list",

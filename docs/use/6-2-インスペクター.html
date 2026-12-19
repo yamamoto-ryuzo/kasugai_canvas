@@ -80,7 +80,7 @@ geojsonseq:(fgseq:/geojson-seq:) GeoJSON Seqレイヤ | .fgseq/.geojsonseq/.json
 wkt: WKTレイヤ | .wkt URL | off / render=primitive|entity / style=QMLファイルURL / attr=出典 （WKT テキストを GeoJSON 化。1行1地物 or 全文1地物）
 wkb: WKBレイヤ | .wkb URL | off / render=primitive|entity / style=QMLファイルURL / attr=出典 （WKB バイナリ/hex 文字列を GeoJSON ジオメトリへデコード）
 igc: IGC飛行ログレイヤ | .igc URL | off / render=primitive|entity / style=QMLファイルURL / attr=出典 （ol/format/IGC で軌跡 LineString 化。時刻は地物 time プロパティへ保持）
-polyline: エンコードポリラインレイヤ | .polyline URL | off / factor=精度(既定1e5) / geometryLayout=XY|XYZ|XYM|XYZM / render=primitive|entity / style=QMLファイルURL / attr=出典 （Google Polyline Algorithm 文字列を1行1本デコード）
+polyline: エンコードポリラインレイヤ | .polyline/.encodedpolyline URL | off / factor=倍率(既定1e5) または precision=小数桁数(例:6=1e6) / geometryLayout=XY|XYZ|XYM|XYZM / render=primitive|entity / style=QMLファイルURL / attr=出典 （Google Polyline Algorithm 文字列を1行1本デコード。encodedpolyline: は別名。M値は properties.m に保持。不正行は件数と行番号を console 警告して読み飛ばし）
 gml: GMLレイヤ | .gml URL | off / axisorder=lonlat(座標が実はlon,lat順の実ファイル向け入替) / render=primitive|entity / style=QMLファイルURL / attr=出典 （ol/format/{WFS,GML} でパース。wfs: の JSON 非対応サーバー応答もこの経路で自動フォールバック）
 image: 画像オーバーレイ | 画像URL | off / bbox=西経,南緯,東経,北緯 または corners=lon,lat;lon,lat;lon,lat;lon,lat(左上・右上・右下・左下順) / opacity=0-1 / attr=出典 （ジオリファレンス画像の重ね合わせ。2Dエンジンは外接矩形化。Leaflet のみ: alt=代替テキスト / interactive=on(クリック透過を切る) / crossorigin= / erroroverlayurl=代替画像 / zindex= / classname= を L.imageOverlay options へパススルー）
 [ラスタ系共通・MapLibre のみ] brightness=-1..1(明度ショートハンド) / brightness-min=(bmin=) / brightness-max=(bmax=) / contrast=-1..1 / hue=またはhue-rotate=度 / saturation=-1..1 / resampling=linear|nearest / fade-duration=ミリ秒 → raster paint プロパティへ写像（対象行: base:/xyz:/wms:/wmts:/image:。ベースマップの減光・グレースケール化(saturation=-1)・色相回転などに使用）
