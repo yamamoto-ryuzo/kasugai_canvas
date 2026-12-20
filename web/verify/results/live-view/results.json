@@ -16,7 +16,7 @@
    "engine": "kasc",
    "name": "style-refs",
    "pass": true,
-   "extra": "10 lines"
+   "extra": "13 lines"
   },
   {
    "engine": "kasc",
@@ -33,20 +33,20 @@
   {
    "engine": "cesium",
    "name": "page-load",
-   "pass": true,
-   "extra": "title=ProjectFile"
+   "pass": false,
+   "extra": "[error] Failed to load resource: net::ERR_CONNECTION_REFUSED | [error] Failed to load resource: the server responded with a status of 403 (Forbidden)"
   },
   {
    "engine": "cesium",
    "name": "layers",
    "pass": true,
-   "extra": "layers=8"
+   "extra": "layers=16"
   },
   {
    "engine": "cesium",
    "name": "live-fetch",
    "pass": true,
-   "extra": "13 live reqs"
+   "extra": "15 live reqs"
   },
   {
    "engine": "cesium",
@@ -63,64 +63,64 @@
   {
    "engine": "cesium",
    "name": "console-clean",
-   "pass": true,
-   "extra": ""
+   "pass": false,
+   "extra": "[error] Failed to load resource: net::ERR_CONNECTION_REFUSED"
   },
   {
    "engine": "maplibre",
    "name": "page-load",
-   "pass": true,
-   "extra": "title=ProjectFile"
+   "pass": false,
+   "extra": "[error] Failed to load resource: net::ERR_CONNECTION_REFUSED | [error] Failed to load resource: the server responded with a status of 403 (Forbidden)"
   },
   {
    "engine": "maplibre",
    "name": "layers",
    "pass": true,
-   "extra": "layers=8"
+   "extra": "layers=16"
   },
   {
    "engine": "maplibre",
-   "name": "live-fetch",
-   "pass": true,
-   "extra": "65 live reqs"
-  },
-  {
-   "engine": "maplibre",
-   "name": "qml-style-fetch",
-   "pass": true,
-   "extra": "style fetched"
-  },
-  {
-   "engine": "maplibre",
-   "name": "qml-asset-404",
-   "pass": true,
-   "extra": "all resolved"
-  },
-  {
-   "engine": "maplibre",
-   "name": "console-clean",
-   "pass": true,
-   "extra": ""
-  },
-  {
-   "engine": "openlayers",
-   "name": "page-load",
-   "pass": true,
-   "extra": "title=ProjectFile"
-  },
-  {
-   "engine": "openlayers",
-   "name": "layers",
-   "pass": true,
-   "extra": "layers=8"
-  },
-  {
-   "engine": "openlayers",
    "name": "live-fetch",
    "pass": true,
    "extra": "63 live reqs"
   },
   {
+   "engine": "maplibre",
+   "name": "qml-style-fetch",
+   "pass": true,
+   "extra": "style fetched"
+  },
+  {
+   "engine": "maplibre",
+   "name": "qml-asset-404",
+   "pass": true,
+   "extra": "all resolved"
+  },
+  {
+   "engine": "maplibre",
+   "name": "console-clean",
+   "pass": false,
+   "extra": "[error] Failed to load resource: net::ERR_CONNECTION_REFUSED"
+  },
+  {
+   "engine": "openlayers",
+   "name": "page-load",
+   "pass": false,
+   "extra": "[error] Failed to load resource: net::ERR_CONNECTION_REFUSED | [error] Failed to load resource: the server responded with a status of 403 (Forbidden)"
+  },
+  {
+   "engine": "openlayers",
+   "name": "layers",
+   "pass": true,
+   "extra": "layers=16"
+  },
+  {
+   "engine": "openlayers",
+   "name": "live-fetch",
+   "pass": true,
+   "extra": "62 live reqs"
+  },
+  {
    "engine": "openlayers",
    "name": "qml-style-fetch",
    "pass": true,
@@ -135,26 +135,26 @@
   {
    "engine": "openlayers",
    "name": "console-clean",
-   "pass": true,
-   "extra": ""
+   "pass": false,
+   "extra": "[error] Failed to load resource: net::ERR_CONNECTION_REFUSED"
   },
   {
    "engine": "leaflet",
    "name": "page-load",
-   "pass": true,
-   "extra": "title=ProjectFile"
+   "pass": false,
+   "extra": "[error] Failed to load resource: net::ERR_CONNECTION_REFUSED | [error] Failed to load resource: the server responded with a status of 403 (Forbidden)"
   },
   {
    "engine": "leaflet",
    "name": "layers",
    "pass": true,
-   "extra": "layers=8"
+   "extra": "layers=16"
   },
   {
    "engine": "leaflet",
    "name": "live-fetch",
    "pass": true,
-   "extra": "64 live reqs"
+   "extra": "63 live reqs"
   },
   {
    "engine": "leaflet",
@@ -171,26 +171,26 @@
   {
    "engine": "leaflet",
    "name": "console-clean",
-   "pass": true,
-   "extra": ""
+   "pass": false,
+   "extra": "[error] Failed to load resource: net::ERR_CONNECTION_REFUSED"
   },
   {
    "engine": "gsimaps",
    "name": "page-load",
-   "pass": true,
-   "extra": "title=ProjectFile"
+   "pass": false,
+   "extra": "[error] Failed to load resource: net::ERR_CONNECTION_REFUSED | [error] Failed to load resource: the server responded with a status of 403 (Forbidden)"
   },
   {
    "engine": "gsimaps",
    "name": "layers",
    "pass": true,
-   "extra": "layers=8"
+   "extra": "layers=16"
   },
   {
    "engine": "gsimaps",
    "name": "live-fetch",
    "pass": true,
-   "extra": "7 live reqs"
+   "extra": "10 live reqs"
   },
   {
    "engine": "gsimaps",
@@ -207,26 +207,26 @@
   {
    "engine": "gsimaps",
    "name": "console-clean",
-   "pass": true,
-   "extra": ""
+   "pass": false,
+   "extra": "[error] Failed to load resource: net::ERR_CONNECTION_REFUSED"
   },
   {
    "engine": "navara",
    "name": "page-load",
-   "pass": true,
-   "extra": "title=ProjectFile"
+   "pass": false,
+   "extra": "[error] Failed to load resource: net::ERR_CONNECTION_REFUSED | [error] Failed to load resource: the server responded with a status of 403 (Forbidden)"
   },
   {
    "engine": "navara",
    "name": "layers",
    "pass": true,
-   "extra": "layers=8"
+   "extra": "layers=16"
   },
   {
    "engine": "navara",
    "name": "live-fetch",
    "pass": true,
-   "extra": "61 live reqs"
+   "extra": "66 live reqs"
   },
   {
    "engine": "navara",
@@ -243,8 +243,8 @@
   {
    "engine": "navara",
    "name": "console-clean",
-   "pass": true,
-   "extra": ""
+   "pass": false,
+   "extra": "[error] Failed to load resource: net::ERR_CONNECTION_REFUSED"
   }
  ]
 }
