@@ -2246,11 +2246,14 @@ const STROKE_ONLY_SHAPES = new Set(["cross", "cross2", "x", "diagonal_cross",
   "line", "arrowhead", "half_arc", "third_arc", "quarter_arc"]);
 
 import { kascZipLogicalUrl, resolveKascUrl } from "./kasc.js";
+import { localFileApiUrl } from "./backend.js";
 
 // 画像の遅延ロード管理(コンパイル時に収集した URL を一括ロードする)
 function resolveResourceUrl(path, baseUrl) {
   const s = String(path || "").trim();
   if (!s) return null;
+  const directLocal = localFileApiUrl(s);
+  if (directLocal) return directLocal;
   if (/^(https?:|data:|blob:)/i.test(s)) return s;
   // baseUrl が ZIP メンバ由来の blob: なら論理 kasczip:// 基点へ戻して
   // 相対解決し、結果は resolveKascUrl で blob: へ変換する

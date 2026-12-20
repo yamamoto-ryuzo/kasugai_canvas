@@ -9,8 +9,8 @@
 //             + web/verify/fgb-test/countries.fgb
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
-import { extname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { extname, join, resolve, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { mkdirSync } from "node:fs";
 const { chromium } = await import(
   "file:///C:/devin/kasugai_canvas/.testtmp/node_modules/playwright/index.mjs");
@@ -28,6 +28,28 @@ const reqLog = [];
 const srv = createServer(async (req, res) => {
   const p = decodeURIComponent(new URL(req.url, "http://x").pathname);
   try {
+    // ローカルファイル直接参照のクライアント変換を検証するための簡易
+    // /api/local-file 互換口。実装の正本は server/src/main.rs で、ここでは
+    // token=base64url(親ディレクトリ) 配下の検証資産だけを静的に返す
+    if (p.startsWith("/api/local-file/")) {
+      const parts = p.slice("/api/local-file/".length).split("/").filter(Boolean);
+      const token = parts.shift();
+      const root = Buffer.from(token || "", "base64url").toString("utf8");
+      const rootPath = resolve(root);
+      const fp = resolve(rootPath, ...parts);
+      if (!root || (fp !== rootPath && !fp.startsWith(rootPath + sep))) {
+        res.writeHead(403); res.end(); return;
+      }
+      try {
+        const data = await readFile(fp);
+        res.writeHead(200, {
+          "content-type": MIME[extname(fp)] || "application/octet-stream",
+          "accept-ranges": "bytes",
+        });
+        res.end(data);
+      } catch { res.writeHead(404); res.end(); }
+      return;
+    }
     let q = p.endsWith("/") ? p + "index.html" : p;
     const fp = resolve(join(WEB, q));
     if (!fp.startsWith(WEB)) { res.writeHead(403); res.end(); return; }
@@ -209,7 +231,22 @@ const rectBytes = rangeBytesOf(reqLog.slice(mark).filter(r => r.path.includes("g
 mark = reqLog.length;
 const nPlain = await gpLoad(`${base}/verify/rec-formats/grid-plain.parquet`, GPB);
 const plainBytes = rangeBytesOf(reqLog.slice(mark).filter(r => r.path.includes("grid-plain.parquet")));
+// ローカルファイル直接参照: file: URL / Windows パスは /api/local-file へ
+// 変換され、通常のベクターローダー経路でデコードできること
+const localFileUrl = pathToFileURL(resolve(WEB, "verify/rec-formats/points.geojson")).href;
+const localProbe = await blankPage.evaluate(async (fileUrl) => {
+  const backend = await import("/shared/backend.js");
+  backend.setBackendCapabilities({ tier: "local", features: ["localFileRead"] }, true, "");
+  const kasc = await import("/shared/kasc.js");
+  const vl = await import("/shared/vector-load.js");
+  const resolved = kasc.resolveKascUrl(fileUrl, "");
+  const r = await vl.loadVectorItem({ type: "geojson", title: "local", url: fileUrl }, "");
+  return { resolved, n: r.geojson.features.length };
+}, localFileUrl);
 await blankPage.close();
+rec("A.localfile",
+  localProbe.n === 6 && localProbe.resolved.includes("/api/local-file/"),
+  `file: URL → ${localProbe.resolved} (${localProbe.n}地物)`);
 rec("A.geoparquet.bytes",
   nRect > 0 && nRect < nPlain && rectBytes > 0 && rectBytes < plainBytes * 0.8,
   `範囲読み転送量 grid=${rectBytes}B < 全件 ${plainBytes}B の80%未満(n=${nRect}/${nPlain})`);

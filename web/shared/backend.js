@@ -29,6 +29,92 @@ export function hasBackendFeature(name) {
   return !!capabilities?.features?.includes(name);
 }
 
+// .kasc に直接書けるローカルファイル参照（Windows 絶対パス・UNC・file: URL）を
+// ローカルアプリの /api/local-file/<root>/<file> へ変換する。
+// ルートをファイルの親ディレクトリにすることで、Shapefile sidecar・QML画像・
+// tileset.json 配下の相対参照がブラウザの通常URL解決で同じAPI内に留まる。
+// ローカルアプリ未検出/未対応なら null（ブラウザ単体では file: や OSパスを
+// fetch できないため、呼び出し側は従来どおり未解決の文字列を残す）
+const LOCAL_FILE_ROOT_MAX_BYTES = 4096;
+
+function base64UrlEncodeUtf8(text) {
+  const bytes = new TextEncoder().encode(text);
+  let binary = "";
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + step));
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function isWindowsAbsolutePath(path) {
+  return path.length >= 3 && /[a-z]/i.test(path[0]) && path[1] === ":"
+    && (path[2] === "\\" || path[2] === "/");
+}
+
+function splitLocalFilePath(path) {
+  const windows = isWindowsAbsolutePath(path) || path.startsWith("\\\\");
+  const normalized = windows ? path.replace(/\//g, "\\") : path;
+  const sep = windows ? "\\" : "/";
+  const segments = normalized.split(sep);
+  // XYZ 等のタイルテンプレートはプレースホルダ階層が実在しないため、
+  // 最初の {…} セグメントの手前をルートにし、残りを相対テンプレートとして
+  // 返す。描画側が {z}/{x}/{y} を置換した後の要求が同じルート配下へ入る
+  const templateIndex = segments.findIndex(segment => /\{[^{}]+\}/.test(segment));
+  if (templateIndex >= 0) {
+    let root = segments.slice(0, templateIndex).join(sep);
+    const file = segments.slice(templateIndex).join("/");
+    if (/^[a-zA-Z]:$/.test(root)) root += "\\";
+    if (!root && normalized.startsWith(sep)) root = sep;
+    if (!root || !file) return null;
+    return { root, file };
+  }
+  const index = normalized.lastIndexOf(sep);
+  if (index < 0) return null;
+  let root = normalized.slice(0, index);
+  const file = normalized.slice(index + 1);
+  if (/^[a-zA-Z]:$/.test(root)) root += "\\";
+  if (!root && normalized.startsWith(sep)) root = sep;
+  if (!root || !file || file === "." || file === "..") return null;
+  return { root, file };
+}
+
+export function parseLocalFileReference(value) {
+  const text = String(value || "").trim();
+  if (!text) return null;
+  if (isWindowsAbsolutePath(text) || text.startsWith("\\\\")) {
+    return splitLocalFilePath(text);
+  }
+  if (!/^file:/i.test(text)) return null;
+  let url;
+  try { url = new URL(text); } catch { return null; }
+  if (url.protocol !== "file:") return null;
+  let pathname;
+  try { pathname = decodeURIComponent(url.pathname); } catch { return null; }
+  const host = url.hostname && url.hostname !== "localhost" ? url.hostname : "";
+  let path;
+  if (host) {
+    path = `\\\\${host}${pathname.replace(/\//g, "\\")}`;
+  } else if (pathname.startsWith("/") && isWindowsAbsolutePath(pathname.slice(1))) {
+    path = pathname.slice(1).replace(/\//g, "\\");
+  } else if (isWindowsAbsolutePath(pathname)) {
+    path = pathname.replace(/\//g, "\\");
+  } else {
+    path = pathname;
+  }
+  return splitLocalFilePath(path);
+}
+
+export function localFileApiUrl(value) {
+  if (!hasBackendFeature("localFileRead")) return null;
+  const ref = parseLocalFileReference(value);
+  if (!ref) return null;
+  const rootBytes = new TextEncoder().encode(ref.root);
+  if (!rootBytes.length || rootBytes.length > LOCAL_FILE_ROOT_MAX_BYTES) return null;
+  const token = base64UrlEncodeUtf8(ref.root);
+  return `${backendUrl("/api/local-file")}/${token}/${ref.file.split("/").map(segment => encodeURIComponent(segment).replace(/%7B/gi, "{").replace(/%7D/gi, "}")).join("/")}`;
+}
+
 // /api/fetch プロキシに渡せる取得先かを判定する。同一オリジンは直接取得できる
 // ためプロキシ不要で、ループバック(localhost/127.x/::1)は SSRF 対策により
 // /api/fetch が 403 を返すため対象外としブラウザから直接取得させる。

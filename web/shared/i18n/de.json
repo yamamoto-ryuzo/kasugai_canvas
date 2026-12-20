@@ -610,7 +610,7 @@
   "layer.notLoadedHint": "Ebene einschalten, um sie zu laden",
   "search.provider.google": "Google",
   "inspector.addFileButton": "In canvas_data/ speichern und hinzufügen",
-  "inspector.addFileHint": "Speichert die ausgewählte Datei in canvas_data/ (bei lokaler Server-Version serverseitig, sonst im oben gewählten Ordner) und fügt bei unterstützten Formaten eine Konfigurationszeile hinzu. Unterstützt: .geojson .json .gpkg .fgb .parquet",
+  "inspector.addFileHint": "Speichert die ausgewählte Datei in canvas_data/ (bei lokaler Server-Version serverseitig, sonst im oben gewählten Ordner) und fügt bei unterstützten Formaten eine Konfigurationszeile hinzu. Unterstützt: .geojson .json .gpkg .fgb .parquet .kml .kmz .gpx .csv .tsv .shp .zip (Shapefile-ZIP) usw. (Cesium zusätzlich GeoTIFF). Bei der lokalen Server-Version akzeptiert das URL-Feld einer Ebene auch direkt Pfade wie C:\\data\\x.geojson oder file:///C:/data/x.geojson.",
   "inspector.addFileSaved": "{name} wurde in canvas_data/ gespeichert und zu den Einstellungen hinzugefügt.",
   "inspector.addFileSavedOnly": "{name} wurde in canvas_data/ gespeichert. Zum Anzeigen eine Konfigurationszeile manuell hinzufügen.",
   "inspector.addFileFailed": "Datei konnte nicht hinzugefügt werden: {error}",

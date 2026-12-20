@@ -44,6 +44,8 @@ legend: 凡例|https://example.com/legend.png</code></pre>
             <li>「設定行のみ追加」は追記のみ（手動コピー用）、「今すぐプレビュー」は一時表示</li>
             <li>保存したcanvas_data/ファイルは .kasc と共に配布すればデモサイト化できます</li>
           </ol>
+          <p>追加時に設定行へ自動反映される形式は <code>.geojson</code> <code>.json</code> <code>.gpkg</code> <code>.fgb</code> <code>.parquet</code> <code>.kml</code> <code>.kmz</code> <code>.gpx</code> <code>.csv</code> <code>.tsv</code> <code>.shp</code> / Shapefile ZIP(<code>.zip</code>) などです（Cesium では GeoTIFF も対象）。実際の描画可否はエンジンと形式の組合せに従います。</p>
+          <p>ローカルサーバー版（または起動中のローカルアプリを検出したホスト版）では、コピーせずレイヤー行の URL に <code>C:\data\x.geojson</code> や <code>file:///C:/data/x.geojson</code> を直接指定して、その場所のファイルを読めます。ブラウザだけの静的配信ではローカルファイルへアクセスできないため、この直接参照にはローカルアプリの稼働が必要です。UNC パスも指定できます。Shapefile sidecar・QML 内の画像・3D Tiles / SQL / OGR SQL のファイル参照も同じ経路で解決しますが、絶対パスを書いた .kasc は他環境へ移植できません。配布・共有するデータは従来どおり canvas_data/ へコピーしてください。</p>
         </div>
 
         <h2>設定方法（.kasc 行書式）</h2>
@@ -51,7 +53,7 @@ legend: 凡例|https://example.com/legend.png</code></pre>
         <div class="url-box">
           <h3>基本書式</h3>
           <pre><code>種類:タイトル|URL|出典|オプション名=値|on/off</code></pre>
-          <p>URLが <code>canvas_data/...</code> 等の相対パスなら <code>projects/&lt;project&gt;/</code> 直下（canvas_data/ は慣例のサブフォルダ）に解決。ローカルサーバーでクラウド接続中は <code>cloud:&lt;パス&gt;</code> で接続中ストレージ（ルートフォルダ基準）のファイルを参照できます（Range 対応）。任意位置の <code>on</code>/<code>off</code>（<code>false</code> 可・大文字小文字不問）で初期表示を指定。</p>
+          <p>URLが <code>canvas_data/...</code> 等の相対パスなら <code>projects/&lt;project&gt;/</code> 直下（canvas_data/ は慣例のサブフォルダ）に解決。ローカルサーバーでクラウド接続中は <code>cloud:&lt;パス&gt;</code> で接続中ストレージ（ルートフォルダ基準）のファイルを参照できます（Range 対応）。ローカルアプリ稼働時は <code>C:\data\x.geojson</code>・<code>\\server\share\x.geojson</code>・<code>file:///C:/data/x.geojson</code> のようなローカルファイル直接参照も読み取り専用で解決します（GIS データ系拡張子のみ・Range 対応）。任意位置の <code>on</code>/<code>off</code>（<code>false</code> 可・大文字小文字不問）で初期表示を指定。</p>
           <p><code>..</code> はプロジェクトフォルダの1つ上への参照です。例: <code>../canvas_data/x.geojson</code> は、通常プロジェクトでは全プロジェクト共有の <code>projects/canvas_data/</code>、外部プロジェクト（.kasc をダブルクリック登録したもの）では .kasc のあるフォルダと並列の <code>canvas_data/</code> に解決されます。プロジェクト群フォルダに <code>projects.json</code>（群マニフェスト）を置くとその上もスコープになり、<code>../../canvas_data/x</code> でワークスペースルート（複数のプロジェクト群が共有する canvas_data/）まで参照できます（マニフェストが無い構造では1階層上まで・それより上は拒否）。</p>
         </div>
         <div class="url-box">

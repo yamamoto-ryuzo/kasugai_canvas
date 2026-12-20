@@ -610,7 +610,7 @@
   "layer.notLoadedHint": "开启图层显示后将加载",
   "search.provider.google": "Google",
   "inspector.addFileButton": "保存到 canvas_data/ 并添加",
-  "inspector.addFileHint": "将所选文件保存到 canvas_data/（本地服务器版保存到服务器端，否则保存到上面选择的文件夹），支持的格式会追加配置行并立即生效。支持：.geojson .json .gpkg .fgb .parquet",
+  "inspector.addFileHint": "将所选文件保存到 canvas_data/（本地服务器版保存到服务器端，否则保存到上面选择的文件夹），支持的格式会追加配置行并立即生效。支持：.geojson .json .gpkg .fgb .parquet .kml .kmz .gpx .csv .tsv .shp .zip（Shapefile ZIP）等（Cesium 还支持 GeoTIFF）。在本地服务器版中，图层行的 URL 栏也可以直接填写 C:\\data\\x.geojson 或 file:///C:/data/x.geojson 等路径。",
   "inspector.addFileSaved": "已将 {name} 保存到 canvas_data/ 并添加到设置。",
   "inspector.addFileSavedOnly": "已将 {name} 保存到 canvas_data/。如需显示请手动添加配置行。",
   "inspector.addFileFailed": "无法添加文件: {error}",

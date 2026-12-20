@@ -610,7 +610,7 @@
   "layer.notLoadedHint": "Activez la couche pour la charger",
   "search.provider.google": "Google",
   "inspector.addFileButton": "Enregistrer dans canvas_data/ et ajouter",
-  "inspector.addFileHint": "Enregistre le fichier sélectionné dans canvas_data/ (version serveur local : côté serveur ; sinon dans le dossier choisi ci-dessus) et, si le format est pris en charge, ajoute une ligne de configuration et l'applique. Formats : .geojson .json .gpkg .fgb .parquet",
+  "inspector.addFileHint": "Enregistre le fichier sélectionné dans canvas_data/ (version serveur local : côté serveur ; sinon dans le dossier choisi ci-dessus) et, si le format est pris en charge, ajoute une ligne de configuration et l'applique. Formats : .geojson .json .gpkg .fgb .parquet .kml .kmz .gpx .csv .tsv .shp .zip (ZIP Shapefile), etc. (Cesium prend aussi en charge GeoTIFF). Avec la version serveur local, le champ URL d'une couche accepte aussi directement des chemins comme C:\\data\\x.geojson ou file:///C:/data/x.geojson.",
   "inspector.addFileSaved": "{name} enregistré dans canvas_data/ et ajouté aux paramètres.",
   "inspector.addFileSavedOnly": "{name} enregistré dans canvas_data/. Ajoutez une ligne de configuration manuellement pour l'afficher.",
   "inspector.addFileFailed": "Impossible d'ajouter le fichier : {error}",

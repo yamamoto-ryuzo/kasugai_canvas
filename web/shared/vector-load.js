@@ -7,7 +7,7 @@
 // bounds = {ranges:[{west,east}],south,north} は bbox=auto/:bbox 系の表示範囲として使う
 import { wkbToGeoJsonGeometry, sanitizeVectorPropertyValue, transformGeoJsonGeometry } from "./vector-decode.js";
 import { resolveKascUrl } from "./kasc.js";
-import { fetchProxyUrl } from "./backend.js";
+import { fetchProxyUrl, parseLocalFileReference } from "./backend.js";
 import { buildFlatGeobufSidecarWhere } from "./fgb-sidecar.js";
 
 // generic モジュール(deserialize/readMetadata=ヘッダのみ Range 取得用)。
@@ -1678,6 +1678,19 @@ function stripSqlTail(query) {
   }
 }
 
+// SQL 文字列内のファイル参照を URL 化する。相対パス(canvas_data/ 等)は
+// プロジェクト基準、Windows 絶対パス・UNC・file: URL はローカルアプリの
+// /api/local-file 経由(能力がある場合)へ変換する。SQL 文字列は既に
+// シングルクォート内なので、通常の文字列値は parseLocalFileReference に
+// 該当しない限り変更しない
+function rewriteSqlFileReferences(query, baseUrl) {
+  return String(query || "")
+    .replace(/'((?:\.\.?\/|(?:canvas_data|DATA)\/)[^']+)'/gi, (_, ref) => `'${resolveKascUrl(ref, baseUrl)}'`)
+    .replace(/'([^']+)'/g, (whole, ref) => parseLocalFileReference(ref)
+      ? `'${resolveKascUrl(ref, baseUrl)}'`
+      : whole);
+}
+
 // ---- ogrsql: OGR SQL SELECT 文のクライアント実行(shared/ogr-sql.js) ----
 
 // ファイルパス → loadVectorItem の行タイプ(拡張子判定)
@@ -1781,9 +1794,8 @@ function toKascLoaderItem(item, baseUrl, bounds) {
   };
   if (it.bboxAuto) it.bboxBounds = bounds || null;
   if (item.type === "sql") {
-    // クエリ内の相対ファイル参照をプロジェクト基準の絶対URLへ解決(httpfs経由で読める形に)
-    it.query = stripSqlTail(item.url)
-      .replace(/'((?:\.\.?\/|(?:canvas_data|DATA)\/)[^']+)'/gi, (_, ref) => `'${resolveKascUrl(ref, baseUrl)}'`);
+    // クエリ内のファイル参照を httpfs 経由で読める URL へ解決(相対=プロジェクト基準、ローカルパス=/api/local-file)
+    it.query = rewriteSqlFileReferences(stripSqlTail(item.url), baseUrl);
   } else {
     it.url = resolveKascUrl(item.url, baseUrl);
   }

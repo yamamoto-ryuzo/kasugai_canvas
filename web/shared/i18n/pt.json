@@ -610,7 +610,7 @@
   "layer.notLoadedHint": "Ative a camada para carregá-la",
   "search.provider.google": "Google",
   "inspector.addFileButton": "Salvar em canvas_data/ e adicionar",
-  "inspector.addFileHint": "Salva o arquivo selecionado em canvas_data/ (na versão de servidor local, no servidor; caso contrário, na pasta selecionada acima) e, para formatos compatíveis, adiciona uma linha de configuração e a aplica. Compatíveis: .geojson .json .gpkg .fgb .parquet",
+  "inspector.addFileHint": "Salva o arquivo selecionado em canvas_data/ (na versão de servidor local, no servidor; caso contrário, na pasta selecionada acima) e, para formatos compatíveis, adiciona uma linha de configuração e a aplica. Compatíveis: .geojson .json .gpkg .fgb .parquet .kml .kmz .gpx .csv .tsv .shp .zip (ZIP de Shapefile), etc. (o Cesium também aceita GeoTIFF). Na versão de servidor local, o campo URL de uma camada também aceita diretamente caminhos como C:\\data\\x.geojson ou file:///C:/data/x.geojson.",
   "inspector.addFileSaved": "{name} salvo em canvas_data/ e adicionado às configurações.",
   "inspector.addFileSavedOnly": "{name} salvo em canvas_data/. Adicione uma linha de configuração manualmente para exibi-lo.",
   "inspector.addFileFailed": "Não foi possível adicionar o arquivo: {error}",

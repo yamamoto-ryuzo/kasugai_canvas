@@ -1,7 +1,7 @@
 // .kasc 行パーサー + プロジェクトローダー（エンジン非依存コア）
 // 行形式: 種類:タイトル|URL|出典|オプション名=値|on/off   （docs/use/6-2-インスペクター.html 参照）
 // 対象: /projects/<id>/ の標準プロジェクト（外部登録プロジェクトの @parent 解決は未対応）
-import { backendBaseUrl, detectBackend, markBackendUnreachable } from "./backend.js";
+import { backendBaseUrl, detectBackend, localFileApiUrl, markBackendUnreachable } from "./backend.js";
 
 const BOOL_RE = /^(on|off|true|false)$/i;
 const KV_RE = /^([A-Za-z_][\w-]*)\s*=\s*(.*)$/;
@@ -1096,6 +1096,8 @@ export function resolveKascUrl(url, projectBaseUrl) {
     const path = url.slice(6).replace(/^\/+/, "");
     return base ? `${base}/api/cloud/file?path=${encodeURIComponent(path)}` : url;
   }
+  const localFileUrl = localFileApiUrl(url);
+  if (localFileUrl) return localFileUrl;
   if (/^kasczip:/i.test(url)) return resolveKascZipRef(url);
   if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return url; // http/data/blob/localfs 等は素通し
   const base = /^[a-z][a-z0-9+.-]*:\/\//i.test(String(projectBaseUrl || ""))

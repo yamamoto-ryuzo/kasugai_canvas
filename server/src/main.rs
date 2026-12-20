@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use tokio::net::TcpListener;
 use tokio::sync::{Mutex, Notify};
 use tower::ServiceExt;
-use tower_http::services::ServeDir;
+use tower_http::services::{ServeDir, ServeFile};
 
 const UPDATE_CONFIG_FILE_NAME: &str = "kasugai_canvas.update.json";
 const CLOUD_CONFIG_FILE_NAME: &str = "kasugai_canvas.cloud.json";
@@ -240,6 +240,7 @@ async fn capabilities(State(state): State<AppState>) -> Json<Value> {
     if state.is_local {
         features.push("cloudRclone");
         features.push("remoteCommand");
+        features.push("localFileRead");
     }
     // ブリッジハブはアプリ内蔵を廃止し、常駐の bridge-hub.exe（127.0.0.1:8511）
     // に一本化したため capabilities では通知しない。フロントは /health 疎通で
@@ -1434,6 +1435,161 @@ async fn delete_data_file(
             .map_err(internal_error)?;
     }
     Ok(Json(json!({ "ok": true, "name": rel })))
+}
+
+// ---- ローカルファイル直接参照 ----
+// ローカルサーバー(127.0.0.1バインド)時のみ登録される読み取り専用API。
+// ブラウザは file://・OS絶対パスを fetch できないため、.kasc 内の
+// Windows パス/UNC/file URL をフロント側でこのAPIのURLへ変換する。
+// ルートディレクトリを base64url トークン化し、その配下だけを配信する構造に
+// しているのは、tileset.json・Shapefile sidecar・QML画像等の相対参照を
+// ブラウザのURL解決で自然に成立させるため。CORS は /api/* のワイルドカードから
+// 外し、local_api_cors 側で許可オリジンのみへ絞る。
+const LOCAL_FILE_ROOT_MAX_BYTES: usize = 4096;
+const LOCAL_FILE_REL_MAX_BYTES: usize = 4096;
+
+// base64url( padding 無し)デコーダ。ルートパストークン専用の小さな実装で、
+// 外部依存を増やさない。不正文字・不正長・非 canonical な余剰ビットは拒否する
+fn base64_url_decode(input: &str) -> Option<Vec<u8>> {
+    if input.is_empty() || input.len() % 4 == 1 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut bit_buffer = 0u32;
+    let mut bit_count = 0u32;
+    for byte in input.bytes() {
+        let value = match byte {
+            b'A'..=b'Z' => u32::from(byte - b'A'),
+            b'a'..=b'z' => u32::from(byte - b'a') + 26,
+            b'0'..=b'9' => u32::from(byte - b'0') + 52,
+            b'-' => 62,
+            b'_' => 63,
+            _ => return None,
+        };
+        bit_buffer = (bit_buffer << 6) | value;
+        bit_count += 6;
+        if bit_count >= 8 {
+            bit_count -= 8;
+            out.push(((bit_buffer >> bit_count) & 0xff) as u8);
+            bit_buffer &= (1u32 << bit_count) - 1;
+        }
+    }
+    if bit_buffer != 0 {
+        return None;
+    }
+    Some(out)
+}
+
+fn is_valid_local_root_path(path: &str) -> bool {
+    if path.is_empty()
+        || path.len() > LOCAL_FILE_ROOT_MAX_BYTES
+        || path.chars().any(char::is_control)
+    {
+        return false;
+    }
+    let windows_drive = {
+        let mut chars = path.chars();
+        matches!(chars.next(), Some(c) if c.is_ascii_alphabetic())
+            && chars.next() == Some(':')
+            && matches!(chars.next(), Some('\\') | Some('/'))
+    };
+    windows_drive || path.starts_with("\\\\") || path.starts_with("//") || path.starts_with('/')
+}
+
+// ローカルファイル直接参照は GIS/スタイル/タイル配布で使うデータ系拡張子に限定する。
+// 読み取り専用かつ許可オリジン限定だが、任意ファイルの読み出し面を広げないための多層防御
+fn local_file_extension_allowed(path: &Path) -> bool {
+    const ALLOWED: &[&str] = &[
+        "3tz", "arcgis", "avif", "b3dm", "bin", "cmpt", "cog", "cpg", "csv", "czml", "db", "dbf",
+        "duckdb", "esrijson", "fgb", "fgbz", "fgseq", "fgx", "flatgeobuf", "geojson",
+        "geojsonl", "geojsonseq", "geoparquet", "gif", "glb", "gltf", "gml", "gpkg", "gpx",
+        "gtif", "htm", "html", "i3dm", "igc", "jpeg", "jpg", "json", "jsonfg", "jsonl",
+        "jsonseq", "kml", "kmz", "ktx2", "md", "mvt", "ndjson", "otf", "parquet", "pbf", "pmtiles",
+        "png", "pnts", "polyline", "prj", "qml", "qpj", "sbn", "sbx", "shp", "shx", "sld",
+        "sqlite", "subtree", "svg", "terrain", "tif", "tiff", "topojson", "tsv", "ttf", "txt",
+        "vctr", "wasm", "webp", "wkb", "wkt", "woff", "woff2", "xml", "xyz", "zip", "zst",
+    ];
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ALLOWED.contains(&ext.to_ascii_lowercase().as_str()))
+        .unwrap_or(false)
+}
+
+async fn resolve_local_file_target(
+    root_token: &str,
+    rel: &str,
+) -> Result<PathBuf, (StatusCode, String)> {
+    let bad_request = || (StatusCode::BAD_REQUEST, "パスが不正です".to_string());
+    let not_found = || (StatusCode::NOT_FOUND, "ファイルが見つかりません".to_string());
+    let root_bytes = base64_url_decode(root_token).ok_or_else(bad_request)?;
+    if root_bytes.len() > LOCAL_FILE_ROOT_MAX_BYTES {
+        return Err(bad_request());
+    }
+    let root_text = String::from_utf8(root_bytes).map_err(|_| bad_request())?;
+    if !is_valid_local_root_path(&root_text) || rel.len() > LOCAL_FILE_REL_MAX_BYTES {
+        return Err(bad_request());
+    }
+    let root_path = PathBuf::from(root_text);
+    let root_meta = tokio::fs::metadata(&root_path).await.map_err(|_| not_found())?;
+    if !root_meta.is_dir() {
+        return Err(not_found());
+    }
+    let mut target = root_path.clone();
+    if rel.is_empty() {
+        return Err(bad_request());
+    }
+    for segment in rel.split('/') {
+        if segment.is_empty()
+            || segment == "."
+            || segment == ".."
+            || segment
+                .chars()
+                .any(|c| c.is_control() || c == '\\' || c == ':')
+        {
+            return Err(bad_request());
+        }
+        target.push(segment);
+    }
+    if !local_file_extension_allowed(&target) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "この拡張子はローカルファイル直接参照では配信できません".to_string(),
+        ));
+    }
+    let meta = tokio::fs::metadata(&target).await.map_err(|_| not_found())?;
+    if !meta.is_file() {
+        return Err(not_found());
+    }
+    let canonical_root = tokio::fs::canonicalize(&root_path)
+        .await
+        .map_err(|_| not_found())?;
+    let canonical_target = tokio::fs::canonicalize(&target)
+        .await
+        .map_err(|_| not_found())?;
+    if !canonical_target.starts_with(&canonical_root) {
+        return Err((StatusCode::FORBIDDEN, "パスが不正です".to_string()));
+    }
+    Ok(canonical_target)
+}
+
+// GET/HEAD /api/local-file/<base64url(root)>/<relative>。
+// ServeFile が Range/HEAD/Content-Type を処理するため、FGB/Parquet/PMTiles の
+// 範囲読みや 3D Tiles の多数サブリソース取得も通常の HTTP ファイルと同じ経路になる
+async fn local_read_file(
+    axum::extract::Path((root_token, rel)): axum::extract::Path<(String, String)>,
+    request: axum::extract::Request,
+) -> Result<axum::response::Response, (StatusCode, String)> {
+    let target = resolve_local_file_target(&root_token, &rel).await?;
+    let response = ServeFile::new(target)
+        .oneshot(request)
+        .await
+        .map_err(internal_error)?;
+    let mut response = response.map(axum::body::Body::new);
+    response.headers_mut().insert(
+        axum::http::header::X_CONTENT_TYPE_OPTIONS,
+        axum::http::HeaderValue::from_static("nosniff"),
+    );
+    Ok(response)
 }
 
 // ---- クラウドストレージ連携 (rclone) ----
@@ -3772,6 +3928,125 @@ mod localize_tests {
         assert_eq!(rewrite(text, false, &[]), text);
     }
 
+    fn base64_url_encode_test(bytes: &[u8]) -> String {
+        const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        let mut out = String::new();
+        for chunk in bytes.chunks(3) {
+            let b0 = u32::from(chunk[0]);
+            let b1 = u32::from(*chunk.get(1).unwrap_or(&0));
+            let b2 = u32::from(*chunk.get(2).unwrap_or(&0));
+            let value = (b0 << 16) | (b1 << 8) | b2;
+            out.push(TABLE[((value >> 18) & 0x3f) as usize] as char);
+            out.push(TABLE[((value >> 12) & 0x3f) as usize] as char);
+            if chunk.len() > 1 {
+                out.push(TABLE[((value >> 6) & 0x3f) as usize] as char);
+            }
+            if chunk.len() > 2 {
+                out.push(TABLE[(value & 0x3f) as usize] as char);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn local_file_base64_roundtrip_and_rejects_invalid() {
+        for text in [r"C:\data", r"\\server\share", "/home/user", r"C:\日本語"] {
+            let token = base64_url_encode_test(text.as_bytes());
+            assert_eq!(base64_url_decode(&token).unwrap(), text.as_bytes());
+        }
+        assert!(base64_url_decode("").is_none());
+        assert!(base64_url_decode("A").is_none());
+        assert!(base64_url_decode("AAA!").is_none());
+        assert!(base64_url_decode("AB").is_none()); // 余剰ビットが非0
+    }
+
+    #[test]
+    fn local_file_cors_excludes_null_and_unknown_origins() {
+        assert!(local_file_cors_allowed_origin("https://yamamoto-ryuzo.github.io"));
+        assert!(local_file_cors_allowed_origin("http://127.0.0.1:8510"));
+        assert!(!local_file_cors_allowed_origin("null"));
+        assert!(!local_file_cors_allowed_origin("https://example.com"));
+        assert!(!local_file_cors_allowed_origin("http://localhost.evil.com"));
+    }
+
+    #[tokio::test]
+    async fn local_file_endpoint_serves_allowed_file_and_range() {
+        let env = TestWorkspace::new();
+        let dir = env.root.join("lf");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("data.geojson"), "0123456789").unwrap();
+        std::fs::write(dir.join("a b.geojson"), "space").unwrap();
+        let token = base64_url_encode_test(dir.to_string_lossy().as_bytes());
+        let app = Router::new().route(
+            "/api/local-file/{root}/{*path}",
+            get(local_read_file).head(local_read_file),
+        );
+        let response = app.clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri(format!("/api/local-file/{token}/data.geojson"))
+                    .header("range", "bytes=2-5")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            response.headers().get("content-range").unwrap(),
+            "bytes 2-5/10"
+        );
+        let bytes = axum::body::to_bytes(response.into_body(), 1024).await.unwrap();
+        assert_eq!(&bytes[..], b"2345");
+        let spaced = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri(format!("/api/local-file/{token}/a%20b.geojson"))
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(spaced.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(spaced.into_body(), 1024).await.unwrap();
+        assert_eq!(&bytes[..], b"space");
+    }
+
+    #[tokio::test]
+    async fn local_file_endpoint_rejects_traversal_extension_and_missing() {
+        let env = TestWorkspace::new();
+        let dir = env.root.join("lf");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("data.geojson"), "{}").unwrap();
+        std::fs::write(dir.join("tool.exe"), "x").unwrap();
+        let token = base64_url_encode_test(dir.to_string_lossy().as_bytes());
+        assert_eq!(
+            resolve_local_file_target(&token, "../secret.txt")
+                .await
+                .unwrap_err()
+                .0,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            resolve_local_file_target(&token, "tool.exe")
+                .await
+                .unwrap_err()
+                .0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            resolve_local_file_target(&token, "missing.geojson")
+                .await
+                .unwrap_err()
+                .0,
+            StatusCode::NOT_FOUND
+        );
+        assert!(resolve_local_file_target(&token, "data.geojson")
+            .await
+            .unwrap()
+            .ends_with("data.geojson"));
+    }
+
     struct TestWorkspace {
         root: PathBuf,
         state: AppState,
@@ -5082,6 +5357,13 @@ fn cors_allowed_origin(origin: &str) -> bool {
     matches!(host, "127.0.0.1" | "localhost" | "::1")
 }
 
+// /api/local-file/* は GIS データとはいえ任意ディレクトリ配下を読めるため、
+// /api/* 一般の ACAO:* から外し、ホスト版エンジン・ループバックのみへ絞る。
+// Origin "null"(file:// ページ)は任意のローカル HTML になり得るため許可しない
+fn local_file_cors_allowed_origin(origin: &str) -> bool {
+    origin != "null" && cors_allowed_origin(origin)
+}
+
 async fn local_api_cors(
     req: axum::extract::Request,
     next: axum::middleware::Next,
@@ -5090,6 +5372,7 @@ async fn local_api_cors(
     let path = req.uri().path();
     let is_api = path == "/health" || path.starts_with("/api/");
     let is_shared = path.starts_with("/projects/");
+    let is_local_file = path.starts_with("/api/local-file/");
     let origin = req
         .headers()
         .get(header::ORIGIN)
@@ -5100,12 +5383,43 @@ async fn local_api_cors(
             .as_deref()
             .map(cors_allowed_origin)
             .unwrap_or(false);
+    let local_file_allowed = is_local_file
+        && origin
+            .as_deref()
+            .map(local_file_cors_allowed_origin)
+            .unwrap_or(false);
 
     if (is_api || is_shared) && req.method() == Method::OPTIONS {
         let mut res = axum::response::Response::new(axum::body::Body::empty());
         *res.status_mut() = StatusCode::NO_CONTENT;
         let h = res.headers_mut();
-        if is_api {
+        if is_local_file {
+            if let (true, Some(o)) = (local_file_allowed, &origin) {
+                h.insert(
+                    header::ACCESS_CONTROL_ALLOW_ORIGIN,
+                    axum::http::HeaderValue::from_str(o)
+                        .unwrap_or_else(|_| axum::http::HeaderValue::from_static("null")),
+                );
+                h.insert(
+                    header::ACCESS_CONTROL_ALLOW_METHODS,
+                    axum::http::HeaderValue::from_static("GET,HEAD,OPTIONS"),
+                );
+                h.insert(
+                    header::ACCESS_CONTROL_ALLOW_HEADERS,
+                    axum::http::HeaderValue::from_static("*"),
+                );
+                h.insert(
+                    axum::http::HeaderName::from_static(
+                        "access-control-allow-private-network",
+                    ),
+                    axum::http::HeaderValue::from_static("true"),
+                );
+                h.insert(
+                    header::ACCESS_CONTROL_MAX_AGE,
+                    axum::http::HeaderValue::from_static("600"),
+                );
+            }
+        } else if is_api {
             h.insert(
                 header::ACCESS_CONTROL_ALLOW_ORIGIN,
                 axum::http::HeaderValue::from_static("*"),
@@ -5162,7 +5476,17 @@ async fn local_api_cors(
         return res;
     }
     let mut res = next.run(req).await;
-    if is_api {
+    if is_local_file {
+        if let (true, Some(o)) = (local_file_allowed, &origin) {
+            let h = res.headers_mut();
+            h.insert(
+                header::ACCESS_CONTROL_ALLOW_ORIGIN,
+                axum::http::HeaderValue::from_str(o)
+                    .unwrap_or_else(|_| axum::http::HeaderValue::from_static("null")),
+            );
+            h.insert(header::VARY, axum::http::HeaderValue::from_static("Origin"));
+        }
+    } else if is_api {
         res.headers_mut().insert(
             header::ACCESS_CONTROL_ALLOW_ORIGIN,
             axum::http::HeaderValue::from_static("*"),
@@ -6071,6 +6395,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 get(browser_lna_status)
                     .post(browser_lna_apply)
                     .delete(browser_lna_remove),
+            )
+            .route(
+                "/api/local-file/{root}/{*path}",
+                get(local_read_file).head(local_read_file),
             )
             .route(
                 "/api/cloud/file",

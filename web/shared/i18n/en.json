@@ -617,7 +617,7 @@
   "layer.notLoadedHint": "Turn the layer on to load it",
   "search.provider.google": "Google",
   "inspector.addFileButton": "Save to canvas_data/ and add",
-  "inspector.addFileHint": "Saves the selected file to canvas_data/ (server-side on the local server version; the folder selected above otherwise) and, for supported formats, appends a config line and applies it. Supported: .geojson .json .gpkg .fgb .parquet",
+  "inspector.addFileHint": "Saves the selected file to canvas_data/ (server-side on the local server version; the folder selected above otherwise) and, for supported formats, appends a config line and applies it. Supported: .geojson .json .gpkg .fgb .parquet .kml .kmz .gpx .csv .tsv .shp .zip (Shapefile ZIP), etc. (Cesium also supports GeoTIFF). On the local server version, layer URL fields also accept paths such as C:\\data\\x.geojson or file:///C:/data/x.geojson directly.",
   "inspector.addFileSaved": "Saved {name} to canvas_data/ and added it to the settings.",
   "inspector.addFileSavedOnly": "Saved {name} to canvas_data/. Add a config line manually to display it.",
   "inspector.addFileFailed": "Could not add file: {error}",

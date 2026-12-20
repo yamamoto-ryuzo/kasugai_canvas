@@ -16,7 +16,7 @@ import {
 } from "../shared/ai-chat.js";
 import {
   detectBackend, backendUrl, isBackendAlive, getBackendCapabilities, hasBackendFeature, backendBaseUrl,
-  localNetworkPermission, markBackendUnreachable,
+  localNetworkPermission, localFileApiUrl, parseLocalFileReference, markBackendUnreachable,
 } from "../shared/backend.js";
 import { buildViewUrl } from "../shared/kasc.js";
 import { loadQmlStyle, compileQmlStyle, setLayerVisibilityResolver, setExprFeatureResolver, setMapScaleGetter, markerLayersToCanvas, fillPartsToTile, rgbaToCss, evalMapTipTemplate } from "../shared/qml-style.js";
@@ -1234,6 +1234,8 @@ function resolveProjectUrl(url) {
   if (typeof url !== "string" || !url) return url;
   const trimmed = url.trim();
   if (!trimmed) return trimmed;
+  const localFileUrl = localFileApiUrl(trimmed);
+  if (localFileUrl) return localFileUrl;
   // cloud:パス はローカルサーバーの rclone 連携(/api/cloud/file)へ解決する。
   // レイヤーURLに「cloud:フォルダ/ファイル.geojson」と書くだけで接続中の
   // クラウドストレージから読める
@@ -4733,7 +4735,7 @@ function resolveProjectSql(query) {
     } else if ((value.startsWith("'") || value.startsWith('"')) && (top?.files || /^(from|join)$/i.test(previous))) {
       const quote = value[0];
       const path = value.slice(1, -1).replaceAll(quote + quote, quote);
-      if (/^(?:\.\/)?(?:\.\.\/)*(?:canvas_data|DATA)\//i.test(path)) {
+      if (/^(?:\.\/)?(?:\.\.\/)*(?:canvas_data|DATA)\//i.test(path) || parseLocalFileReference(path)) {
         out += query.slice(offset, token.index) + quoteSqlLiteral(new URL(resolveProjectUrl(path), window.location.href).href);
         offset = token.index + value.length;
       }
