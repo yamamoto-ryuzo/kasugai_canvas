@@ -4,6 +4,13 @@
 
 形式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に準拠し、バージョン番号は [Semantic Versioning](https://semver.org/lang/ja/) を使用します。
 
+## [7.3.7] - 2026-12-20
+
+- **QGIS ローカルデータを直接参照** — Windows/UNC/file: パスをローカル API 経由で読み込み、`.kasc`・インスペクター・QML 内の画像参照から canvas_data へコピーせず利用可能にする（ローカルアプリ限定）
+- **Canvas と QGIS のデータ往復を強化** — 認証付きリモート `.kasc` 取得に対応し、geo_webview の逆取り込みで日本語を含む percent-encoded 相対パスを正しく解決
+- **データ形式・エンジンを更新** — FlatGeobuf attribute-index sidecar による条件検索、Encoded Polyline の import/export、MapLibre GL JS 6.23 等の依存更新、deck.gl 経由 I3S/3D Tiles 描画を改善
+- **Windows 配布の安全性を改善** — AV スキャンゲートと bridge-hub の誤検知対策を追加
+
 ## [7.3.6] - 2026-12-18
 
 - **Copilot CLI protocol v4 対応** — deprecated な `github-copilot-sdk` 1.28 から `copilot-sdk` 2.10 へ移行し、現行 Copilot CLI との handshake version mismatch を修正。`ClientMode::CodingAgent` の外部ストリーム接続と v2 SDK の session options 形式へ更新
