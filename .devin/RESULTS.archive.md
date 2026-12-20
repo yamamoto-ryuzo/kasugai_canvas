@@ -1369,3 +1369,27 @@ fixture(qmltest_ArrowLine: [139.7,35.7]→[139.74,35.76]→[139.78,35.72],
 - `node --check web/shared/qml-2d.js web/cesium/qml-render.js` → OK
 - 回帰 `CANVAS_BASE=http://127.0.0.1:8510 node web/verify/qml-44/verify.mjs` → 18/18 PASS
 - gsimaps/navara はハーネス課題18/19で未再検証。共有関数修正の恩恵は同様に及ぶ
+
+---
+
+## AIチャット動作確認 E2E (2026-12-20, worker run R-bef8b9801e6f, task devin-prompt-6685279c4611)
+
+環境: アプリ 8510(debug build・repo 最新 web/ 配信) + bridge-hub 8511 v7.3.6 + Chrome headless(Playwright)。スクリプトは `.testtmp/` 配下。
+
+| 経路 | 結果 | スクリプト |
+|---|---|---|
+| 実ブリッジ(antigravity→8511→実LLM) | 5/5 PASS | probe-ai-chat-e2e.mjs (既存) |
+| OpenAI互換API(モックLLM :8799) | 7/7 PASS | probe-ai-chat-mock.mjs + mock-openai.mjs |
+| /api/command リモートコマンド | 3/3 PASS | probe-remote-command.mjs |
+| ローカルMCP接続(/mcp/<project>) | 5/5 PASS | probe-mcp-browser.mjs |
+| プロバイダ疎通(copilot/devin/antigravity) | 2/3 | probe-provider-status.mjs |
+
+要点:
+- 実LLM経路: 「flyToで緯度36・経度140・高さ20000」指示→応答『移動しました』+カメラ実移動(before lat35.65/lon139.76→after lat36/lon140)
+- OpenAI互換: 76ツール宣言送信確認・function calling往復(getCamera/listLayersの実値がツール結果として返却)・平文応答・セッション永続化・provider switch UI 正常
+- /api/command: POST→ブラウザ long-poll→executeChatTool→results 回収(getCamera実値・setGraticule書込 ok:true)
+- MCP: ブラウザが76ツールを hub 登録→外部クライアント initialize(kasugai-map-tools)/tools/list(76)/tools/call getCamera で実値・`sessionStorage.canvasMcpBridgeEnabled=true` で有効化
+- devin プロバイダ unverified 維持は正常(ハブ側 running:false=CLIセッション未起動)
+- 既知仕様: リモートコマンド初回 poll 応答時点の滞留コマンドは実行せず捨てる設計(ページ読込前コマンド対策) — 初回 poll 窓(wait=25s)内にPOSTしたコマンドも同様に捨てられる挙動を実測
+- console は MCP 自動探索の接続拒否(8585/8089-8091 QGIS未起動)+favicon 404 のみ=環境由来・page error 全経路 0
+- Gemini プロバイダ実送信は未検証(BYOキー無し・直API機構はmock経路で実証済)
