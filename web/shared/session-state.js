@@ -7,7 +7,7 @@
 // 正典スキーマ（localStorage "kasugai:session-state"）:
 //   {
 //     v: 1, engine, at,
-//     project, kasc,                 // 書込み時点の URL 識別子（復元は同一プロジェクトのみ）
+//     project, kasc,                 // 書込み時点の URL 識別子（復元は同一プロジェクトのみ。userinfo 除去済）
 //     camera: { latitude, longitude, zoom, height, pitch, heading },  // URL ハッシュと同じ Cesium 規約
 //     inspector,                     // 現在の .kasc テキスト（ファイル初期値ではなく現在値）
 //     kascBase,                      // ファイルから読んだ .kasc 本文のハッシュ(inspector 復元の新旧判定アンカー)
@@ -34,6 +34,22 @@ const TTL = 120000; // セッションを「生きている」とみなす鮮度
 const num = v => { const n = Number(v); return Number.isFinite(n) ? n : undefined; };
 const leafOf = t => String(t ?? "").split("/").map(s => s.trim()).pop();
 
+// ?kasc= 値の識別キー。URL userinfo(https://user:pass@host/…の資格情報)は
+// remote-auth がオリジン登録・sessionStorage 保持するため、localStorage の
+// 正典ドキュメントへは残さない。絶対 URL 以外(相対パス・"local" 等)はそのまま
+const kascKey = raw => {
+  if (!raw) return null;
+  try {
+    const u = new URL(String(raw));
+    if (!u.username && !u.password) return raw;
+    u.username = "";
+    u.password = "";
+    return u.href;
+  } catch (_) {
+    return raw;
+  }
+};
+
 // ---- 読み書き ----
 
 // 保存済みカレント状態を返す。壊れていれば null
@@ -55,7 +71,7 @@ export function patchSessionState(patch, engine) {
       ...prev, v: 1, at: Date.now(),
       engine: engine ?? prev.engine ?? null,
       project: params.get("project") || null,
-      kasc: params.get("kasc") || null,
+      kasc: kascKey(params.get("kasc")),
       ...patch,
     };
     localStorage.setItem(KEY, JSON.stringify(st));
@@ -71,7 +87,7 @@ export function matchSessionState() {
   const st = readSessionState();
   if (!st || Date.now() - Number(st.at || 0) > TTL) return null;
   const params = new URLSearchParams(window.location.search);
-  if ((st.kasc || null) !== (params.get("kasc") || null)) return null;
+  if (kascKey(st.kasc) !== kascKey(params.get("kasc"))) return null;
   if ((st.project || null) !== (params.get("project") || null)) return null;
   return st;
 }

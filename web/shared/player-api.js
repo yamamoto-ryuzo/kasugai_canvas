@@ -6,6 +6,7 @@
 import { camToZoom, viewZoomToHeight, geojsonExtent, splitKascTitle, buildViewUrl, normKascTitle, rewriteKascLineOpt } from "./kasc.js";
 import { loadVectorItem, summarizeFlatGeobufHeader, summarizeGeoParquetHeader } from "./vector-load.js";
 import { backendUrl } from "./backend.js";
+import { extractUrlCredentials } from "./remote-auth.js";
 import { hasBackendFeature, isFetchProxyTarget, executeChatTool, showReportModal, listUiControls, controlUi } from "./ai-chat.js";
 import { getLanguage, t } from "./i18n.js";
 import { liveSendFeatures } from "./live.js";
@@ -370,7 +371,9 @@ export function createPlayerApi(hooks) {
   // ?kasc= 読込中は id がファイル名由来の仮名のため、project= ではなく
   // kasc=<url> を共有URLへ入れる（projects/ 配下に存在しないため404になる）
   const buildShareUrlImpl = ({ latitude, longitude, height, zoom, pitch, heading, project } = {}) => {
-    const curKasc = new URLSearchParams(window.location.search).get("kasc");
+    const curKascRaw = new URLSearchParams(window.location.search).get("kasc");
+    // ?kasc= の userinfo(資格情報)は remote-auth 登録済みなので共有URLへは載せない
+    const curKasc = curKascRaw ? (extractUrlCredentials(curKascRaw)?.url ?? curKascRaw) : null;
     const v = canonicalView();
     const lat = Number.isFinite(latitude) ? latitude : v.latitude;
     // 正典は完全 Cesium 規約 — zoom は URL に書かず height のみ（zoom 指定・

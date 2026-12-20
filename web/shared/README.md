@@ -64,6 +64,7 @@ KASUGAI Canvas のマルチエンジン化に伴う、エンジン非依存モ�
 | `i18n.js` / `i18n/` | 翻訳辞書と適用機構 |
 | `deck-drape.js` / `deck-ground.js` | 2D エンジン上の deck.gl 3D Tiles 表示（ドレープ・自動接地・建物基部正規化） |
 | `localfs.js` | `?kasc=local` のローカルフォルダ直読み（File System Access API） |
+| `remote-auth.js` | 認証付きリモートデータ取得(Basic/Bearer)。`?kasc=` の userinfo 抽出・401/403 時の資格情報ダイアログ・オリジン単位の認証レジストリ(sessionStorage)・`window.fetch` シムで同一オリジン全要求を `/api/fetch`+Authorization 経由へ切替。`fetchRemoteAuth()` がフォールバック全体を司る |
 | `kasc_loader.js` | geo_webview 生成ビューア HTML へのインライン埋め込み用ローダー |
 
 ※エンジン固有の描画コードは各エンジンフォルダに置き、本ディレクトリから参照する。

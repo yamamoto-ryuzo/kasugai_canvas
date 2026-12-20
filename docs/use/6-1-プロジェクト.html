@@ -503,6 +503,40 @@
 </p>          
 </div>          
 <div class="feature-card">            
+<h3>🔐 認証付きの .kasc 配信(Basic 認証等)
+</h3>
+<p>Backlog DAV・社内 WebDAV など Basic/Bearer 認証を要求する URL を
+<code>?kasc=
+</code> に指定できます。認証要求側は通常 CORS 非対応のためブラウザから直接
+fetch できませんが、起動中のローカル Canvas アプリ(127.0.0.1:8510)の
+<code>/api/fetch
+</code> プロキシが
+<code>Authorization
+</code> を転送して中継します。取得方法は2通りです。
+</p>
+<ul>
+<li>
+<code>?kasc=https://user:pass@host/dir/x.kasc
+</code> のように URL の userinfo へ資格情報を埋め込む(共有リンクに含められます)
+</li>
+<li>認証情報が無い場合、401/403 応答時に資格情報ダイアログが開き入力できます
+</li>
+</ul>
+<p>登録した認証情報は同一オリジンへの以後の全要求(
+<code>canvas_data/
+</code>・
+<code>project.json
+</code>・タイル等の相対参照を含む)へ自動適用され、タブ内の
+sessionStorage のみに保持されます(
+<code>localStorage
+</code> には残りません。カメラ操作で再生成される共有URLから userinfo は除去されます)。
+</p>
+<p>
+<strong>前提
+</strong>：閲覧する PC でローカル Canvas アプリが起動していること(プロキシ経由のため)。静的 CDN 単独・ローカルアプリ未起動では CORS 制約上取得できません。
+</p>
+</div>
+<div class="feature-card">
 <h3>🔒 読み取り専用
 </h3>            
 <p>プロジェクトファイルは Web サーバー側の権限で書き込み禁止にできます。変更は「エクスポート(.kasc)」でローカルに落として差し替えます。

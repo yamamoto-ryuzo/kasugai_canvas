@@ -858,6 +858,27 @@
    "note": "node --check OK + エンジン経由で利用"
   },
   {
+  "id": "web.shared.remote-auth",
+  "kind": "logic_fn",
+  "name": "remote-auth",
+  "source": "web/shared/remote-auth.js",
+  "signature": "remote-auth",
+  "summary": "認証付きリモートデータ取得(Basic/Bearer)。?kasc= userinfo抽出・401/403資格情報ダイアログ・オリジン認証レジストリ・fetchシムで同一オリジン全要求を/api/fetch+Authorization経由化",
+  "needs_runtime": false,
+  "standalone_ok": true,
+  "depends": [
+   "web.shared.backend",
+   "web.shared.i18n"
+  ],
+  "verify": {
+   "standalone": "node --check + export存在確認",
+   "integrated": "認証必須モック+ローカルアプリ /api/fetch 経由の ?kasc= ロード(Playwright)"
+  },
+  "last_result": "pass",
+  "last_verified": "2026-12-20T00:00:00+09:00",
+  "note": "E2E(test-results/remote-auth/e2e.mjs): userinfo URL・ダイアログ入力・相対参照プロキシ・2DエンジンでのURL再生成時userinfo除去(writeUrlView/buildShareUrl) 10/10 pass"
+ },
+  {
    "id": "web.shared.report",
    "kind": "logic_fn",
    "name": "report",

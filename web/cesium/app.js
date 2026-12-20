@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { initI18n, t, applyI18n, setLanguage, getLanguage, SUPPORTED_LANGUAGES, LANGUAGE_NAMES } from "../shared/i18n.js";
+import { registerUrlCredentials } from "../shared/remote-auth.js";
 import {
   initMcp, listMcpServers, upsertMcpServer, removeMcpServer,
   connectMcpServer, disconnectMcpServer, connectEnabledMcpServers,
@@ -218,7 +219,9 @@ const groupCheckStates = new Map();
 let currentKascUrl = (() => {
   const raw = urlParams.get("kasc");
   if (!raw) return null;
-  try { return new URL(raw, window.location.href).href; }
+  // userinfo(認証情報)は remote-auth へオリジン登録し、
+  // 相対参照の解決基準・共有URL再生成に使う URL からは取り除く
+  try { return registerUrlCredentials(raw); }
   catch { return null; }
 })();
 let kascBaseOverride = null;  // ?kasc=<zip URL> 読込時の kasczip:// 基準

@@ -769,6 +769,17 @@ async fn fetch_proxy(
             request = request.header(reqwest::header::RANGE, range);
         }
     }
+    // Basic 認証等を要求するリモートデータ(認証付き .kasc 配信等)を
+    // ブラウザ越しに読むため、Authorization をそのまま上流へ転送する。
+    // 認証情報は呼び出し元ブラウザが持つ BYO の受け渡しであり、
+    // サーバー側でのキー隠蔽ではない(mcp_proxy の Authorization 転送と同じ方針)。
+    // 接続先の制限は fetch_target_allowed の SSRF ポリシーが共通で適用される
+    if let Some(auth) = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+    {
+        request = request.header(reqwest::header::AUTHORIZATION, auth);
+    }
     let response = request.send().await.map_err(internal_error)?;
     let status = response.status();
     let mut builder = axum::response::Response::builder().status(status);

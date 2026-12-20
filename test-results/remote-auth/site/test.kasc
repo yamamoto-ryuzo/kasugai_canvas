@@ -1,0 +1,2 @@
+geojson: 認証テストレイヤ | canvas_data/test.geojson | on
+base: OpenStreetMap | https://tile.openstreetmap.org/{z}/{x}/{y}.png | <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors | maxZoom=19

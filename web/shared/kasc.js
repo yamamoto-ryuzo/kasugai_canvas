@@ -2,6 +2,7 @@
 // 行形式: 種類:タイトル|URL|出典|オプション名=値|on/off   （docs/use/6-2-インスペクター.html 参照）
 // 対象: /projects/<id>/ の標準プロジェクト（外部登録プロジェクトの @parent 解決は未対応）
 import { backendBaseUrl, detectBackend, localFileApiUrl, markBackendUnreachable } from "./backend.js";
+import { fetchRemoteAuth, extractUrlCredentials, registerRemoteAuth } from "./remote-auth.js";
 
 const BOOL_RE = /^(on|off|true|false)$/i;
 const KV_RE = /^([A-Za-z_][\w-]*)\s*=\s*(.*)$/;
@@ -1060,7 +1061,7 @@ async function unpackKascZip(u8, kascUrl) {
 // エンジン側が独自に ?kasc= URL を fetch する経路はこの関数を使うと
 // ZIP 直読も透過的にサポートされる
 export async function readKascSource(kascUrl) {
-  const res = await fetch(kascUrl, { cache: "no-store" });
+  const res = await fetchRemoteAuth(kascUrl);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const u8 = new Uint8Array(await res.arrayBuffer());
   if (u8.length > 4 && u8[0] === 0x50 && u8[1] === 0x4b) {
@@ -1151,10 +1152,19 @@ async function loadKascUrl(kascParam) {
     await lf.pickProjectDir();
     lf.installFetchShim();
   }
+  // URL 内 userinfo(?kasc=https://user:pass@host/…)はリモート認証情報として
+  // オリジン単位で登録し、取得・記憶する URL からは取り除く
+  const urlCreds = extractUrlCredentials(kascParam);
+  if (urlCreds) {
+    registerRemoteAuth(urlCreds.origin, urlCreds.auth);
+    kascParam = urlCreds.url;
+  }
   const kascUrl = new URL(kascParam, location.href).href;
   let res;
   try {
-    res = await fetch(kascUrl, { cache: "no-store" });
+    // 401/403・CORS 遮断時はバックエンドの /api/fetch 経由+認証へ
+    // 自動フォールバックする(資格情報はダイアログまたは URL userinfo で供給)
+    res = await fetchRemoteAuth(kascUrl);
   } catch (e) {
     if (/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])/i.test(kascUrl))
       throw new Error(
@@ -2037,6 +2047,14 @@ export function writeUrlView(view, projectId) {
   if (!hasUrlView(view)) return;
   const params = new URLSearchParams(window.location.search);
   ["latitude", "longitude", "zoom", "height", "pitch", "heading"].forEach(key => params.delete(key));
+  // ?kasc= の userinfo(資格情報)は remote-auth のオリジン登録へ移し済みなので、
+  // 書き換え後の URL には残さない(アドレスバー・履歴への資格情報の残留を防ぐ。
+  // cesium の updateUrlFromCamera も同じ方針で除去済み)
+  const kascRaw = params.get("kasc");
+  if (kascRaw) {
+    const creds = extractUrlCredentials(kascRaw);
+    if (creds) params.set("kasc", creds.url);
+  }
   // 実プロジェクトへ切り替えた時は ?kasc= モードを抜けるため除去する
   if (projectId) { params.set("project", projectId); params.delete("kasc"); }
   const search = params.toString();
