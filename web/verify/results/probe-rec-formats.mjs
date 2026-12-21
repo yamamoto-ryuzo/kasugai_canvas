@@ -235,7 +235,8 @@ const plainBytes = rangeBytesOf(reqLog.slice(mark).filter(r => r.path.includes("
 // /api/local-file へ変換され、通常のベクターローダー経路でデコードできること
 const localFileUrl = pathToFileURL(resolve(WEB, "verify/rec-formats/points.geojson")).href;
 const localWinPath = resolve(WEB, "verify/rec-formats/points.geojson");
-const localProbe = await blankPage.evaluate(async ({ fileUrl, winPath }) => {
+const localProjectDir = resolve(WEB, "verify/rec-formats/fake/project");
+const localProbe = await blankPage.evaluate(async ({ fileUrl, winPath, projectDir, projectBase }) => {
   const backend = await import("/shared/backend.js");
   backend.setBackendCapabilities({ tier: "local", features: ["localFileRead"] }, true, "");
   const kasc = await import("/shared/kasc.js");
@@ -243,9 +244,23 @@ const localProbe = await blankPage.evaluate(async ({ fileUrl, winPath }) => {
   const resolved = kasc.resolveKascUrl(fileUrl, "");
   const resolvedWin = kasc.resolveKascUrl(winPath, "");
   const resolvedUnc = kasc.resolveKascUrl("\\\\smb-host\\share\\points.geojson", "");
+  // QGIS 完全ネイティブ参照: projects.json の dir を持つプロジェクトでは、
+  // ルート外へ出る相対パスをサーバ配信ではなく実フォルダ基準の
+  // /api/local-file へ解決する(深い .. も許可)
+  kasc.registerExternalProjectEntries([
+    { id: "qgisrel", external: true, dir: projectDir },
+  ]);
+  const resolvedRel = kasc.resolveKascUrl("../../points.geojson", projectBase);
+  const resolvedRelBack = kasc.resolveKascUrl("..\\..\\points.geojson", projectBase);
+  const resolvedRelEncoded = kasc.resolveKascUrl("..%5C..%5Cpoints.geojson", projectBase);
   const r = await vl.loadVectorItem({ type: "geojson", title: "local", url: fileUrl }, "");
-  return { resolved, resolvedWin, resolvedUnc, n: r.geojson.features.length };
-}, { fileUrl: localFileUrl, winPath: localWinPath });
+  return { resolved, resolvedWin, resolvedUnc, resolvedRel, resolvedRelBack, resolvedRelEncoded, n: r.geojson.features.length };
+}, {
+  fileUrl: localFileUrl,
+  winPath: localWinPath,
+  projectDir: localProjectDir,
+  projectBase: `${base}/projects/qgisrel/`,
+});
 await blankPage.close();
 rec("A.localfile",
   localProbe.n === 6 && localProbe.resolved.includes("/api/local-file/"),
@@ -257,6 +272,11 @@ rec("A.localfile.unc",
   localProbe.resolvedUnc.includes("/api/local-file/")
     && localProbe.resolvedUnc.endsWith("/points.geojson"),
   `UNC パス → ${localProbe.resolvedUnc}`);
+rec("A.localfile.project-relative",
+  localProbe.resolvedRel === localProbe.resolved
+    && localProbe.resolvedRelBack === localProbe.resolved
+    && localProbe.resolvedRelEncoded === localProbe.resolved,
+  `プロジェクト外相対 ../../points.geojson → ${localProbe.resolvedRel}`);
 rec("A.geoparquet.bytes",
   nRect > 0 && nRect < nPlain && rectBytes > 0 && rectBytes < plainBytes * 0.8,
   `範囲読み転送量 grid=${rectBytes}B < 全件 ${plainBytes}B の80%未満(n=${nRect}/${nPlain})`);

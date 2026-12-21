@@ -1080,6 +1080,107 @@ export async function readKascSource(kascUrl) {
 // ある(ブラウザの URL 正規化で消えてしまうため)。loadKascProject /
 // loadKascUrl がマニフェスト読み込み時に更新する
 const externalProjectIds = new Set();
+// プロジェクト id → ローカルアプリが projects.json で通知した実フォルダ
+// (Windows/UNC パス)。QGIS の完全ネイティブ参照が書くプロジェクトルート外への
+// 相対パスを /api/local-file へ解決するために使う。ローカルアプリでは
+// external だけでなく標準プロジェクトにも dir が通知される
+const projectLocalDirs = new Map();
+
+function isLocalFsRootPath(path) {
+  const text = String(path || "").trim();
+  return /^[a-zA-Z]:[\\/]/.test(text) || text.startsWith("\\\\");
+}
+
+// projects.json の external エントリを参照解決テーブルへ登録する。
+// loadKascProject/loadKascUrl に加え、独自にマニフェストを読む Cesium も呼ぶ
+export function registerExternalProjectEntries(entries) {
+  for (const e of entries || []) {
+    if (!e || typeof e !== "object" || !e.external) continue;
+    const id = e.id || e;
+    if (!id) continue;
+    if (e.external) externalProjectIds.add(id);
+    const dir = typeof e.dir === "string" ? e.dir.trim() : "";
+    if (dir && isLocalFsRootPath(dir)) projectLocalDirs.set(id, dir);
+  }
+}
+
+function relativeFsSegments(rel) {
+  let text = String(rel || "");
+  try { text = decodeURIComponent(text); } catch (_) { /* percent 形式不正は生文字列のまま */ }
+  // decode 後に区切りを正規化する。%5C 形式のバックスラッシュも
+  // QGIS が出力する通常の \ 区切りと同じ相対パスとして畳む
+  text = text.split(String.fromCharCode(92)).join("/");
+  return text.split("/");
+}
+
+// 相対参照がプロジェクトルートの外へ出るかを返す。
+// "x/../y" のように内部で相殺されるだけの ".." は外参照とみなさない
+function relativeReferenceLeavesRoot(rel) {
+  const stack = [];
+  for (const seg of relativeFsSegments(rel)) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") {
+      if (stack.length && stack[stack.length - 1] !== "..") stack.pop();
+      else stack.push("..");
+    } else {
+      stack.push(seg);
+    }
+  }
+  return stack.includes("..");
+}
+
+// ローカルファイルシステムの baseDir に rel を結合し、".." を字句解決する。
+// ブラウザの URL 解決ではなく OS パスとして扱うため、UNC・ドライブルートを
+// 壊さないよう専用に実装している
+function joinLocalFsPath(baseDir, rel) {
+  const baseText = String(baseDir || "").trim().replace(/\\/g, "/");
+  const unc = baseText.startsWith("//");
+  const drive = /^[a-zA-Z]:\//.test(baseText);
+  const posix = !unc && baseText.startsWith("/");
+  if (!unc && !drive && !posix) return null;
+  const parts = baseText.split("/").filter(Boolean);
+  const rootLen = drive ? 1 : unc ? 2 : 0;
+  if ((drive && parts.length < 1) || (unc && parts.length < 2)) return null;
+  for (const seg of relativeFsSegments(rel)) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") {
+      if (parts.length <= rootLen) return null;
+      parts.pop();
+    } else {
+      parts.push(seg);
+    }
+  }
+  const joined = parts.join("/");
+  return unc ? `//${joined}` : posix ? `/${joined}` : joined;
+}
+
+// ローカルアプリのプロジェクト内相対参照がプロジェクトルート外を指す場合、
+// projects.json の実フォルダから OS パスを復元して /api/local-file へ変換する。
+// ルート内参照(canvas_data/ 等)は従来通り /projects/<id>/ 配信を使う。
+// これにより QGIS 完全ネイティブ参照の深い ../..../data/x.gpkg が、
+// サーバー側の外部プロジェクト depth 制限を越えてもローカルアプリ経由で読める
+export function resolveExternalLocalFileUrl(url, projectBaseUrl) {
+  if (!url || url.startsWith("/") || /^[a-z][a-z0-9+.-]*:/i.test(url)) return null;
+  if (!relativeReferenceLeavesRoot(url)) return null;
+  const baseText = String(projectBaseUrl || "");
+  let base;
+  try {
+    base = /^[a-z][a-z0-9+.-]*:\/\//i.test(baseText)
+      ? new URL(baseText)
+      : new URL(baseText || "./", location.href);
+  } catch (_) {
+    return null;
+  }
+  if (base.protocol !== "http:" && base.protocol !== "https:") return null;
+  const pm = base.pathname.match(/\/projects\/([^/]+)\/?$/);
+  if (!pm) return null;
+  let id;
+  try { id = decodeURIComponent(pm[1]); } catch (_) { id = pm[1]; }
+  const dir = projectLocalDirs.get(id);
+  if (!dir) return null;
+  const absolute = joinLocalFsPath(dir, url);
+  return absolute ? localFileApiUrl(absolute) : null;
+}
 
 // .kasc 内の参照を絶対 URL へ解決する。
 // 相対パスは projectBaseUrl(/projects/<id>/ または ?kasc= 用の絶対URL) 基準。
@@ -1104,6 +1205,11 @@ export function resolveKascUrl(url, projectBaseUrl) {
   const base = /^[a-z][a-z0-9+.-]*:\/\//i.test(String(projectBaseUrl || ""))
     ? projectBaseUrl
     : new URL(String(projectBaseUrl || "./"), location.href).href;
+  // プロジェクトルート外への相対参照は、ローカルアプリが分かる場合
+  // /api/local-file へ直接変換する(深い .. を外部プロジェクト配信へ
+  // 通さず、QGIS 原本参照をそのまま読む)
+  const externalLocalFileUrl = resolveExternalLocalFileUrl(url, base);
+  if (externalLocalFileUrl) return externalLocalFileUrl;
   // 外部プロジェクト(/projects/<external-id>/)ではルートを上に出る ".." を
   // URL 正規化されないよう "@parent" に置き換えてから連結する
   const pm = /^https?:/i.test(base) &&
@@ -1231,7 +1337,7 @@ async function loadKascUrl(kascParam) {
   if (!manifest.some(e => (e.id || e) === name)) {
     manifest.unshift({ id: name, title: title || name, external: true });
   }
-  for (const e of manifest) if (e && e.external) externalProjectIds.add(e.id || e);
+  registerExternalProjectEntries(manifest);
   // id がファイル名由来の仮名のため、?project=<name> へのURL生成・再選択・
   // 共有URLから復帰できるよう .kasc の URL を記憶しておく
   try {
@@ -1281,7 +1387,7 @@ export async function loadKascProject(projectId) {
     }
   }
 
-  for (const e of manifest) if (e && e.external) externalProjectIds.add(e.id || e);
+  registerExternalProjectEntries(manifest);
   const requested = projectId || params.get("project");
   const id = requested || (manifest[0] && (manifest[0].id || manifest[0])) || "default";
   let baseUrl = projectsBaseUrl(id);

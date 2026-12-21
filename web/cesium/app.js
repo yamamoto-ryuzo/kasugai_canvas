@@ -29,7 +29,7 @@ import { createMinimap } from "../shared/minimap.js";
 import { mountSunControls } from "../shared/sun-time.js";
 import { scaleNiceCeil } from "../shared/scale-nice.js";
 import { initGeoTools } from "./geo-tools.js";
-import { buildWmsTileTemplate, buildWmtsTileTemplate, rewriteKascLineVisibility, rewriteKascLineOpt, themeShowSet, kascTitleInTheme, normKascTitle, fillThemeSelect, resolveKascUrl, readKascSource, loadKascBookmarks, parseQgisBookmarksXml, qgisBookmarkToCam, downloadQgisBookmarksXml, downloadKascCamLines, parseKasc, zoomToCamHeightView, camToZoomView, appendGroupedTitleOptions, syncBasemapList, fetchKascProjectTitle, projectsBaseUrl, projectsManifestUrl, applyPanelTitle, loadKascInfoContent, clearKascInfoContent, parseDefaultStyleSpec as parseKascDefaultStyleSpec, rememberedKascUrl, parseKascViewValue, parseKascPortalValue, parseKascLinkValue, parseKascProjectValue, parseKascNewsValue, splitKascTail, geojsonExtent, parseUrlDeepLink, setAllLayerGroupsExpanded } from "../shared/kasc.js";
+import { buildWmsTileTemplate, buildWmtsTileTemplate, rewriteKascLineVisibility, rewriteKascLineOpt, themeShowSet, kascTitleInTheme, normKascTitle, fillThemeSelect, resolveKascUrl, resolveExternalLocalFileUrl, registerExternalProjectEntries, readKascSource, loadKascBookmarks, parseQgisBookmarksXml, qgisBookmarkToCam, downloadQgisBookmarksXml, downloadKascCamLines, parseKasc, zoomToCamHeightView, camToZoomView, appendGroupedTitleOptions, syncBasemapList, fetchKascProjectTitle, projectsBaseUrl, projectsManifestUrl, applyPanelTitle, loadKascInfoContent, clearKascInfoContent, parseDefaultStyleSpec as parseKascDefaultStyleSpec, rememberedKascUrl, parseKascViewValue, parseKascPortalValue, parseKascLinkValue, parseKascProjectValue, parseKascNewsValue, splitKascTail, geojsonExtent, parseUrlDeepLink, setAllLayerGroupsExpanded } from "../shared/kasc.js";
 import { compileWhereExpression, filterGeoJsonByWhere } from "../shared/where-eval.js";
 import { executeOgrSelect } from "../shared/ogr-sql.js";
 import { createKascPortal } from "../shared/portal.js";
@@ -1253,6 +1253,10 @@ function resolveProjectUrl(url) {
   // ?kasc= モード: canvas_data/ 等の相対参照は .kasc のある URL を基準に解決する。
   // ZIP 直読(kasczip:// 基準)ではメンバの blob: URL へ変換される
   if (currentKascUrl) return resolveKascUrl(trimmed, kascBaseUrl());
+  // 外部登録プロジェクトのルート外相対参照(QGIS 完全ネイティブ参照)は、
+  // projects.json の実フォルダから /api/local-file へ解決する
+  const externalLocalFileUrl = resolveExternalLocalFileUrl(trimmed, getProjectBaseUrl());
+  if (externalLocalFileUrl) return externalLocalFileUrl;
   let path = trimmed;
   if (path.startsWith("./")) path = path.slice(2);
   const segments = path.split("/").filter(Boolean);
@@ -1325,6 +1329,7 @@ async function loadProjects() {
   }
   externalProjectIds.clear();
   projectDefinitions.clear();
+  registerExternalProjectEntries(definitions);
   const select = document.querySelector("#project-select");
   select.replaceChildren();
   definitions.forEach(project => {

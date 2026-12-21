@@ -4,6 +4,10 @@
 
 形式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に準拠し、バージョン番号は [Semantic Versioning](https://semver.org/lang/ja/) を使用します。
 
+## [7.4.0] - 2026-12-21
+
+- **geo_webview qgis-native のプロジェクト相対参照を完全解決** — 外部プロジェクト登録時の実フォルダを利用し、`.kasc` ルート外へ出る相対パス（例: `../../data/layer.gpkg`）をローカルアプリの `/api/local-file` 経由で原本へ読み込む。コピーせず QGIS プロジェクト基準の参照を再現し、Windows パス区切り・percent-encoding も正規化する
+
 ## [7.3.7] - 2026-12-20
 
 - **QGIS ローカルデータを直接参照** — Windows/UNC/file: パスをローカル API 経由で読み込み、`.kasc`・インスペクター・QML 内の画像参照から canvas_data へコピーせず利用可能にする（ローカルアプリ限定）

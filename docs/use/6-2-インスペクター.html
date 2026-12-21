@@ -54,7 +54,7 @@ legend: 凡例|https://example.com/legend.png</code></pre>
           <h3>基本書式</h3>
           <pre><code>種類:タイトル|URL|出典|オプション名=値|on/off</code></pre>
           <p>URLが <code>canvas_data/...</code> 等の相対パスなら <code>projects/&lt;project&gt;/</code> 直下（canvas_data/ は慣例のサブフォルダ）に解決。ローカルサーバーでクラウド接続中は <code>cloud:&lt;パス&gt;</code> で接続中ストレージ（ルートフォルダ基準）のファイルを参照できます（Range 対応）。ローカルアプリ稼働時は <code>C:\data\x.geojson</code>・<code>\\server\share\x.geojson</code>・<code>file:///C:/data/x.geojson</code> のようなローカルファイル直接参照も読み取り専用で解決します（GIS データ系拡張子のみ・Range 対応）。任意位置の <code>on</code>/<code>off</code>（<code>false</code> 可・大文字小文字不問）で初期表示を指定。</p>
-          <p><code>..</code> はプロジェクトフォルダの1つ上への参照です。例: <code>../canvas_data/x.geojson</code> は、通常プロジェクトでは全プロジェクト共有の <code>projects/canvas_data/</code>、外部プロジェクト（.kasc をダブルクリック登録したもの）では .kasc のあるフォルダと並列の <code>canvas_data/</code> に解決されます。プロジェクト群フォルダに <code>projects.json</code>（群マニフェスト）を置くとその上もスコープになり、<code>../../canvas_data/x</code> でワークスペースルート（複数のプロジェクト群が共有する canvas_data/）まで参照できます（マニフェストが無い構造では1階層上まで・それより上は拒否）。</p>
+          <p><code>..</code> はプロジェクトフォルダの1つ上への参照です。例: <code>../canvas_data/x.geojson</code> は、通常プロジェクトでは全プロジェクト共有の <code>projects/canvas_data/</code>、外部プロジェクト（.kasc をダブルクリック登録したもの）では .kasc のあるフォルダと並列の <code>canvas_data/</code> に解決されます。プロジェクト群フォルダに <code>projects.json</code>（群マニフェスト）を置くとその上もスコープになり、<code>../../canvas_data/x</code> でワークスペースルート（複数のプロジェクト群が共有する canvas_data/）まで参照できます（マニフェストが無い構造での通常配信は1階層上まで。ローカルアプリでは外部プロジェクト登録の実フォルダが分かるため、それより深い <code>../</code> は <code>/api/local-file</code> 経由で原本の実ファイルへ解決されます。これは geo_webview の qgis-native（QGIS プロジェクト基準の相対参照）を再生する経路で、ブラウザ単体・静的配信では解決できません）。</p>
         </div>
         <div class="url-box">
           <h3>設定種類</h3>
