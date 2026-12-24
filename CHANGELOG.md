@@ -4,6 +4,12 @@
 
 形式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に準拠し、バージョン番号は [Semantic Versioning](https://semver.org/lang/ja/) を使用します。
 
+## [7.4.4] - 2026-12-25
+
+- **canvas-server.exe にナビゲーションボタンとエンジンセットアップ API を追加** — WebView2 ウィンドウの各ページに戻る/進む/リロードの小さなボタンを initialization script で注入。`POST /api/setup-engine` でエンジン ZIP(canvas-engine.zip)を CDN からダウンロードして document root へ展開し、エンジン未検出ページの「エンジンをダウンロードしてここに配置」ボタンからワンクリックでローカルエンジン環境を構築できるようにした
+- **canvas-engine.zip を配布物に追加** — サーバレス export 利用者がローカルに独自エンジン環境を構築できるよう、エンジン本体(web/ の実行に必要な部分: cesium/maplibre/openlayers/leaflet/gsimaps/navara/shared 等。download/projects/verify/admin/vendor は除外、約5.4MB)を ZIP 化して download/ と CDN stable/unstable の download/ へ配置
+- **2D エンジン共有の凡例サムネイルを高解像度化** — `qmlLegendSwatchDataUrl` が 18px・1倍固定で描画していたためピン等の細部が潰れていた問題を修正。54px 描画(26x16 CSS 表示)の hidpi 対応で Cesium と同等のくっきりした凡例に統一
+
 ## [7.4.3] - 2026-12-24
 
 - **canvas-server.exe を WebView2 GUI 化** — ダブルクリックで WebView2 ウィンドウに index.html を開き、ウィンドウを閉じるとプロセスごと終了してポートも解放されるローカルアプリ型に変更(コンソール不要)。ポート占有時は従来通り連番を自動選択し、ウィンドウは実際のポートへ誘導される。`--headless` でウィンドウなしのサーバーのみ動作(旧 `--no-browser` 相当)。WebView2 Runtime 不在時はエラーダイアログを表示

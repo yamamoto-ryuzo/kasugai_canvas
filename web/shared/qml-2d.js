@@ -2576,13 +2576,30 @@ export function resToZoom(res, lat = 0) {
   return Math.log2((156543.03392 * Math.cos(lat * Math.PI / 180)) / res);
 }
 
+// 凡例用にマーカーレイヤを高解像度へ再ラスタライズするため、px 系の
+// 寸法フィールドを係数 f で拡大したコピーを返す。キー名が Px で終わる
+// 数値(sizePx/widthPx/strokeWidthPx/fontSizePx 等)と offsetPx 配列を対象にする
+function scaleMarkerLayerDims(layer, f) {
+  const c = { ...layer };
+  for (const k of Object.keys(c)) {
+    if (/Px$/.test(k) && Number.isFinite(c[k])) c[k] = c[k] * f;
+  }
+  if (Array.isArray(c.offsetPx)) c.offsetPx = c.offsetPx.map(v => v * f);
+  return c;
+}
+
 // 凡例エントリの spec → 小さなスウォッチ画像の data URL（2Dエンジン共通）
+// Cesium 版と同様に表示サイズの3倍で描画し、HiDPI でも滲まないようにする。
+// マーカー(ピン等)は地図用に小さくラスタライズ済みの canvas を縮小すると
+// 細部が潰れるため、凡例用に寸法を拡大して再ラスタライズしてから収める
 export function qmlLegendSwatchDataUrl(spec, size = 18) {
   try {
     const s = specToStyle(spec) || {};
+    const SCALE = 3;
     const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = size;
+    canvas.width = canvas.height = size * SCALE;
     const ctx = canvas.getContext("2d");
+    ctx.scale(SCALE, SCALE);
     const pad = 2;
     if (s.fill) {
       ctx.fillStyle = s.fill;
@@ -2594,9 +2611,22 @@ export function qmlLegendSwatchDataUrl(spec, size = 18) {
       if (s.fill) ctx.strokeRect(pad, size * 0.3, size - pad * 2, size * 0.6);
       else { ctx.beginPath(); ctx.moveTo(pad, size / 2); ctx.lineTo(size - pad, size / 2); ctx.stroke(); }
     }
-    if (s.markerCanvas) {
-      const m = s.markerCanvas;
-      const w = Math.min(size - pad * 2, m.width), h = Math.min(size - pad * 2, m.height);
+    let markerImg = s.markerCanvas;
+    if (spec?.markers?.length) {
+      try {
+        const box = size - pad * 2;
+        const natural = Math.max(...spec.markers.map(m => m.widthPx || m.sizePx || 8));
+        // 論理 box に収める倍率 × HiDPI 倍率で再描画(上限 6 倍)
+        const f = Math.min(6, Math.max(1, box * SCALE / Math.max(natural, 1)));
+        markerImg = markerLayersToCanvas(spec.markers.map(m => scaleMarkerLayerDims(m, f)));
+      } catch (_) { /* フォールバックは既存 markerCanvas */ }
+    }
+    if (markerImg) {
+      const m = markerImg;
+      const box = size - pad * 2;
+      const ratio = (m.height || 1) / (m.width || 1);
+      let w = box, h = w * ratio;
+      if (h > box) { h = box; w = h / ratio; }
       ctx.drawImage(m, (size - w) / 2, (size - h) / 2, w, h);
     } else if (!s.fill && !s.stroke) {
       ctx.fillStyle = s.markerColor || "#2c5ea8";

@@ -473,12 +473,34 @@ def build_release() -> None:
         shutil.copyfile(canvas_server_exe, dest)
     print(f"canvas-server.exe を配布物へコピーしました: {canvas_server_exe.stat().st_size} bytes", flush=True)
 
+    # サーバレス export 利用者がローカルに独自エンジン環境を構築できるよう、
+    # エンジン本体(web/ の実行に必要な部分だけ)を canvas-engine.zip として配布する。
+    # download/・projects/・verify/・admin/・テストページはエンジン再生に不要なため除外
+    web_dir = ROOT / "web"
+    engine_exclude_dirs = {"download", "projects", "verify", "admin", "vendor"}
+    engine_exclude_files = {"portal-test.html", "test-import.html", "verify-test.kasc"}
+    for engine_zip_path in (WEB_DIR / "download" / "canvas-engine.zip",
+                            DOWNLOAD_DIR / "canvas-engine.zip"):
+        engine_zip_path.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(engine_zip_path, "w", zipfile.ZIP_DEFLATED) as archive:
+            for web_file in sorted(web_dir.rglob("*")):
+                if not web_file.is_file():
+                    continue
+                rel = web_file.relative_to(web_dir)
+                if rel.parts[0] in engine_exclude_dirs:
+                    continue
+                if len(rel.parts) == 1 and rel.parts[0] in engine_exclude_files:
+                    continue
+                if len(rel.parts) >= 2 and rel.parts[0] == "download":
+                    continue
+                archive.write(web_file, arcname=rel.as_posix())
+        print(f"canvas-engine.zip を作成しました: {engine_zip_path.stat().st_size} bytes", flush=True)
+
     if not SAMPLE_PROJECTS.exists():
         raise FileNotFoundError(f"初期サンプルプロジェクトがみつかりません: {SAMPLE_PROJECTS}")
 
     DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
     download_zip = DOWNLOAD_DIR / channel["zip_name"]
-    web_dir = ROOT / "web"
     with zipfile.ZipFile(download_zip, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.write(TARGET_EXE, arcname=TARGET_EXE.name)
         for project_file in SAMPLE_PROJECTS.rglob("*"):
