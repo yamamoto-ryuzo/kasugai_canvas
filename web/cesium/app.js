@@ -5080,8 +5080,8 @@ const vectorDecoders = new Map([
   ["parquet", { load: item => loadGeoParquetLayerAsGeoJson(item), query: item => !!(item.bboxAuto && item._gpRanged !== false) }],
   // flatgeobuf:/fgb: は bbox=auto(既定 ON)なら空間インデックス+Range による
   // 範囲読みのクエリ系、bbox=off 明示時のみ全件読み込み系(キャッシュ・検索索引の対象)
-  ["flatgeobuf", { load: item => loadFlatGeobufLayerAsGeoJson(item), query: item => !!item.bboxAuto }],
-  ["fgb", { load: item => loadFlatGeobufLayerAsGeoJson(item), query: item => !!item.bboxAuto }],
+  ["flatgeobuf", { load: item => loadFlatGeobufLayerAsGeoJson(item), query: item => !!(item.bboxAuto && item._fgbRanged !== false) }],
+  ["fgb", { load: item => loadFlatGeobufLayerAsGeoJson(item), query: item => !!(item.bboxAuto && item._fgbRanged !== false) }],
   // gpkg: は bbox=auto が既定 ON のため通常はクエリ系(表示範囲連動)になる。
   // bbox=off を明示した場合だけ全件読み込み系としてキャッシュ・検索索引の対象になる
   ["gpkg", { load: item => loadGeoPackageAsGeoJson(item), query: item => !!(item.where || item.limit || item.columns?.length || item.bboxAuto) }],
@@ -5303,7 +5303,6 @@ async function refreshLayersImpl() {
 
   const orderedItems = getOrderedLayerItems();
   const orderedOtherLayers = orderedItems.filter(layer => layer.type === "3dtiles" || layer.type === "image" || layer.type === "model" || layer.type === "geojson" || layer.type === "layer" || layer.type === "entities" || isGeoTiffType(layer.type) || vectorDecoders.has(layer.type)).slice().reverse();
-
   // 読込対象(表示中・データ取得が発生するレイヤー)。entities はプラグイン所有で
   // ここでは読み込まないため除外する。進捗ピルと行ステータスの母数
   const loadTargets = new Set(orderedOtherLayers.filter(item =>
@@ -5317,17 +5316,24 @@ async function refreshLayersImpl() {
       syncLayerStatusDom(item);
     }
   }
-  let loadedCount = 0;
-  // 残りの読込対象(直列のため先頭が現在読み込み中)を名前付きで進捗に出す
+  // 残りの読込対象(直列のため先頭が現在読み込み中)を名前付きで進捗に出す。
+  // viewport-deferred レイヤーは commit 時点ではロードせず、カメラ確定後の
+  // refreshViewportLayers で完了/失敗が確定する。session を item へ保持し、
+  // その非同期完了でも同じ進捗母数へ1回だけ計上できるようにする
   const pendingItems = new Set(loadTargets);
   const pendingLabel = () => {
     const names = [...pendingItems].map(i => i.title || i.url || "");
     return names.length ? names.slice(0, 3).join(", ") + (names.length > 3 ? "…" : "") : "";
   };
-  const layerDone = item => {
-    pendingItems.delete(item);
-    updateLoadProgress(++loadedCount, loadTargets.size, pendingLabel());
+  const progressSession = {
+    loadedCount: 0,
+    total: loadTargets.size,
+    done(item) {
+      if (!pendingItems.delete(item)) return;
+      updateLoadProgress(++this.loadedCount, this.total, pendingLabel());
+    },
   };
+  const layerDone = item => progressSession.done(item);
   const layerOk = item => { item._loaded = true; item._loadStatus = ""; item._loadError = ""; syncLayerStatusDom(item); layerDone(item); };
   const layerFail = (item, err) => { item._loadStatus = "failed"; item._loadError = String(err?.message || err || ""); syncLayerStatusDom(item); layerDone(item); };
   if (loadTargets.size) updateLoadProgress(0, loadTargets.size, pendingLabel());
@@ -5593,10 +5599,16 @@ async function refreshLayersImpl() {
       if (p.kind === "viewport-deferred") {
         // DataSource は登録しない。ロード自体は refreshViewportLayers が
         // reloadFailedVectorLayer 経路で行う(_vpDeferred が残る限り
-        // キー一致スキップをバイパスして毎回試行される=失敗時も自己修復)
+        // キー一致スキップをバイパスして毎回試行される=失敗時も自己修復)。
+        // 進捗はカメラ確定後の初回ロード完了/失敗時に同じ session へ計上する
         item._vpDeferred = true;
+        if (loadTarget) item._vpProgressSession = progressSession;
         return;
       }
+      // 再描画の時点でカメラ確定済みなら通常ロードへ進む。古い deferred
+      // 進捗 session へ二重計上しないよう破棄し、保留印もここで解除する
+      item._vpProgressSession = null;
+      if (!initialCameraSettling) item._vpDeferred = false;
       if (p.kind === "primitive-render") {
         await addGeoJsonPrimitiveLayer(item, p.source);
         if (isViewportQueryLayer(item)) item._vpKey = viewportQueryKey(item);
@@ -7313,6 +7325,15 @@ let initialCameraSettling = true;
 // live follow が QGIS キャンバス位置を初めてカメラへ適用したか。
 // 起動直後の viewport クエリ保留を追従位置の到着まで維持する判定に使う
 let liveFollowCameraApplied = false;
+// viewport-deferred の初回ロード結果を、起動時 refreshLayers の進捗 session へ
+// 1回だけ反映する。session は item 単位に保持され、重複完了・再描画後の古い
+// 完了通知では進捗が進まないように参照を消してから計上する
+function settleViewportProgress(item) {
+  const session = item?._vpProgressSession;
+  if (!session) return;
+  item._vpProgressSession = null;
+  session.done(item);
+}
 let viewportQueryRefreshRunning = false;
 let viewportQueryRefreshQueued = false;
 async function refreshViewportLayers() {
@@ -7350,6 +7371,7 @@ async function refreshViewportLayers() {
               item._loadStatus = "";
               item._loadError = "";
               syncLayerStatusDom(item);
+              settleViewportProgress(item);
               buildVectorSearchIndex();
               updateVectorSearchUI();
             } else {
@@ -7359,6 +7381,14 @@ async function refreshViewportLayers() {
           }
         } catch (error) {
           console.warn(`${item.type.toUpperCase()} レイヤーの再読み込みに失敗しました:`, item.url || item.query || "", error);
+          if (item._vpDeferred) {
+            // 起動時の保留ロード失敗も進捗へ計上し、行には loading のまま
+            // 残さず失敗を表示する。後段の failedViewport リトライが回復を試みる
+            item._loadStatus = "failed";
+            item._loadError = String(error?.message || error || "");
+            syncLayerStatusDom(item);
+            settleViewportProgress(item);
+          }
         }
       }
       // bbox=auto / :bbox の初回読込に失敗したレイヤーは、縮小した表示範囲で
@@ -7371,6 +7401,10 @@ async function refreshViewportLayers() {
         syncLayerStatusDom(item);
         try {
           await reloadFailedVectorLayer(item);
+          if (item._vpDeferred) {
+            item._vpDeferred = false;
+            item._vpKey = viewportQueryKey(item);
+          }
           item._loaded = true;
           item._loadStatus = "";
           item._loadError = "";

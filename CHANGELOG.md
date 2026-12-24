@@ -4,6 +4,11 @@
 
 形式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に準拠し、バージョン番号は [Semantic Versioning](https://semver.org/lang/ja/) を使用します。
 
+## [7.4.1] - 2026-12-24
+
+- **Cesium の viewport クエリ初期ロード進捗滞留を修正** — bbox=auto の GPKG/FlatGeobuf 等がカメラ確定までロード保留となった際、実データは取得できていても進捗ピルが `0/N` のまま残る問題を修正。保留分の初回ロード完了/失敗を同一進捗セッションへ計上し、失敗行を loading のまま残さない
+- **FlatGeobuf 全件フォールバック後の再クエリ判定を修正** — 空間インデックスなし/Range 非対応で全件読み込みへフォールバックしたレイヤーを、以後は表示範囲クエリ系として扱わずキャッシュ対象へ戻す
+
 ## [7.4.0] - 2026-12-21
 
 - **geo_webview qgis-native のプロジェクト相対参照を完全解決** — 外部プロジェクト登録時の実フォルダを利用し、`.kasc` ルート外へ出る相対パス（例: `../../data/layer.gpkg`）をローカルアプリの `/api/local-file` 経由で原本へ読み込む。コピーせず QGIS プロジェクト基準の参照を再現し、Windows パス区切り・percent-encoding も正規化する
