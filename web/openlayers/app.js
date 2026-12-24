@@ -97,7 +97,7 @@ const vectorHooks = {
       if (!it) continue;
       const t = normKascTitle(it.title || "");
       if (t !== n && t.split("/").pop() !== n) continue;
-      if (it._geojson) return it._geojson;
+      if (it._geojsonViewportSource || it._geojson) return it._geojsonViewportSource || it._geojson;
       // タイトル一致したが読み込み未完了の場合はソース URL を直接再デコード
       // (sql/ogrsql の item.url はクエリ本文なので対象外)
       if (it.url && it.type !== "sql" && it.type !== "ogrsql") {
@@ -695,7 +695,7 @@ async function buildLayer(item, baseUrl, preloaded) {
           // QML <labeling> があるレイヤは declutter を有効化(=QGIS の重なり禁止相当)
           declutter: !!compiled?.labelFor,
         });
-    const env = geojsonExtent(geojson);
+    const env = (geojson._sourceEnv || geojsonExtent(geojson));
     if (env) layer.set("kascEnv", env);
     // クラスタスタイル: 複数地物は件数バッジ、単体は素のスタイル関数へ委譲する。
     // QML pointCluster の centerSymbol は shared/qml-style.js の badgeCanvas(count)
@@ -1992,6 +1992,24 @@ async function renderProject(loadedId, baseUrl, doc, manifest) {
     panel.searchResults.innerHTML = "";
     let count = 0;
     for (const { layer, item } of entries) {
+      // geojson:/layer: は描画が viewport 絞り込みでもフルソースを保持している。
+      // 検索は表示中範囲に限定せずフルソースを対象にする
+      const full = item._geojsonViewportSource;
+      if (full?.features?.length) {
+        for (const f of full.features) {
+          if (count >= 20) break;
+          const hit = Object.entries(f.properties || {}).find(([k, v]) => String(v).toLowerCase().includes(needle));
+          if (!hit) continue;
+          count++;
+          const row = document.createElement("div");
+          row.className = "layer-row";
+          row.style.cursor = "pointer";
+          row.textContent = `${item.title}: ${hit[0]}=${hit[1]}`.slice(0, 60);
+          row.addEventListener("click", () => focusFeatureExtent(f));
+          panel.searchResults.append(row);
+        }
+        continue;
+      }
       const source = layer?.getSource?.();
       if (!source?.getFeatures) continue;
       for (const f of source.getFeatures()) {
@@ -2147,7 +2165,7 @@ async function reloadLiveEntry(entry) {
   if (!data?.ok) return;
   const geojson = data.geojson || { type: "FeatureCollection", features: [] };
   entry.item._geojson = geojson;
-  const env = geojsonExtent(geojson);
+  const env = (geojson._sourceEnv || geojsonExtent(geojson));
   if (env) entry.layer?.set?.("kascEnv", env);
   refillEntrySource(entry);
   attrWidget.refresh();
@@ -2167,7 +2185,7 @@ function requeryViewportLayers(entries) {
       source.clear();
       source.addFeatures(feats);
       entry.item._geojson = geojson;
-      const env = geojsonExtent(geojson);
+      const env = (geojson._sourceEnv || geojsonExtent(geojson));
       if (env) entry.layer?.set?.("kascEnv", env);
       syncDeckLayers(); // ドレープコピーのデータ更新
       attrWidget.refresh(); // 表示範囲分の行が差し替わった場合に追従
@@ -2245,6 +2263,7 @@ const geoTools = initGeoTools2d({
   getLayerGeoJson: id => {
     const e = layerEntries.find(en => en.item.id === id);
     if (!e) return null;
+    if (e.item._geojsonViewportSource) return e.item._geojsonViewportSource;
     const src = e.layer?.getSource?.();
     if (!src?.getFeatures) return e.item._geojson || null;
     return toolFmt.writeFeaturesObject(src.getFeatures(), { featureProjection: "EPSG:3857", dataProjection: "EPSG:4326" });
@@ -3295,6 +3314,7 @@ window.kasugaiApi = createPlayerApi({
   // 無い場合のみ OL ソースから読み戻す(ソースは where= 適用後の表示分のみ
   // 保持することがあり、1=0 適用中は空になって値列挙ができなかった)
   getEntryGeoJson: entry => {
+    if (entry.item._geojsonViewportSource) return entry.item._geojsonViewportSource;
     if (entry.item._geojson) return entry.item._geojson;
     const src = entry.layer?.getSource?.();
     if (!src?.getFeatures) return null;

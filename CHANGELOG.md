@@ -4,6 +4,13 @@
 
 形式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に準拠し、バージョン番号は [Semantic Versioning](https://semver.org/lang/ja/) を使用します。
 
+## [7.4.2] - 2026-12-24
+
+- **2D エンジンの大規模データ読み込みをビューポートクエリ化** — Leaflet/MapLibre/OpenLayers/GSI Maps/Navara で `geojson:`/`layer:` 行を既定で表示範囲クエリ方式に変更し、100MB 級 GeoJSON でも描画対象を表示範囲の地物に限定。全件 FeatureCollection は `_geojsonViewportSource` として1度だけ保持し、範囲フィルタは地物を複製しないビューで返す。`bbox=off` で従来の全件描画へ戻せる。検索・属性テーブル・レイヤー範囲はフルソース/フル範囲を参照
+- **GPKG の空間インデックスを直接走査** — sql.js に RTree モジュールが無いため使えなかった GPKG rtree を、シャドウテーブルの BLOB フォーマット直接パース(読み取り専用)で活用。388,333 地物級 GeoPackage で全件スキャンによる WASM クラッシュを回避し、rowid チャンク SELECT で表示範囲のみ取得。パース失敗時は警告付きで全件スキャンへフォールバック
+- **Leaflet のラベル描画によるハングを修正** — QML ラベル有効レイヤで地物ごとに permanent tooltip(DOM)を生成するため、1万超地物で DOM 構築と衝突判定 O(n²) がメインスレッドを停止させていた問題へ、viewport 内 800 地物上限のラベル省略(縮小時に復活)を導入。ラベル衝突判定は DOM 読み取り/書き込みをバッチ化し強制レイアウト連発を抑制
+- **canvas-server.exe を追加** — geo_webview のサーバレスエクスポートに添付する byte Range 対応ミニ静的サーバー(約2.3MB 単体)。EXE のあるフォルダを index.html 既定で配信し、Range/HEAD/OPTIONS/CORS/Private Network Access に対応。FlatGeobuf/GeoParquet/PMTiles/COG のローカル検証とローカルアプリ配布が可能。既定ポート 8090(占有時は連番)、`--port`/`--root`/`--no-browser` 対応
+
 ## [7.4.1] - 2026-12-24
 
 - **Cesium の viewport クエリ初期ロード進捗滞留を修正** — bbox=auto の GPKG/FlatGeobuf 等がカメラ確定までロード保留となった際、実データは取得できていても進捗ピルが `0/N` のまま残る問題を修正。保留分の初回ロード完了/失敗を同一進捗セッションへ計上し、失敗行を loading のまま残さない

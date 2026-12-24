@@ -60,7 +60,7 @@ const vectorHooks = {
       if (!it) continue;
       const t = normKascTitle(it.title || "");
       if (t !== n && t.split("/").pop() !== n) continue;
-      if (it._geojson) return it._geojson;
+      if (it._geojsonViewportSource || it._geojson) return it._geojsonViewportSource || it._geojson;
       // タイトル一致したが読み込み未完了の場合はソース URL を直接再デコード
       // (sql/ogrsql の item.url はクエリ本文なので対象外)
       if (it.url && it.type !== "sql" && it.type !== "ogrsql") {
@@ -290,6 +290,7 @@ function labelScaleToZoomRange(ls) {
 function syncLabelZoomVisibility() {
   const z = map.getZoom();
   const candidates = [];
+  const zoomWrites = [];
   for (const entry of layerEntries) {
     entry.layer?.eachLayer?.(sub => {
       const st = sub._kascLabel;
@@ -297,15 +298,19 @@ function syncLabelZoomVisibility() {
       if (!st || !tipEl) return;
       const r = st.zoomRange;
       const outOfRange = !!r && (z < r.minZoom || z > r.maxZoom);
-      tipEl.classList.toggle("kasc-label-hidden", outOfRange);
+      zoomWrites.push([tipEl, outOfRange]);
       const spec = st.spec || {};
       if (!outOfRange && !(spec.allowOverlap || spec.displayAll)) {
         candidates.push({ tipEl, owner: sub, prio: (spec.zIndex || 0) * 100 + (spec.priority || 0) });
       }
     });
   }
-  // 衝突回避: 優先度順に矩形を確保し、重なったものを隠す
+  // 衝突回避: 優先度順に矩形を確保し、重なったものを隠す。
+  // DOM 読み取りとクラス書き込みを分ける。交互に行うと毎回強制レイアウトが
+  // 走り、数百ラベルの viewport でメインスレッドが長時間止まる
   candidates.sort((a, b) => b.prio - a.prio);
+  for (const [tipEl, hidden] of zoomWrites) tipEl.classList.toggle("kasc-label-hidden", hidden);
+  for (const c of candidates) c.rect = c.tipEl.getBoundingClientRect();
   const placed = [];
   // obstacle: 地物 geometry を他ラベルの障害物として事前登録する
   // (ポリゴン/線は bounds、点はマーカーサイズの箱で近似。
@@ -330,16 +335,18 @@ function syncLabelZoomVisibility() {
       } catch (_) {}
     });
   }
+  const collisionWrites = [];
   for (const c of candidates) {
-    const r = c.tipEl.getBoundingClientRect();
+    const r = c.rect;
     // 0幅/高さの tooltip は判定対象外
-    if (!r.width || !r.height) { c.tipEl.classList.toggle("kasc-label-hidden", true); continue; }
+    if (!r.width || !r.height) { collisionWrites.push([c.tipEl, true]); continue; }
     // ラベル自身の地物が登録した障害物(b.owner === c.owner)は衝突対象外。
     // QGIS PAL と同じく自己障害物は適用しない(除くと自ポリゴン内ラベルが全滅する)
     const hit = placed.some(b => b.owner !== c.owner && r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top);
-    c.tipEl.classList.toggle("kasc-label-hidden", hit);
-    if (!hit) placed.push(r);
+    collisionWrites.push([c.tipEl, hit]);
+    if (!hit) placed.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, owner: null });
   }
+  for (const [tipEl, hidden] of collisionWrites) tipEl.classList.toggle("kasc-label-hidden", hidden);
 }
 map.on("zoomend", syncLabelZoomVisibility);
 map.on("moveend", syncLabelZoomVisibility);
@@ -749,11 +756,12 @@ map.on("move zoomanim resize", e => {
 // 非クエリ系ベクターの where= をクライアント評価(shared/where-eval.js)で
 // 描画用 GeoJSON へ適用する。item._geojson は常にフルソースを保持し
 // (検索・属性一覧は全件対象の方針)、ここでは描画対象だけを絞る。
-// クエリ系(gpkg:/duckdb:/sql:)はロード側で絞り込み済みのため対象外
+// クエリ系(gpkg:/duckdb:/sql:)はロード側で絞り込み済みのため対象外。
+// geojson: の viewport 絞り込みは空間条件のみなので、where= はここで適用する
 function applyClientWhere(item, source) {
   let fc = source;
   const where = item?.opts?.where;
-  if (where && source?.features?.length && !QUERY_TYPES.has(item.type) && !item._viewportQuery) {
+  if (where && source?.features?.length && !QUERY_TYPES.has(item.type)) {
     if (item._whereExpr !== where) {
       item._whereExpr = where;
       try { item._wherePred = compileWhereExpression(where); }
@@ -1140,7 +1148,8 @@ async function addKascLayer(item, baseUrl, preloaded, paneName) {
     return { layer, styleFn: null, viewportQuery: false, zoomRange: itemVisZoom };
   }
   if (VECTOR_TYPES.has(item.type)) {
-    const loaded = preloaded || await loadVectorItem(item, baseUrl, getViewBounds(), vectorHooks);
+    const bboxAtLoad = getViewBounds();
+    const loaded = preloaded || await loadVectorItem(item, baseUrl, bboxAtLoad, vectorHooks);
     // where= は非クエリ系でもクライアント評価で描画側へ適用する
     // (item._geojson はフィルタ前のフルソースを保持)
     const geojson = applyClientWhere(item, loaded.geojson);
@@ -1353,7 +1362,7 @@ async function addKascLayer(item, baseUrl, preloaded, paneName) {
         }));
       }
       const layer = L.layerGroup(sub, { pane });
-      const env = geojsonExtent(geojson);
+      const env = (geojson._sourceEnv || geojsonExtent(geojson));
       if (env) item._env = env;
       item._geojson = loaded.geojson;
       syncDeckLayers();
@@ -1443,6 +1452,16 @@ async function addKascLayer(item, baseUrl, preloaded, paneName) {
           - (item._qml.evaluate(b.properties || {})?.zRank ?? 0));
       } catch (_) { /* 並べ替え失敗は元順のまま */ }
     }
+    // QML ラベルは地物ごとに permanent tooltip(DOM)を生成する。viewport 内が
+    // 数千地物になると DOM 構築と衝突判定(O(n^2))でメインスレッドが長時間
+    // 停まるため、上限超過時はその構築分のラベルを省略する。縮尺を上げて
+    // 地物数が減れば再クエリ後の再構築でラベルが復活する
+    const LABEL_FEATURE_CAP = 800;
+    const labelCapExceeded = !!item._qml?.labelFor && (geojson?.features?.length || 0) > LABEL_FEATURE_CAP;
+    if (labelCapExceeded && !item._labelCapWarned) {
+      item._labelCapWarned = true;
+      console.warn(`ラベル省略 (${item.title}): 表示範囲の ${geojson.features.length} 地物が上限 ${LABEL_FEATURE_CAP} を超過したため、この縮尺ではラベルを描画しません`);
+    }
     const layer = L.geoJSON(geojson, {
       pane,
       style: styleFn,
@@ -1488,7 +1507,7 @@ async function addKascLayer(item, baseUrl, preloaded, paneName) {
             }
           } catch (_) { /* trim 失敗は元座標のまま */ }
         }
-        if (item._qml?.labelFor) { l._kascLabel = { item, feature: f }; syncLeafletLabel(l); }
+        if (item._qml?.labelFor && !labelCapExceeded) { l._kascLabel = { item, feature: f }; syncLeafletLabel(l); }
         l.on("click", e => {
           if (geoTools.isActive()) return; // ツールモード中は頂点拾い優先
           // 反転レンダラ: マスク領域(元地物の外側)のクリックは論理地物ヒット
@@ -1709,7 +1728,7 @@ async function addKascLayer(item, baseUrl, preloaded, paneName) {
         };
       }
     }
-    const env = geojsonExtent(geojson);
+    const env = (geojson._sourceEnv || geojsonExtent(geojson));
     if (env) item._env = env;
     item._geojson = loaded.geojson;
     // 縮尺連動の再評価フック(zoomend から呼ばれる):
@@ -1915,7 +1934,7 @@ function focusEntry(entry) {
 // ensureEntryLoaded 後の renderLayerRows 再描画でスウォッチが出る
 function defaultLegendSpec(item) {
   if (item._qml || !VECTOR_TYPES.has(item.type)) return null;
-  for (const f of item._geojson?.features || []) {
+  for (const f of (item._geojsonViewportSource || item._geojson)?.features || []) {
     const spec = defaultVectorLegendSpec(f?.geometry?.type || "");
     if (spec) return spec;
   }
@@ -2632,10 +2651,10 @@ async function renderProject(loadedId, baseUrl, doc, manifest) {
   let needExtentFit = false;
   if (hasUrlView(urlView)) {
     const o = urlViewToCenter(urlView);
-    map.setView(o.center, o.zoom);
+    map.setView(o.center, o.zoom, { animate: false });
   } else if (doc.cams.length) {
     const cam = doc.cams[0];
-    { const gc = groundCenterFromCam(cam); map.setView([gc.latitude, gc.longitude], heightToViewZoom(gc.latitude, cam.height, mapCanvasH())); }
+    { const gc = groundCenterFromCam(cam); map.setView([gc.latitude, gc.longitude], heightToViewZoom(gc.latitude, cam.height, mapCanvasH()), { animate: false }); }
   } else {
     needExtentFit = true;
   }
@@ -2773,7 +2792,7 @@ async function renderProject(loadedId, baseUrl, doc, manifest) {
     panel.searchResults.innerHTML = "";
     let count = 0;
     for (const { item } of entries) {
-      for (const f of item._geojson?.features || []) {
+      for (const f of (item._geojsonViewportSource || item._geojson)?.features || []) {
         if (count >= 20) break;
         const hit = Object.entries(f.properties || {}).find(([k, v]) => String(v).toLowerCase().includes(needle));
         if (!hit) continue;
@@ -2811,7 +2830,7 @@ async function renderProject(loadedId, baseUrl, doc, manifest) {
 async function reloadEntryData(entry) {
   const { geojson } = await loadVectorItem(entry.item, lastBaseUrl, getViewBounds(), vectorHooks);
   entry.item._geojson = geojson;
-  const env = geojsonExtent(geojson);
+  const env = (geojson._sourceEnv || geojsonExtent(geojson));
   if (env) entry.item._env = env;
   // クライアント評価フィルタ(where=/属性テーブルの地図フィルタ)も再適用する
   const fc = applyClientWhere(entry.item, geojson);
@@ -2927,7 +2946,7 @@ async function reloadLiveEntry(entry) {
   if (!data?.ok) return;
   const geojson = data.geojson || { type: "FeatureCollection", features: [] };
   entry.item._geojson = geojson;
-  const env = geojsonExtent(geojson);
+  const env = (geojson._sourceEnv || geojsonExtent(geojson));
   if (env) entry.item._env = env;
   entry.layer?.clearLayers?.();
   entry.layer?.addData?.(applyClientWhere(entry.item, geojson));
@@ -2941,7 +2960,7 @@ function requeryViewportLayers(entries) {
   for (const entry of entries) {
     loadVectorItem(entry.item, lastBaseUrl, bounds).then(({ geojson }) => {
       entry.item._geojson = geojson;
-      const env = geojsonExtent(geojson);
+      const env = (geojson._sourceEnv || geojsonExtent(geojson));
       if (env) entry.item._env = env;
       entry.layer?.clearLayers?.();
       entry.layer?.addData?.(applyClientWhere(entry.item, geojson));
@@ -2966,7 +2985,7 @@ const geoTools = initGeoTools2d({
   getOrderedLayerItems: () => layerEntries.map((e, i) => (e.item.id ||= String(i), e.item)),
   isVectorLayerItem: item => !!item && VECTOR_TYPES.has(item.type),
   isQueryLayerItem: item => !!item && (item._viewportQuery || isViewportQueryItem(item)),
-  getLayerGeoJson: id => layerEntries.find(e => e.item.id === id)?.item._geojson || null,
+  getLayerGeoJson: id => { const it = layerEntries.find(e => e.item.id === id)?.item; return it?._geojsonViewportSource || it?._geojson || null; },
 });
 
 // ミニマップ（表示>一般トグル。範囲矩形+クリック移動）
@@ -3845,7 +3864,7 @@ window.kasugaiApi = createPlayerApi({
     updateMapAttribution();
   },
   reloadEntryData,
-  getEntryGeoJson: entry => entry.item._geojson || null,
+  getEntryGeoJson: entry => entry.item._geojsonViewportSource || entry.item._geojson || null,
   // where=/表示限定 適用後の表示中地物(getLayerFilteredGeoJson フック)
   getEntryFilteredGeoJson: entry => applyClientWhere(entry.item, entry.item._geojson || null),
   geoTools: () => geoTools,

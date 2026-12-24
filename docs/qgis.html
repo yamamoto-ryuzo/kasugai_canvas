@@ -10,7 +10,7 @@
 <body>
   <div class="container">
     <header>
-      <h1>KASUGAI Canvas <span class="version-badge">v7.4.1</span></h1>
+      <h1>KASUGAI Canvas <span class="version-badge">v7.4.2</span></h1>
       <p>QGIS・GDAL連携 — geo_webview によるエクスポート連携：実装済みの再現範囲と未対応課題</p>
     </header>
     <main>
@@ -24,6 +24,14 @@
       プロジェクトのレイヤーツリーを走査して <code>.kasc + canvas_data/</code> を出力し、
       起動中の Canvas へ登録・切替（または静的ホスト経由で
       <code>?kasc=</code> 再生）する。以下は現在「そのまま」再現される項目。</p>
+      <p><strong>配信サーバーの要件:</strong> エクスポート物を静的ホストへ置く場合、サーバーの
+      <strong>HTTP byte Range 対応（<code>206 Partial Content</code>）が必須</strong>です。
+      FlatGeobuf / GeoParquet / PMTiles / COG は Range 読みで部分取得するため、非対応サーバーでは
+      全件フォールバックになり大規模データで遅延・メモリ圧迫します（確認:
+      <code>curl -r 0-99 -D - -o /dev/null &lt;URL&gt;</code> で <code>206</code>+<code>Content-Range</code>
+      が返るか）。エクスポート物には byte Range 対応のミニサーバー <code>canvas-server.exe</code>
+      （単体約2.3MB・既定ポート8090）が添付されるため、ダブルクリックだけでローカル検証や
+      ローカルアプリ配布にも使えます。詳細は geo_webview 側ドキュメントを参照。</p>
       <h3 id="レイヤー行の対応表">レイヤー → .kasc 行の対応</h3>
       <table>
       <thead>

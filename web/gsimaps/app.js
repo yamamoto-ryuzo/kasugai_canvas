@@ -161,7 +161,7 @@ const vectorHooks = {
       if (!it) continue;
       const t = normKascTitle(it.title || "");
       if (t !== n && t.split("/").pop() !== n) continue;
-      if (it._geojson) return it._geojson;
+      if (it._geojsonViewportSource || it._geojson) return it._geojsonViewportSource || it._geojson;
       // タイトル一致したが読み込み未完了の場合はソース URL を直接再デコード
       // (sql/ogrsql の item.url はクエリ本文なので対象外)
       if (it.url && it.type !== "sql" && it.type !== "ogrsql") {
@@ -542,9 +542,9 @@ async function mountGlobeEntry(e, preloaded) {
   const on = item.visible !== false;
   if (VECTOR_TYPES.has(item.type)) {
     if (!item._geojson) {
-      const result = preloaded?.geojson ? { geojson: preloaded.geojson } : await loadVectorItem(item, lastBaseUrl, null, vectorHooks);
+      const result = preloaded?.geojson ? { geojson: preloaded.geojson } : await loadVectorItem(item, lastBaseUrl, viewRanges(), vectorHooks);
       item._geojson = result.geojson;
-      item._env = geojsonExtent(result.geojson) || null;
+      item._env = (result.geojson._sourceEnv || geojsonExtent(result.geojson)) || null;
       if (result.viewportQuery) item._viewportQuery = true;
       if (item.opts?.style && !item._qml) {
         try { item._qml = await loadCompiledQml(item.opts.style, lastBaseUrl, "gsimaps"); }
@@ -709,7 +709,7 @@ const geoTools = initGeoTools2d({
   getOrderedLayerItems: () => layerEntries.map((e, i) => (e.item.id ||= String(i), e.item)),
   isVectorLayerItem: item => !!item && VECTOR_TYPES.has(item.type),
   isQueryLayerItem: item => !!item && (item._viewportQuery || isViewportQueryItem(item)),
-  getLayerGeoJson: id => layerEntries.find(e => e.item.id === id)?.item._geojson || null,
+  getLayerGeoJson: id => { const it = layerEntries.find(e => e.item.id === id)?.item; return it?._geojsonViewportSource || it?._geojson || null; },
 });
 
 // ミニマップ（ツールパネルの表示セクション内トグル。範囲矩形+クリック移動）
@@ -1203,9 +1203,9 @@ async function mountEntry(entry, preloaded) {
   const item = entry.item;
   if (globeMode) { await mountGlobeEntry(entry, preloaded); return; }
   if (VECTOR_TYPES.has(item.type)) {
-    const result = preloaded?.geojson ? { geojson: preloaded.geojson } : await loadVectorItem(item, lastBaseUrl, null, vectorHooks);
+    const result = preloaded?.geojson ? { geojson: preloaded.geojson } : await loadVectorItem(item, lastBaseUrl, viewRanges(), vectorHooks);
     item._geojson = result.geojson;
-    item._env = geojsonExtent(result.geojson) || null;
+    item._env = (result.geojson._sourceEnv || geojsonExtent(result.geojson)) || null;
     if (result.viewportQuery) item._viewportQuery = true;
     if (item.opts?.style && !item._qml) {
       try { item._qml = await loadCompiledQml(item.opts.style, lastBaseUrl, "gsimaps"); }
@@ -1236,7 +1236,7 @@ async function reloadEntryData(entry) {
   entry.sakuzu = null;
   const result = await loadVectorItem(entry.item, lastBaseUrl, viewRanges(), vectorHooks);
   entry.item._geojson = result.geojson;
-  entry.item._env = geojsonExtent(result.geojson) || null;
+  entry.item._env = (result.geojson._sourceEnv || geojsonExtent(result.geojson)) || null;
   if (globeMode) {
     removeGlobeEntry(entry);
     await mountGlobeEntry(entry);
@@ -1396,7 +1396,7 @@ async function reloadLiveEntry(entry) {
   if (!data?.ok) return;
   entry.item._geojson = data.geojson
     || { type: "FeatureCollection", features: [] };
-  entry.item._env = geojsonExtent(entry.item._geojson) || null;
+  entry.item._env = (entry.item._geojson?._sourceEnv || geojsonExtent(entry.item._geojson)) || null;
   await reinjectEntry(entry);
 }
 
@@ -3172,7 +3172,7 @@ window.kasugaiApi = createPlayerApi({
   reloadEntryData: async entry => {
     const result = await loadVectorItem(entry.item, lastBaseUrl, viewRanges(), vectorHooks);
     entry.item._geojson = result.geojson;
-    entry.item._env = geojsonExtent(result.geojson) || null;
+    entry.item._env = (result.geojson._sourceEnv || geojsonExtent(result.geojson)) || null;
     removeSakuzuItem(entry.sakuzu);
     if (globeMode) {
       removeGlobeEntry(entry);
@@ -3182,7 +3182,7 @@ window.kasugaiApi = createPlayerApi({
     }
     applyEntryVisibility(entry);
   },
-  getEntryGeoJson: entry => entry.item._geojson || null,
+  getEntryGeoJson: entry => entry.item._geojsonViewportSource || entry.item._geojson || null,
   geoTools: () => geoTools,
   setBaseEntryVisible: (entry, on) => {
     if (globeMode) {

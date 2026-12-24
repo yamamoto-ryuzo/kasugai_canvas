@@ -200,8 +200,9 @@
   /* QML <labeling> の地物ラベル(永久 tooltip を透明化してテキストのみ表示) */
   .kasc-label.leaflet-tooltip { background: transparent; border: none; box-shadow: none; padding: 0; }
   .kasc-label.leaflet-tooltip:before { display: none; }
-  /* ラベル縮尺表示の範囲外は非表示 */
-  .kasc-label.leaflet-tooltip.kasc-label-hidden { display: none; }
+  /* ラベル縮尺表示の範囲外・衝突ラベルは非表示。visibility にすることで
+     非表示中も寸法を測れ、衝突判定時の強制レイアウト連発を避ける */
+  .kasc-label.leaflet-tooltip.kasc-label-hidden { visibility: hidden; }
   /* QML ラベル内 span は中央寄せ・改行対応 */
   .kasc-label span { display: inline-block; text-align: center; }
   /* LinearReferencing(里程標)の標点ラベル */

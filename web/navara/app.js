@@ -54,7 +54,7 @@ const vectorHooks = {
       if (!it) continue;
       const t = normKascTitle(it.title || "");
       if (t !== n && t.split("/").pop() !== n) continue;
-      if (it._geojson) return it._geojson;
+      if (it._geojsonViewportSource || it._geojson) return it._geojsonViewportSource || it._geojson;
       // タイトル一致したが読み込み未完了の場合はソース URL を直接再デコード
       // (sql/ogrsql の item.url はクエリ本文なので対象外)
       if (it.url && it.type !== "sql" && it.type !== "ogrsql") {
@@ -2912,7 +2912,7 @@ configureFollow({
     getViewInfo: () => { syncCamFromView(); return { latitude: lastCam.lat, longitude: lastCam.lng, height: lastCam.height, zoom: navaraZoom(), heading: lastCam.heading, pitchDeg: (lastCam.pitch ?? -45) + 90 }; },
     viewToUrl: () => { syncCamFromView(); return urlViewFromCam(); },
     flyToView: v => { if (Number.isFinite(v.latitude) && Number.isFinite(v.longitude)) flyTo({ longitude: v.longitude, latitude: v.latitude, height: v.height ?? (Number.isFinite(v.zoom) ? viewZoomToHeight(v.latitude, v.zoom, 512) : undefined), heading: v.heading, pitch: v.pitch ?? (Number.isFinite(v.pitchDeg) ? v.pitchDeg - 90 : undefined) }); },
-    getEntryGeoJson: e => e.item._geojson,
+    getEntryGeoJson: e => e.item._geojsonViewportSource || e.item._geojson,
     // where=/表示限定 適用後の表示中地物(getLayerFilteredGeoJson フック)
     getEntryFilteredGeoJson: e => whereFilteredGeojson(e.item),
     geoTools: () => geoTools,
@@ -3106,7 +3106,7 @@ const geoTools = initGeoTools2d({
   getOrderedLayerItems: () => layerEntries.map((e, i) => (e.item.id ||= String(i), e.item)),
   isVectorLayerItem: item => !!item && VECTOR_TYPES.has(item.type),
   isQueryLayerItem: () => false,
-  getLayerGeoJson: id => layerEntries.find(e => e.item.id === id)?.item._geojson || null,
+  getLayerGeoJson: id => { const it = layerEntries.find(e => e.item.id === id)?.item; return it?._geojsonViewportSource || it?._geojson || null; },
 });
 
 // ポインタ座標(ECEF) → 地理座標。view の MapPointerEvent.map を変換する

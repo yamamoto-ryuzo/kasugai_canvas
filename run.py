@@ -364,6 +364,8 @@ def _av_scan_release_artifacts(channel: dict) -> None:
     artifacts = [
         TARGET_EXE,
         SERVER_DIR / "target" / "release" / "bridge-hub.exe",
+        SERVER_DIR / "target" / "release" / "canvas-server.exe",
+        DOWNLOAD_DIR / "canvas-server.exe",
         WEB_DIR / "download" / "bridge-hub.exe",
         WEB_DIR / "download" / "bridge-hub-setup.exe",
         WEB_DIR / "download" / "bridge-hub-setup.zip",
@@ -458,6 +460,18 @@ def build_release() -> None:
     # 配布 ZIP（web/ ごと同梱）を作る。検証失敗時はここでブロックする
     print("bridge-hub 配布物を再生成します...")
     _regenerate_bridge_bundle(cargo_version)
+
+    # geo_webview サーバレス export 添付用のミニ静的サーバー。
+    # web/download/ へ入れるとインストール済み Canvas からも参照でき、
+    # download/ 直下は GitHub raw からの直接取得用
+    canvas_server_exe = SERVER_DIR / "target" / "release" / "canvas-server.exe"
+    if not canvas_server_exe.exists():
+        raise FileNotFoundError(f"canvas-server.exe がビルドされていません: {canvas_server_exe}")
+    for dest in (WEB_DIR / "download" / "canvas-server.exe",
+                 DOWNLOAD_DIR / "canvas-server.exe"):
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(canvas_server_exe, dest)
+    print(f"canvas-server.exe を配布物へコピーしました: {canvas_server_exe.stat().st_size} bytes", flush=True)
 
     if not SAMPLE_PROJECTS.exists():
         raise FileNotFoundError(f"初期サンプルプロジェクトがみつかりません: {SAMPLE_PROJECTS}")

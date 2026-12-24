@@ -1653,6 +1653,16 @@ export function isViewportQueryItem(item) {
   if (item.type === "duckdb" || item.type === "gpkg" || item.type === "geopackage") {
     return !BBOX_OFF_RE.test(String(item.opts?.bbox ?? "auto"));
   }
+  // geojson:/layer: はサーバー側クエリを持たないが、大規模ファイルを全件描画すると
+  // ブラウザが落ちるため既定で viewport 絞り込みを行う。fetch/parse したフルソースは
+  // item 単位で保持し、pan/zoom 後の再絞り込みでは再取得しない(bbox=off で従来の全件描画)
+  if (item.type === "geojson" || item.type === "layer") {
+    const v = String(item.opts?.bbox ?? "auto").trim();
+    if (BBOX_OFF_RE.test(v)) return false;
+    // bbox=西,南,東,北 は xyz/image 系の固定範囲オプションと衝突するため、
+    // geojson では viewport 連動の指定として扱わない(未指定/auto 系だけ既定 ON)
+    return /^(auto|on|true|yes|1|view|viewport)$/i.test(v);
+  }
   // flatgeobuf:/fgb: も空間インデックス+Range で部分読みできるため既定 ON。
   // 索引なし・Range 非対応は読み込み時に全件へフォールバックする
   if (item.type === "flatgeobuf" || item.type === "fgb") {
@@ -1892,23 +1902,84 @@ async function collectCmsGeoJson(item, url, firstObj, headers) {
   return merged;
 }
 
+function featureEnvelopeIntersects(env, bounds) {
+  if (!env) return true; // 判定不能な地物は誤除外しない
+  const west = Array.isArray(env) ? env[0] : env.west;
+  const south0 = Array.isArray(env) ? env[1] : env.south;
+  const east = Array.isArray(env) ? env[2] : env.east;
+  const north0 = Array.isArray(env) ? env[3] : env.north;
+  const south = Number(bounds?.south), north = Number(bounds?.north);
+  if (!(north0 >= south && south0 <= north)) return false;
+  const ranges = Array.isArray(bounds?.ranges) && bounds.ranges.length
+    ? bounds.ranges
+    : [{ west: bounds?.west, east: bounds?.east }];
+  return ranges.some(r => east >= Number(r.west) && west <= Number(r.east));
+}
+
+// 取得済み GeoJSON を表示範囲で絞る。bbox 判定用エンベロープは item 単位の
+// WeakMap へ保持し、pan/zoom ごとの全座標再走査を避ける。Feature 本体は
+// 参照のまま返す(描画側へ渡す FeatureCollection はビューであり複製しない)
+function filterGeoJsonByBounds(fc, bounds, envelopeCache) {
+  if (!bounds || !fc?.features?.length) return fc;
+  const cache = envelopeCache || new WeakMap();
+  const features = [];
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const f of fc.features) {
+    let env = cache.get(f);
+    if (env === undefined) {
+      env = geoJsonGeometryEnvelope(f?.geometry);
+      cache.set(f, env);
+    }
+    if (env) {
+      const west = Array.isArray(env) ? env[0] : env.west;
+      const south = Array.isArray(env) ? env[1] : env.south;
+      const east = Array.isArray(env) ? env[2] : env.east;
+      const north = Array.isArray(env) ? env[3] : env.north;
+      if (west < minX) minX = west; if (east > maxX) maxX = east;
+      if (south < minY) minY = south; if (north > maxY) maxY = north;
+    }
+    if (featureEnvelopeIntersects(env, bounds)) features.push(f);
+  }
+  const out = { ...fc, features };
+  // レイヤー全体の範囲。描画地物は viewport 部分集合でも、レイヤーへ zoom した
+  // 時の範囲はフルソースへ合わせる。FeatureCollection の規格外プロパティだが
+  // GeoJSON では追加メンバが許容され、既存デコード経路でも bbox を使う例がある
+  if (minX !== Infinity) out._sourceEnv = { west: minX, south: minY, east: maxX, north: maxY };
+  return out;
+}
+
 export async function loadVectorItem(item, baseUrl, bounds = null, hooks = null) {
   const url = resolveKascUrl(item.url, baseUrl);
   const type = item.type;
   if (type === "geojson" || type === "layer") {
-    const cmsHeaders = item.opts?.key ? { authorization: `Bearer ${item.opts.key}` }
-      : item.headers || undefined;
-    const res = await fetch(url, cmsHeaders ? { headers: cmsHeaders } : undefined);
-    if (!res.ok) throw new Error(`${item.title}: ${res.status}`);
-    const first = await res.json();
-    // cms: 行は .geojson モデル API のため複数頁を自動回収する
-    const fc = item.cms ? await collectCmsGeoJson(item, url, first, cmsHeaders)
-      : normalizeGeoJsonToFeatureCollection(first);
-    const fg = applyJsonFgSemantics(fc);
-    await reprojectJsonFg(fc, fg);
-    if (fg.warnings.length) console.warn(`JSON-FG (${item.title}): ${fg.warnings.join(" / ")}`);
-    if (fg.isJsonFg) item.jsonfg = fg;
-    return { geojson: fc };
+    const viewportQuery = isViewportQueryItem(item);
+    let fc = viewportQuery && item._geojsonViewportSourceUrl === url
+      ? item._geojsonViewportSource : null;
+    if (!fc) {
+      const cmsHeaders = item.opts?.key ? { authorization: `Bearer ${item.opts.key}` }
+        : item.headers || undefined;
+      const res = await fetch(url, cmsHeaders ? { headers: cmsHeaders } : undefined);
+      if (!res.ok) throw new Error(`${item.title}: ${res.status}`);
+      const first = await res.json();
+      // cms: 行は .geojson モデル API のため複数頁を自動回収する
+      fc = item.cms ? await collectCmsGeoJson(item, url, first, cmsHeaders)
+        : normalizeGeoJsonToFeatureCollection(first);
+      const fg = applyJsonFgSemantics(fc);
+      await reprojectJsonFg(fc, fg);
+      if (fg.warnings.length) console.warn(`JSON-FG (${item.title}): ${fg.warnings.join(" / ")}`);
+      if (fg.isJsonFg) item.jsonfg = fg;
+    }
+    if (!viewportQuery) return { geojson: fc };
+    if (item._geojsonViewportSourceUrl !== url) {
+      item._geojsonViewportSourceUrl = url;
+      item._geojsonViewportEnvelopes = new WeakMap();
+    }
+    item._geojsonViewportSource = fc;
+    item._geojsonViewportEnvelopes ||= new WeakMap();
+    return {
+      geojson: filterGeoJsonByBounds(fc, bounds, item._geojsonViewportEnvelopes),
+      viewportQuery: true,
+    };
   }
   if (type === "flatgeobuf" || type === "fgb") {
     const viewportQuery = isViewportQueryItem(item);

@@ -60,7 +60,7 @@ const vectorHooks = {
       if (!it) continue;
       const t = normKascTitle(it.title || "");
       if (t !== n && t.split("/").pop() !== n) continue;
-      if (it._geojson) return it._geojson;
+      if (it._geojsonViewportSource || it._geojson) return it._geojsonViewportSource || it._geojson;
       // タイトル一致したが読み込み未完了の場合はソース URL を直接再デコード
       // (sql/ogrsql の item.url はクエリ本文なので対象外)
       if (it.url && it.type !== "sql" && it.type !== "ogrsql") {
@@ -1413,7 +1413,7 @@ async function addKascLayer(item, baseUrl, preloaded, beforeIdFn) {
         }
       } catch (e) { console.warn("QML 適用失敗:", item.opts.style, e); }
     }
-    const env = geojsonExtent(geojson);
+    const env = (geojson._sourceEnv || geojsonExtent(geojson));
     if (env) item._env = env;
     item._geojson = geojson;
     const before = beforeId();
@@ -1721,7 +1721,7 @@ function focusEntry(entry) {
 // ensureEntryLoaded 後の renderLayerRows 再描画でスウォッチが出る
 function defaultLegendSpec(item) {
   if (item._qml || !VECTOR_TYPES.has(item.type)) return null;
-  for (const f of item._geojson?.features || []) {
+  for (const f of (item._geojsonViewportSource || item._geojson)?.features || []) {
     const spec = defaultVectorLegendSpec(f?.geometry?.type || "");
     if (spec) return spec;
   }
@@ -2854,7 +2854,7 @@ async function renderProject(loadedId, baseUrl, doc, manifest) {
     panel.searchResults.innerHTML = "";
     let count = 0;
     for (const { item } of entries) {
-      for (const f of item._geojson?.features || []) {
+      for (const f of (item._geojsonViewportSource || item._geojson)?.features || []) {
         if (count >= 20) break;
         const hit = Object.entries(f.properties || {}).find(([k, v]) => String(v).toLowerCase().includes(needle));
         if (!hit) continue;
@@ -2884,7 +2884,7 @@ async function reloadEntryData(entry) {
   const { geojson } = await loadVectorItem(entry.item, lastBaseUrl, getViewBounds(), vectorHooks);
   entry.item._geojson = geojson;
   bakeEntryQml(entry.item, geojson); // 生データへ __kasc_* を焼き直す
-  const env = geojsonExtent(geojson);
+  const env = (geojson._sourceEnv || geojsonExtent(geojson));
   if (env) entry.item._env = env;
   const src = map.getSource(entry.sid);
   if (src?.setData) src.setData(applyClientWhere(entry.item, geojson));
@@ -2998,7 +2998,7 @@ async function reloadLiveEntry(entry) {
   const geojson = data.geojson || { type: "FeatureCollection", features: [] };
   entry.item._geojson = geojson;
   bakeEntryQml(entry.item, geojson);
-  const env = geojsonExtent(geojson);
+  const env = (geojson._sourceEnv || geojsonExtent(geojson));
   if (env) entry.item._env = env;
   const src = map.getSource(entry.sid);
   if (src?.setData) src.setData(applyClientWhere(entry.item, geojson));
@@ -3013,7 +3013,7 @@ function requeryViewportLayers(entries) {
     loadVectorItem(entry.item, lastBaseUrl, bounds, vectorHooks).then(({ geojson }) => {
       entry.item._geojson = geojson;
       bakeEntryQml(entry.item, geojson); // 生データへ __kasc_* を焼き直す
-      const env = geojsonExtent(geojson);
+      const env = (geojson._sourceEnv || geojsonExtent(geojson));
       if (env) entry.item._env = env;
       const src = map.getSource(entry.sid);
       if (src?.setData) src.setData(applyClientWhere(entry.item, geojson));
@@ -3088,7 +3088,7 @@ const geoTools = initGeoTools2d({
   getOrderedLayerItems: () => layerEntries.map((e, i) => (e.item.id ||= String(i), e.item)),
   isVectorLayerItem: item => !!item && VECTOR_TYPES.has(item.type),
   isQueryLayerItem: item => !!item && (item._viewportQuery || isViewportQueryItem(item)),
-  getLayerGeoJson: id => layerEntries.find(e => e.item.id === id)?.item._geojson || null,
+  getLayerGeoJson: id => { const it = layerEntries.find(e => e.item.id === id)?.item; return it?._geojsonViewportSource || it?._geojson || null; },
 });
 
 // ミニマップ（表示>一般トグル。Leaflet 遅延ロード・範囲矩形+クリック移動）
@@ -4171,7 +4171,7 @@ window.kasugaiApi = createPlayerApi({
     updateMapAttribution();
   },
   reloadEntryData,
-  getEntryGeoJson: entry => entry.item._geojson || null,
+  getEntryGeoJson: entry => entry.item._geojsonViewportSource || entry.item._geojson || null,
   // where=/表示限定 適用後の表示中地物(getLayerFilteredGeoJson フック)
   getEntryFilteredGeoJson: entry => applyClientWhere(entry.item, entry.item._geojson || null),
   geoTools: () => geoTools,

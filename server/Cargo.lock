@@ -819,7 +819,7 @@ dependencies = [
 
 [[package]]
 name = "kasugai_canvas"
-version = "7.4.1"
+version = "7.4.2"
 dependencies = [
  "async-trait",
  "axum",

@@ -302,10 +302,18 @@ function tableColumns(db, tableName) {
   return (res[0]?.values || []).map(row => row[1]);
 }
 
-// 表示範囲フィルター。sql.js のビルドには rtree モジュールが含まれないため
-// GPKG の rtree インデックスは使えず、代わりに GPkgBinary ヘッダのエンベロープ
-// (先頭 8B 以降の minx,maxx,miny,maxy double)を各行について読んで JS で判定する。
-// エンベロープの読み取りは WKB 全デコードより桁違いに軽い
+// SQLite rowid と同じ値を持つ整数主キー列。GPKG の地物表は標準で持つ。
+// 無い/不明な場合は rowid エイリアスを使う
+function rowidColumn(db, tableName) {
+  try {
+    const res = db.exec(`PRAGMA table_info(${quoteSqlIdent(tableName)})`);
+    const pk = (res[0]?.values || []).filter(v => Number(v[5]) > 0);
+    return pk.length === 1 && /INT/i.test(String(pk[0][2] || "")) ? pk[0][1] : "rowid";
+  } catch (e) { return "rowid"; }
+}
+
+// 表示範囲フィルター。エンベロープ無しの地物は判定不能のため含める。
+// bbox は {ranges:[{west,east}],south,north}(日付変更線またぎ対応)
 function envelopeIntersects(env, bbox) {
   if (!env || !bbox) return true; // エンベロープ無しの地物は判定不能のため含める
   const south = Number(bbox.south), north = Number(bbox.north);
@@ -315,6 +323,67 @@ function envelopeIntersects(env, bbox) {
     ? bbox.ranges
     : [{ west: bbox.west, east: bbox.east }];
   return ranges.some(r => env.east >= Number(r.west) && env.west <= Number(r.east));
+}
+
+function bboxRanges(bbox) {
+  return Array.isArray(bbox?.ranges) && bbox.ranges.length
+    ? bbox.ranges
+    : [{ west: bbox?.west, east: bbox?.east }];
+}
+function rectIntersectsBbox(minx, maxx, miny, maxy, bbox) {
+  const south = Number(bbox?.south), north = Number(bbox?.north);
+  if (!(maxy >= south && miny <= north)) return false;
+  return bboxRanges(bbox).some(r => maxx >= Number(r.west) && minx <= Number(r.east));
+}
+
+// GeoPackage 標準の rtree インデックス名。sql.js 本体には SQLITE_ENABLE_RTREE が
+// 無く仮想表としては開けないが、%_node の BLOB 形式は公開仕様なので読取専用で
+// 直接走査する。大きい GPKG でも全地物 BLOB をステートメントへ展開せずに済む
+function rtreeIndexName(db, tableName, geomCol) {
+  const base = `rtree_${tableName}_${geomCol}`;
+  try {
+    const res = db.exec(`SELECT name FROM sqlite_master WHERE name = ${quoteSqlLiteral(base)} LIMIT 1`);
+    return res[0]?.values?.[0]?.[0] || null;
+  } catch (e) { return null; }
+}
+function readRtreeNode(db, base, nodeno) {
+  const stmt = db.prepare(`SELECT data FROM ${quoteSqlIdent(`${base}_node`)} WHERE nodeno = ?`);
+  try {
+    stmt.bind([nodeno]);
+    return stmt.step() ? stmt.get()[0] : null;
+  } finally { stmt.free(); }
+}
+// SQLite rtree の node data: 先頭2B=rootのみ木の深さ(BE)/他は未使用、次2B=cell数。
+// 2D の各 cell は 8B の rowid/子nodeno(BE) + float32 minx,maxx,miny,maxy(BE) の 24B。
+function rtreeRowidsIntersecting(db, base, bbox) {
+  let root = readRtreeNode(db, base, 1);
+  if (!(root instanceof Uint8Array) || root.length < 4) return null;
+  const rootView = new DataView(root.buffer, root.byteOffset, root.byteLength);
+  const rootDepth = rootView.getUint16(0, false);
+  const ids = [];
+  const seen = new Set();
+  const visit = (nodeno, depth, bytes) => {
+    if (!(bytes instanceof Uint8Array) || bytes.length < 4 || seen.has(nodeno)) return;
+    seen.add(nodeno);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const count = Math.min(view.getUint16(2, false), Math.floor((bytes.length - 4) / 24));
+    for (let i = 0; i < count; i++) {
+      const p = 4 + i * 24;
+      if (p + 24 > bytes.length) break;
+      const id64 = view.getBigInt64(p, false);
+      if (id64 > BigInt(Number.MAX_SAFE_INTEGER) || id64 < BigInt(-Number.MAX_SAFE_INTEGER)) continue;
+      const id = Number(id64);
+      const minx = view.getFloat32(p + 8, false);
+      const maxx = view.getFloat32(p + 12, false);
+      const miny = view.getFloat32(p + 16, false);
+      const maxy = view.getFloat32(p + 20, false);
+      if (!rectIntersectsBbox(minx, maxx, miny, maxy, bbox)) continue;
+      if (depth <= 0) ids.push(id);
+      else visit(id, depth - 1, readRtreeNode(db, base, id));
+    }
+  };
+  visit(1, rootDepth, root);
+  return ids;
 }
 
 // QGIS が「データベースに保存」したスタイル(layer_styles テーブル)。
@@ -345,12 +414,16 @@ function readStyleInfo(db, tableName, styleName) {
   } catch (e) { return null; }
 }
 
-// SELECT 文の組み立て。columns は属性列のプルーニング(ジオメトリ列は常に含める)
-function buildFeatureSelect({ tableName, geomCol, columns, where, limit }) {
+// SELECT 文の組み立て。columns は属性列のプルーニング(ジオメトリ列は常に含める)。
+// rowids は手動走査した rtree の結果で、IN は生成済み整数だけを連結する
+function buildFeatureSelect({ tableName, geomCol, columns, where, limit, rowidCol, rowids }) {
   const cols = Array.isArray(columns) && columns.length ? columns : null;
   const selectCols = cols ? [...cols.map(quoteSqlIdent), quoteSqlIdent(geomCol)].join(", ") : "*";
   const predicates = [];
   if (where) predicates.push(`(${where})`);
+  if (Array.isArray(rowids)) {
+    predicates.push(`${quoteSqlIdent(rowidCol || "rowid")} IN (${rowids.map(id => Math.trunc(Number(id))).filter(Number.isFinite).join(",")})`);
+  }
   const clauses = [];
   if (predicates.length) clauses.push(`WHERE ${predicates.join(" AND ")}`);
   if (Number.isInteger(limit) && limit > 0) clauses.push(`LIMIT ${Math.floor(limit)}`);
@@ -386,26 +459,60 @@ async function cmdLoad(msg) {
   // エンベロープはネイティブ座標。再投影できる場合は経緯度へ変換してから bbox 判定、
   // 非経緯度かつ再投影不能なら判定不能のためフィルター自体を外す(誤除外を防ぐ)
   const canFilter = msg.bbox && (xform || !srs || srs.geographic !== false);
-  const sql = buildFeatureSelect({ tableName: t.tableName, geomCol: t.geomCol, columns: msg.columns, where: msg.where, limit: msg.limit });
-  const stmt = db.prepare(sql);
-  const colNames = stmt.getColumnNames();
+  // 経緯度系(またはSRS不明で経緯度相当として扱う表)では GPKG の rtree shadow table を
+  // 読取専用で直接走査し、該当 rowid だけを SELECT する。sql.js には rtree 仮想表が
+  // 無い一方、ここで全件走査すると数十万行級 GPKG で WASM メモリを使い果たし、
+  // Worker ごと落ちて後続レイヤーまで「失敗」になる
+  let indexedRowids = null;
+  if (canFilter && !xform) {
+    const rtree = rtreeIndexName(db, t.tableName, t.geomCol);
+    if (rtree) {
+      try { indexedRowids = rtreeRowidsIntersecting(db, rtree, msg.bbox); }
+      catch (e) {
+        indexedRowids = null;
+        warnings.push("rtree 索引の直接走査に失敗したため全件走査へフォールバックしました");
+      }
+    }
+  }
+  const rowidCol = rowidColumn(db, t.tableName);
   const features = [];
   let dropped = 0;
-  while (stmt.step()) {
-    const row = stmt.get();
-    const rec = {};
-    colNames.forEach((c, i) => { rec[c] = row[i]; });
-    // bbox=auto: GPkgBinary エンベロープと表示範囲が交差しない地物はデコードしない
-    if (canFilter && !envelopeIntersects(transformEnvelope(gpkgGeometryEnvelope(rec[t.geomCol]), xform?.fn), msg.bbox)) continue;
-    const wkb = gpkgGeometryToWkb(rec[t.geomCol]);
-    const geometry = wkb ? wkbToGeoJsonGeometry(wkb) : null;
-    if (!geometry) { dropped++; continue; }
-    if (xform) transformGeoJsonGeometry(geometry, xform.fn);
-    const properties = {};
-    for (const c of colNames) if (c !== t.geomCol) properties[c] = sanitizeVectorPropertyValue(rec[c]);
-    features.push({ type: "Feature", geometry, properties });
+  const scanRows = (rowids, limit) => {
+    if (Array.isArray(rowids) && !rowids.length) return;
+    const sql = buildFeatureSelect({
+      tableName: t.tableName, geomCol: t.geomCol, columns: msg.columns,
+      where: msg.where, limit, rowidCol, rowids,
+    });
+    const stmt = db.prepare(sql);
+    const colNames = stmt.getColumnNames();
+    try {
+      while (stmt.step()) {
+        const row = stmt.get();
+        const rec = {};
+        colNames.forEach((c, i) => { rec[c] = row[i]; });
+        // bbox=auto: rtree/エンベロープの浮動小数点誤差で拾った周辺地物をここで厳密化し、
+        // 索引が使えない場合はこの判定自体が表示範囲フィルターになる
+        if (canFilter && !envelopeIntersects(transformEnvelope(gpkgGeometryEnvelope(rec[t.geomCol]), xform?.fn), msg.bbox)) continue;
+        const wkb = gpkgGeometryToWkb(rec[t.geomCol]);
+        const geometry = wkb ? wkbToGeoJsonGeometry(wkb) : null;
+        if (!geometry) { dropped++; continue; }
+        if (xform) transformGeoJsonGeometry(geometry, xform.fn);
+        const properties = {};
+        for (const c of colNames) if (c !== t.geomCol) properties[c] = sanitizeVectorPropertyValue(rec[c]);
+        features.push({ type: "Feature", geometry, properties });
+      }
+    } finally { stmt.free(); }
+  };
+  if (indexedRowids) {
+    const chunkSize = 400;
+    for (let at = 0; at < indexedRowids.length; at += chunkSize) {
+      const remaining = Number.isInteger(msg.limit) && msg.limit > 0 ? msg.limit - features.length : msg.limit;
+      if (Number.isInteger(remaining) && remaining <= 0) break;
+      scanRows(indexedRowids.slice(at, at + chunkSize), remaining);
+    }
+  } else {
+    scanRows(null, msg.limit);
   }
-  stmt.free();
   if (dropped) warnings.push(`${dropped} 件の地物ジオメトリをデコードできませんでした(未対応のジオメトリ型)`);
   // 検索は常に全件対象: bbox で表示が絞られていても where= のヒット数は
   // bbox なしの COUNT(*) で全件として数える(duckdb: と同じ方針)
