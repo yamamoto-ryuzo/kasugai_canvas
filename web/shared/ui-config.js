@@ -368,9 +368,45 @@ export function applyUiConfig(cfg = {}) {
   }
 }
 
+// プロジェクト側(kasc と同じフォルダ)とエンジン側の ui.config.json を併合する。
+// hide は結合(重複除去)、defaults/open/helpUrl はプロジェクト側を優先する。
+export function mergeUiConfigs(base = {}, override = {}) {
+  const out = { ...base, ...override };
+  const bh = Array.isArray(base.hide) ? base.hide : [];
+  const oh = Array.isArray(override.hide) ? override.hide : [];
+  if (bh.length || oh.length) out.hide = [...new Set([...bh, ...oh])];
+  if (base.defaults || override.defaults) out.defaults = { ...(base.defaults || {}), ...(override.defaults || {}) };
+  return out;
+}
+
+// ?kasc= のベースディレクトリにある ui.config.json の URL を返す(無ければ null)。
+// エクスポートフォルダに1つ置くだけで、内包エンジンでも CDN ホスト版でも
+// 同じカスタマイズが効くようにするための経路。
+export function kascUiConfigUrl(search = window.location.search) {
+  try {
+    const kasc = new URLSearchParams(search).get("kasc");
+    if (!kasc) return null;
+    const kascUrl = new URL(kasc, window.location.href);
+    if (!/^https?:$/.test(kascUrl.protocol)) return null;
+    return new URL("ui.config.json", kascUrl).href;
+  } catch { return null; }
+}
+
 export async function initUiConfig(url = DEFAULT_CONFIG_URL) {
   // ブラウザ保存(localStorage)があればファイルより優先する
-  const cfg = loadLocalUiConfig() ?? (await loadUiConfig(url));
+  const local = loadLocalUiConfig();
+  let cfg = local;
+  if (!cfg) {
+    // エンジン側を既定、プロジェクト側(kasc 隣接)を優先として併合する
+    const engineCfg = await loadUiConfig(url);
+    const projUrl = kascUiConfigUrl();
+    if (projUrl) {
+      const projCfg = await loadUiConfig(projUrl);
+      cfg = mergeUiConfigs(engineCfg, projCfg);
+    } else {
+      cfg = engineCfg;
+    }
+  }
   if (cfg && Object.keys(cfg).length) applyUiConfig(cfg);
   return cfg || {};
 }

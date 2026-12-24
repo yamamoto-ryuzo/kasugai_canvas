@@ -248,34 +248,96 @@ fn spawn_server(root: PathBuf, start_port: u16) -> u16 {
     }
 }
 
-/// 全ページに注入するナビゲーションバー(戻る/進む/リロード)。
-/// WebView2 にはブラウザ chrome が無いため、initialization script で
-/// 小さなフローティングボタンを各ページへ差し込む
+/// 全ページに注入するカスタムタイトルバー。
+/// ウィンドウはフレームレス(decorations off)で、initialization script が
+/// タイトルバー(戻る/進む/リロード + ドラッグ移動 + 最小化/最大化/閉じる)
+/// とリサイズ用ホットゾーンを各ページへ差し込む。
+/// ウィンドウ操作は window.ipc.postMessage で Rust 側へ送り、
+/// tao の drag_window / drag_resize_window 等で処理する
 const NAV_INJECT_JS: &str = r#"
 (function () {
   if (window.__kasugaiNavInjected) return;
   window.__kasugaiNavInjected = true;
+  function ipc(msg) {
+    try { window.ipc.postMessage(msg); } catch (e) {}
+  }
   function install() {
-    if (!document.body || document.getElementById('__kasugai_nav')) return;
+    if (!document.body || document.getElementById('__kasugai_tb')) return;
+    var st = document.createElement('style');
+    st.textContent =
+      // ページレイアウトを押し下げない(全画面エンジンの WebGL canvas が
+      // padding 起因で破綻するのを防ぐ)。バーは fixed overlay として重ねる。
+      // ページ上部の UI が隠れる分は各エンジン側ではなく利用者のドラッグで
+      // カバーする(バー自体は半透明にせず常時最前面)。
+      'html,body{margin-top:0 !important;}' +
+      '#__kasugai_tb{position:fixed;top:0;left:0;right:0;height:34px;z-index:2147483647;' +
+      'display:flex;align-items:stretch;background:#20293b;color:#e8edf4;' +
+      'font-family:system-ui,"Segoe UI","Yu Gothic",sans-serif;user-select:none;}' +
+      '#__kasugai_tb .tb-btn{border:0;background:transparent;color:#e8edf4;width:40px;' +
+      'font-size:15px;cursor:pointer;padding:0;line-height:1;display:flex;align-items:center;justify-content:center;}' +
+      '#__kasugai_tb .tb-btn:hover{background:rgba(255,255,255,.14);}' +
+      '#__kasugai_tb .tb-close:hover{background:#e81123;color:#fff;}' +
+      '#__kasugai_tb .tb-title{flex:1;display:flex;align-items:center;padding:0 8px;' +
+      'font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;}' +
+      '#__kasugai_tb .tb-spacer{width:6px;}';
+    document.head.appendChild(st);
+
     var bar = document.createElement('div');
-    bar.id = '__kasugai_nav';
-    bar.style.cssText = 'position:fixed;top:6px;left:6px;z-index:2147483647;display:flex;gap:2px;' +
-      'background:rgba(255,255,255,.88);border:1px solid rgba(0,0,0,.18);border-radius:6px;' +
-      'padding:2px;box-shadow:0 1px 4px rgba(0,0,0,.18);opacity:.55;transition:opacity .15s;font-family:system-ui,sans-serif;';
-    bar.onmouseenter = function () { bar.style.opacity = '1'; };
-    bar.onmouseleave = function () { bar.style.opacity = '.55'; };
+    bar.id = '__kasugai_tb';
     function btn(label, title, fn) {
       var b = document.createElement('button');
-      b.textContent = label; b.title = title;
-      b.style.cssText = 'border:0;background:transparent;font-size:15px;width:26px;height:24px;' +
-        'cursor:pointer;border-radius:4px;line-height:1;padding:0;color:#1d2b35;';
-      b.onclick = function (e) { e.stopPropagation(); fn(); };
+      b.type = 'button';
+      b.className = 'tb-btn';
+      b.textContent = label;
+      b.title = title;
+      b.addEventListener('mousedown', function (e) { e.stopPropagation(); });
+      b.addEventListener('click', function (e) { e.stopPropagation(); fn(); });
       bar.appendChild(b);
+      return b;
     }
     btn('◀', '戻る', function () { history.back(); });
     btn('▶', '進む', function () { history.forward(); });
     btn('⟳', 'リロード', function () { location.reload(); });
+    var title = document.createElement('div');
+    title.className = 'tb-title';
+    title.textContent = document.title || '';
+    bar.appendChild(title);
+    // タイトル変更(ページ遷移後の再反映)に備えて少し遅れて再設定する
+    setTimeout(function () { title.textContent = document.title || ''; }, 300);
+    btn('─', '最小化', function () { ipc('minimize'); });
+    btn('▢', '最大化/元に戻す', function () { ipc('maximize-toggle'); });
+    var closeBtn = btn('✕', '閉じる', function () { ipc('close'); });
+    closeBtn.classList.add('tb-close');
+
+    // バー本体のドラッグでウィンドウ移動、ダブルクリックで最大化切替
+    bar.addEventListener('mousedown', function (e) {
+      if (e.button === 0 && e.target.closest('.tb-btn') == null) ipc('drag');
+    });
+    bar.addEventListener('dblclick', function (e) {
+      if (e.target.closest('.tb-btn') == null) ipc('maximize-toggle');
+    });
     document.body.appendChild(bar);
+
+    // フレームレスなので端・角のホットゾーンからリサイズを開始する
+    var Z = 6;
+    var zones = [
+      ['n', 'top:0;left:8px;right:8px;height:' + Z + 'px;cursor:n-resize;'],
+      ['s', 'bottom:0;left:8px;right:8px;height:' + Z + 'px;cursor:s-resize;'],
+      ['w', 'left:0;top:8px;bottom:8px;width:' + Z + 'px;cursor:w-resize;'],
+      ['e', 'right:0;top:8px;bottom:8px;width:' + Z + 'px;cursor:e-resize;'],
+      ['nw', 'top:0;left:0;width:10px;height:10px;cursor:nw-resize;'],
+      ['ne', 'top:0;right:0;width:10px;height:10px;cursor:ne-resize;'],
+      ['sw', 'bottom:0;left:0;width:10px;height:10px;cursor:sw-resize;'],
+      ['se', 'bottom:0;right:0;width:10px;height:10px;cursor:se-resize;']
+    ];
+    zones.forEach(function (z) {
+      var d = document.createElement('div');
+      d.style.cssText = 'position:fixed;z-index:2147483646;' + z[1] + 'background:transparent;';
+      d.addEventListener('mousedown', function (e) {
+        if (e.button === 0) { e.preventDefault(); ipc('resize:' + z[0]); }
+      });
+      document.body.appendChild(d);
+    });
   }
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', install);
@@ -290,14 +352,23 @@ fn open_webview_window(port: u16, title: &str) {
     use wry::{WebContext, WebViewBuilder};
 
     let event_loop = EventLoop::new();
+    // フレームレス: タイトルバーは NAV_INJECT_JS がページ内に描画し、
+    // ドラッグ移動・ボタン操作は IPC でこのウィンドウへ返す
     let window = match WindowBuilder::new()
         .with_title(title)
+        .with_decorations(false)
         .with_inner_size(tao::dpi::LogicalSize::new(1280.0, 850.0))
         .build(&event_loop)
     {
         Ok(w) => w,
         Err(e) => fatal(&format!("ウィンドウを作成できませんでした: {e}")),
     };
+    #[cfg(target_os = "windows")]
+    {
+        use tao::platform::windows::WindowExtWindows;
+        window.set_undecorated_shadow(true);
+    }
+    let window = std::sync::Arc::new(window);
 
     // WebView2 のユーザーデータは %LOCALAPPDATA% 配下に置く
     let data_dir = std::env::var("LOCALAPPDATA")
@@ -306,10 +377,43 @@ fn open_webview_window(port: u16, title: &str) {
     let mut web_context = WebContext::new(Some(data_dir));
 
     let url = format!("http://127.0.0.1:{port}/");
+    // 注入タイトルバーからのウィンドウ操作(drag/resize/min/max/close)を処理する
+    let window_ipc = std::sync::Arc::clone(&window);
     let _webview = WebViewBuilder::new_with_web_context(&mut web_context)
         .with_url(&url)
         .with_initialization_script(NAV_INJECT_JS)
-        .build(&window)
+        .with_ipc_handler(move |req| {
+            use tao::window::ResizeDirection;
+            let msg = req.body().as_str();
+            let w = &*window_ipc;
+            match msg {
+                "drag" => {
+                    let _ = w.drag_window();
+                }
+                "minimize" => w.set_minimized(true),
+                "maximize-toggle" => w.set_maximized(!w.is_maximized()),
+                "close" => std::process::exit(0),
+                _ => {
+                    if let Some(dir) = msg.strip_prefix("resize:") {
+                        let dir = match dir {
+                            "n" => Some(ResizeDirection::North),
+                            "s" => Some(ResizeDirection::South),
+                            "w" => Some(ResizeDirection::West),
+                            "e" => Some(ResizeDirection::East),
+                            "nw" => Some(ResizeDirection::NorthWest),
+                            "ne" => Some(ResizeDirection::NorthEast),
+                            "sw" => Some(ResizeDirection::SouthWest),
+                            "se" => Some(ResizeDirection::SouthEast),
+                            _ => None,
+                        };
+                        if let Some(dir) = dir {
+                            let _ = w.drag_resize_window(dir);
+                        }
+                    }
+                }
+            }
+        })
+        .build(&*window)
         .unwrap_or_else(|e| {
             fatal(&format!(
                 "WebView2 の起動に失敗しました: {e}\n\nWebView2 Runtime (Evergreen) をインストールしてください。\n(サーバーは http://127.0.0.1:{port}/ で起動済みですが終了します)"

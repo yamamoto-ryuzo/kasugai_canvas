@@ -2601,24 +2601,38 @@ export function qmlLegendSwatchDataUrl(spec, size = 18) {
     const ctx = canvas.getContext("2d");
     ctx.scale(SCALE, SCALE);
     const pad = 2;
-    if (s.fill) {
-      ctx.fillStyle = s.fill;
-      ctx.fillRect(pad, size * 0.3, size - pad * 2, size * 0.6);
+    // Cesium 側(buildLegendSwatchDataUrl/legendDescFromQmlSpec)と同じ優先順:
+    // マーカー系シンボルは背景の fill/stroke 矩形を描かずマーカーだけを示す。
+    // markers 優先、centroid 単独(fill/line/outline 無し)もマーカー扱い
+    const centroidOnly = !spec?.markers?.length && spec?.centroid?.length &&
+      !spec?.fillParts?.length && !spec?.line && !spec?.outline;
+    const markerSpec = spec?.markers?.length ? spec.markers
+      : (centroidOnly ? spec.centroid : null);
+    const markerOnly = !!markerSpec;
+    if (!markerOnly) {
+      if (s.fill) {
+        ctx.fillStyle = s.fill;
+        ctx.fillRect(pad, size * 0.3, size - pad * 2, size * 0.6);
+      }
+      if (s.stroke) {
+        ctx.strokeStyle = s.stroke;
+        ctx.lineWidth = Math.max(1, Math.min(3, s.strokeWidth || 1));
+        if (s.fill) ctx.strokeRect(pad, size * 0.3, size - pad * 2, size * 0.6);
+        else { ctx.beginPath(); ctx.moveTo(pad, size / 2); ctx.lineTo(size - pad, size / 2); ctx.stroke(); }
+      }
     }
-    if (s.stroke) {
-      ctx.strokeStyle = s.stroke;
-      ctx.lineWidth = Math.max(1, Math.min(3, s.strokeWidth || 1));
-      if (s.fill) ctx.strokeRect(pad, size * 0.3, size - pad * 2, size * 0.6);
-      else { ctx.beginPath(); ctx.moveTo(pad, size / 2); ctx.lineTo(size - pad, size / 2); ctx.stroke(); }
+    let markerImg = markerSpec ? s.markerCanvas : null;
+    if (!markerImg && spec?.markers?.length) markerImg = s.markerCanvas;
+    if (!markerImg && centroidOnly) {
+      try { markerImg = markerLayersToCanvas(spec.centroid); } catch (_) { /* 描画失敗時は既定円 */ }
     }
-    let markerImg = s.markerCanvas;
-    if (spec?.markers?.length) {
+    if (markerSpec?.length) {
       try {
         const box = size - pad * 2;
-        const natural = Math.max(...spec.markers.map(m => m.widthPx || m.sizePx || 8));
+        const natural = Math.max(...markerSpec.map(m => m.widthPx || m.sizePx || 8));
         // 論理 box に収める倍率 × HiDPI 倍率で再描画(上限 6 倍)
         const f = Math.min(6, Math.max(1, box * SCALE / Math.max(natural, 1)));
-        markerImg = markerLayersToCanvas(spec.markers.map(m => scaleMarkerLayerDims(m, f)));
+        markerImg = markerLayersToCanvas(markerSpec.map(m => scaleMarkerLayerDims(m, f)));
       } catch (_) { /* フォールバックは既存 markerCanvas */ }
     }
     if (markerImg) {

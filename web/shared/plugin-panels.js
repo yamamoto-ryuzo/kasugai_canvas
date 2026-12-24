@@ -160,11 +160,18 @@ export function createPanelHost({ nav, panels, mode = "sections" } = {}) {
     // spec.before/spec.after: 挿入位置（組み込みタブの data- 属性値 or
     // プラグインの key）。before 優先、after はそのタブの直後
     const tabs = [...nav.querySelectorAll(`[data-${tabAttr}]`)];
+    // before/after の照合は "-panel" サフィックスを正規化して行う。
+    // Cesium 系は data-panel="layers-panel"、2D 系は data-tab="layers"
+    // という命名差があるため、spec.before="layers-panel" が両方で
+    // 解決できるようにする(CESIUM 準拠のタブ並び統一ルール)。
+    const normPos = v => String(v ?? "").replace(/-panel$/, "");
+    const matchPos = (el, want) =>
+      el.dataset[tabAttr] === want || normPos(el.dataset[tabAttr]) === normPos(want);
     const beforeTab = spec.before
-      ? tabs.find(el => el.dataset[tabAttr] === spec.before)
+      ? tabs.find(el => matchPos(el, spec.before))
       : null;
     const afterTab = !beforeTab && spec.after
-      ? tabs.find(el => el.dataset[tabAttr] === spec.after)
+      ? tabs.find(el => matchPos(el, spec.after))
       : null;
     if (beforeTab) nav.insertBefore(tab, beforeTab);
     else if (afterTab?.nextSibling) nav.insertBefore(tab, afterTab.nextSibling);

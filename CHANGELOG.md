@@ -4,6 +4,14 @@
 
 形式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に準拠し、バージョン番号は [Semantic Versioning](https://semver.org/lang/ja/) を使用します。
 
+## [7.4.5] - 2026-12-25
+
+- **canvas-server.exe をフレームレス+カスタムタイトルバー化** — Windows ネイティブタイトルバーを廃止し、ページ注入の HTML タイトルバーに戻る/進む/リロード・最小化/最大化/閉じるを統合。バーのドラッグでウィンドウ移動、ダブルクリックで最大化切替、端・角のホットゾーンでリサイズ。`window.ipc.postMessage` → Rust 側 `with_ipc_handler` でウィンドウ操作を実行
+- **Cesium の WebGL 描画破綻(緑一色)を修正** — タイトルバー導入時の `body{padding-top:34px}` 押し下げ方式が全画面エンジンの canvas レイアウトと衝突していたため、ページ内容を動かさない fixed overlay 方式に変更。WebView2 内で Cesium の地図が正常表示されることを実機確認
+- **2D エンジン凡例のピン背景(暗緑矩形)を除去** — `qmlLegendSwatchDataUrl` がマーカー系シンボルでも fill/stroke 矩形を先に描いていたため、ピン背後に塗り矩形が出ていた問題を修正。Cesium と同じくマーカー系はマーカー画像のみを描画し、背景矩形を描かない。レイヤ一覧・凡例タブの両方に適用(全316スウォッチで背景矩形ゼロを検証)
+- **プラグインタブの挿入位置を Cesium 準拠に統一** — `before=layers-panel` 等の位置指定が Cesium(`data-panel="layers-panel"`)と 2D(`data-tab="layers"`)の命名差で解決できず末尾追加になっていた問題を、`-panel` サフィックス正規化の照合で両対応。プラグイン適用後のタブ並びが全4エンジンで一致(レイヤ・フィルタ・システムレイヤ・凡例・検索・属性・カメラ・表示・情報)
+- **ui.config.json を .kasc 隣接フォルダからも読込** — `?kasc=` のベースディレクトリにある `ui.config.json` をエンジン側と併合読み込み(プロジェクト側優先)。エクスポートフォルダに1つ置くだけで内包エンジンでも CDN ホスト版でも同じ UI カスタマイズ(タブ非表示・初期値変更)が効くように
+
 ## [7.4.4] - 2026-12-25
 
 - **canvas-server.exe にナビゲーションボタンとエンジンセットアップ API を追加** — WebView2 ウィンドウの各ページに戻る/進む/リロードの小さなボタンを initialization script で注入。`POST /api/setup-engine` でエンジン ZIP(canvas-engine.zip)を CDN からダウンロードして document root へ展開し、エンジン未検出ページの「エンジンをダウンロードしてここに配置」ボタンからワンクリックでローカルエンジン環境を構築できるようにした
