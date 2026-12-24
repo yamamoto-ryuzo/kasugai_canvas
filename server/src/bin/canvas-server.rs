@@ -1,10 +1,13 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
 //! canvas-server.exe — geo_webview エクスポート用のシンプルな静的 Web サーバー。
 //!
 //! - EXE のあるフォルダ(または --root 指定先)を document root として配信
 //! - ディレクトリは index.html を既定表示
 //! - byte Range / HEAD / OPTIONS / CORS(全開放) / Private Network Access 対応
 //!   (tower-http ServeDir が Range・HEAD を処理する)
-//! - 起動時にブラウザで index ページを開く(--no-browser で抑制)
+//! - 既定では WebView2 ウィンドウで index ページを開く。
+//!   ウィンドウを閉じるとプロセスごと終了しポートも解放される
+//! - `--headless` で GUI なしのサーバーのみ動作(上級者向け)
 //!
 //! FlatGeobuf / GeoParquet / PMTiles / COG など Range 必須の形式を
 //! ローカルでサーバレス配信確認するための添付用サーバー。
@@ -60,8 +63,119 @@ fn exe_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+#[cfg(windows)]
+fn show_error_box(msg: &str) {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+    let wide: Vec<u16> = OsStr::new(msg).encode_wide().chain(Some(0)).collect();
+    let title: Vec<u16> = OsStr::new("canvas-server").encode_wide().chain(Some(0)).collect();
+    unsafe {
+        MessageBoxW(
+            None,
+            windows::core::PCWSTR(wide.as_ptr()),
+            windows::core::PCWSTR(title.as_ptr()),
+            MB_OK | MB_ICONERROR,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn show_error_box(msg: &str) {
+    eprintln!("canvas-server: {msg}");
+}
+
+fn fatal(msg: &str) -> ! {
+    show_error_box(msg);
+    eprintln!("canvas-server: {msg}");
+    std::process::exit(1);
+}
+
+/// 指定ポートから連番で空きポートを探し、bind 済みリスナと実ポートを返す。
+async fn bind_listener(start: u16) -> (TcpListener, u16) {
+    let mut port = start;
+    for _ in 0..=100 {
+        match TcpListener::bind(("127.0.0.1", port)).await {
+            Ok(l) => return (l, port),
+            Err(_) => port = port.saturating_add(1),
+        }
+    }
+    fatal(&format!(
+        "利用可能なポートがありません ({DEFAULT_PORT}-{})",
+        DEFAULT_PORT + 100
+    ));
+}
+
+fn build_app(root: PathBuf) -> Router {
+    Router::new()
+        .fallback_service(ServeDir::new(&root).append_index_html_on_directories(true))
+        .layer(axum::middleware::from_fn(cors_middleware))
+}
+
+/// サーバースレッドを起動し、bind 完了した実ポートを返す。
+fn spawn_server(root: PathBuf, start_port: u16) -> u16 {
+    let (tx, rx) = std::sync::mpsc::channel::<u16>();
+    std::thread::spawn(move || {
+        let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+        rt.block_on(async move {
+            let (listener, port) = bind_listener(start_port).await;
+            let _ = tx.send(port);
+            let app = build_app(root);
+            let _ = axum::serve(listener, app).await;
+        });
+    });
+    match rx.recv_timeout(std::time::Duration::from_secs(30)) {
+        Ok(port) => port,
+        Err(_) => fatal("サーバーが起動しませんでした"),
+    }
+}
+
+fn open_webview_window(port: u16, title: &str) {
+    use tao::event::{Event, WindowEvent};
+    use tao::event_loop::{ControlFlow, EventLoop};
+    use tao::window::WindowBuilder;
+    use wry::{WebContext, WebViewBuilder};
+
+    let event_loop = EventLoop::new();
+    let window = match WindowBuilder::new()
+        .with_title(title)
+        .with_inner_size(tao::dpi::LogicalSize::new(1280.0, 850.0))
+        .build(&event_loop)
+    {
+        Ok(w) => w,
+        Err(e) => fatal(&format!("ウィンドウを作成できませんでした: {e}")),
+    };
+
+    // WebView2 のユーザーデータは %LOCALAPPDATA% 配下に置く
+    let data_dir = std::env::var("LOCALAPPDATA")
+        .map(|d| PathBuf::from(d).join("kasugai_canvas_server").join("webview2"))
+        .unwrap_or_else(|_| std::env::temp_dir().join("kasugai_canvas_server_webview2"));
+    let mut web_context = WebContext::new(Some(data_dir));
+
+    let url = format!("http://127.0.0.1:{port}/");
+    let _webview = WebViewBuilder::new_with_web_context(&mut web_context)
+        .with_url(&url)
+        .build(&window)
+        .unwrap_or_else(|e| {
+            fatal(&format!(
+                "WebView2 の起動に失敗しました: {e}\n\nWebView2 Runtime (Evergreen) をインストールしてください。\n(サーバーは http://127.0.0.1:{port}/ で起動済みですが終了します)"
+            ));
+        });
+
+    event_loop.run(move |event, _, control_flow| {
+        *control_flow = ControlFlow::Wait;
+        if let Event::WindowEvent {
+            event: WindowEvent::CloseRequested,
+            ..
+        } = event
+        {
+            // ウィンドウを閉じたらサーバースレッドごと終了しポートを解放する
+            std::process::exit(0);
+        }
+    });
+}
+
+fn main() {
     let args: Vec<String> = std::env::args().collect();
     let opt = |name: &str| -> Option<String> {
         args.iter()
@@ -74,54 +188,38 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(exe_dir)
         .canonicalize()
         .unwrap_or_else(|_| exe_dir());
-    let mut port: u16 = opt("--port")
+    let port: u16 = opt("--port")
         .and_then(|p| p.parse().ok())
         .unwrap_or(DEFAULT_PORT);
-    let open_browser = !args.iter().any(|a| a == "--no-browser");
+    let headless = args.iter().any(|a| a == "--headless");
 
     if !root.is_dir() {
-        eprintln!("canvas-server: document root が見つかりません: {}", root.display());
-        std::process::exit(1);
+        fatal(&format!(
+            "document root が見つかりません: {}",
+            root.display()
+        ));
     }
 
-    // 既定ポートが使用中なら連番で空きを探す(最大 +100)
-    let listener = {
-        let mut found = None;
-        for _ in 0..=100 {
-            match TcpListener::bind(("127.0.0.1", port)).await {
-                Ok(l) => {
-                    found = Some(l);
-                    break;
-                }
-                Err(_) => port = port.saturating_add(1),
-            }
-        }
-        match found {
-            Some(l) => l,
-            None => {
-                eprintln!("canvas-server: 利用可能なポートがありません ({DEFAULT_PORT}-{})", DEFAULT_PORT + 100);
-                std::process::exit(1);
-            }
-        }
-    };
-
-    let app = Router::new()
-        .fallback_service(ServeDir::new(&root).append_index_html_on_directories(true))
-        .layer(axum::middleware::from_fn(cors_middleware));
-
-    let url = format!("http://127.0.0.1:{port}/");
-    println!("canvas-server: {url}");
-    println!("canvas-server: root = {}", root.display());
-    println!("canvas-server: 終了するにはこのウィンドウを閉じるか Ctrl+C を押してください");
-
-    if open_browser {
-        let u = url.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-            let _ = opener::open(u);
+    if headless {
+        // GUI なしのサーバーのみ(上級者向け)。Ctrl+C / プロセス終了まで動く
+        let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+        rt.block_on(async move {
+            let (listener, port) = bind_listener(port).await;
+            println!("canvas-server: http://127.0.0.1:{port}/");
+            println!("canvas-server: root = {}", root.display());
+            let app = build_app(root);
+            let _ = axum::serve(listener, app).await;
         });
+        return;
     }
 
-    axum::serve(listener, app).await?;
-    Ok(())
+    let title = format!(
+        "KASUGAI Canvas Server — {}",
+        root.file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| root.display().to_string())
+    );
+    let port = spawn_server(root, port);
+    open_webview_window(port, &title);
+    // open_webview_window はイベントループのため戻らない
 }

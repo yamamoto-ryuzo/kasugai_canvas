@@ -4,6 +4,10 @@
 
 形式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に準拠し、バージョン番号は [Semantic Versioning](https://semver.org/lang/ja/) を使用します。
 
+## [7.4.3] - 2026-12-24
+
+- **canvas-server.exe を WebView2 GUI 化** — ダブルクリックで WebView2 ウィンドウに index.html を開き、ウィンドウを閉じるとプロセスごと終了してポートも解放されるローカルアプリ型に変更(コンソール不要)。ポート占有時は従来通り連番を自動選択し、ウィンドウは実際のポートへ誘導される。`--headless` でウィンドウなしのサーバーのみ動作(旧 `--no-browser` 相当)。WebView2 Runtime 不在時はエラーダイアログを表示
+
 ## [7.4.2] - 2026-12-24
 
 - **2D エンジンの大規模データ読み込みをビューポートクエリ化** — Leaflet/MapLibre/OpenLayers/GSI Maps/Navara で `geojson:`/`layer:` 行を既定で表示範囲クエリ方式に変更し、100MB 級 GeoJSON でも描画対象を表示範囲の地物に限定。全件 FeatureCollection は `_geojsonViewportSource` として1度だけ保持し、範囲フィルタは地物を複製しないビューで返す。`bbox=off` で従来の全件描画へ戻せる。検索・属性テーブル・レイヤー範囲はフルソース/フル範囲を参照
