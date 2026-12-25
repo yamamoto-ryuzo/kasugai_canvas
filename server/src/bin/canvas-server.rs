@@ -265,11 +265,15 @@ const NAV_INJECT_JS: &str = r#"
     if (!document.body || document.getElementById('__kasugai_tb')) return;
     var st = document.createElement('style');
     st.textContent =
-      // ページレイアウトを押し下げない(全画面エンジンの WebGL canvas が
-      // padding 起因で破綻するのを防ぐ)。バーは fixed overlay として重ねる。
-      // ページ上部の UI が隠れる分は各エンジン側ではなく利用者のドラッグで
-      // カバーする(バー自体は半透明にせず常時最前面)。
-      'html,body{margin-top:0 !important;}' +
+      // タイトルバー分だけコンテンツを下げる。transform を掛けると position:fixed
+      // の要素も body を containing block にする仕様を利用し、全画面エンジンの
+      // 固定 UI(コンパス等)まで含めてページ全体がバーの下に収まるようにする。
+      // スクロールバーもバーの下から始まり、バーはページ内容を覆わない
+      // (通常アプリのタイトルバーと同じ構造)。
+      'html{overflow:hidden !important;height:100% !important;}' +
+      'body{margin:0 !important;box-sizing:border-box;' +
+      'transform:translateY(calc(34px + var(--tb-inset,0px)));' +
+      'height:calc(100% - 34px - var(--tb-inset,0px)) !important;overflow:auto !important;}' +
       '#__kasugai_tb{position:fixed;top:0;left:0;right:0;height:calc(34px + var(--tb-inset,0px));' +
       'padding-top:var(--tb-inset,0px);box-sizing:border-box;z-index:2147483647;' +
       'display:flex;align-items:stretch;background:#20293b;color:#e8edf4;' +
@@ -317,7 +321,7 @@ const NAV_INJECT_JS: &str = r#"
     bar.addEventListener('dblclick', function (e) {
       if (e.target.closest('.tb-btn') == null) ipc('maximize-toggle');
     });
-    document.body.appendChild(bar);
+    document.documentElement.appendChild(bar);
 
     // フレームレスなので端・角のホットゾーンからリサイズを開始する
     var Z = 6;
@@ -337,7 +341,7 @@ const NAV_INJECT_JS: &str = r#"
       d.addEventListener('mousedown', function (e) {
         if (e.button === 0) { e.preventDefault(); ipc('resize:' + z[0]); }
       });
-      document.body.appendChild(d);
+      document.documentElement.appendChild(d);
     });
   }
   if (document.readyState === 'loading') {
