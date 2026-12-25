@@ -4,6 +4,13 @@
 
 形式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に準拠し、バージョン番号は [Semantic Versioning](https://semver.org/lang/ja/) を使用します。
 
+## [7.4.6] - 2026-12-25
+
+- **タイトルバーとコンテンツを完全分離** — ユーザー指摘(「画面の一部を占用している」「北マークが切れる」「ドラッグで動かせない」)への対応。body 全体に `transform:translateY` を掛け、position:fixed の要素(コンパス等のエンジン固定 UI)まで含めてページ全体がバーの下に収まる構造に変更。スクロールバーはバーの下から始まり、バーはページ内容を覆わない通常アプリと同じ構造。WebGL canvas の破綻がないことを Cesium/MapLibre で実機確認
+- **ドラッグ移動不能を修正** — バーとリサイズゾーンを documentElement 直下に配置し hit-test を正常化。タイトルバーのドラッグでウィンドウ移動できることを実機確認
+- **「ホスト版CDNで開く」無反応を修正・WebView2 内遷移に変更** — `target="_blank"` リンクは WebView2 で新規ウィンドウ要求となりハンドラ未設定で完全無反応だった問題を修正。geo_webview 側でリンクを同一タブ遷移に変更し WebView2 内で CDN エンジンが直接開くようにした(◀でランチャーに戻れる)。フォールバックとして `with_new_window_req_handler` で target=_blank は既定ブラウザへ引き渡す経路も確保。**WebView2 内では Chromium 系ブラウザの Local Network Access 制限が発生せず**、CDN エンジンからローカルデータの読み込みがそのまま動くことを実機検証
+- **最大化時タイトルバークリップを修正** — フレームレス最大化で不可視リサイズボーダー分が画面上端からはみ出しタイトルバーがクリップされる問題を、`outer_position` の負の Y から実測したインセットを `--tb-inset` へ反映して正確に補正(DPI スケール対応)
+
 ## [7.4.5] - 2026-12-25
 
 - **canvas-server.exe をフレームレス+カスタムタイトルバー化** — Windows ネイティブタイトルバーを廃止し、ページ注入の HTML タイトルバーに戻る/進む/リロード・最小化/最大化/閉じるを統合。バーのドラッグでウィンドウ移動、ダブルクリックで最大化切替、端・角のホットゾーンでリサイズ。`window.ipc.postMessage` → Rust 側 `with_ipc_handler` でウィンドウ操作を実行
