@@ -270,7 +270,8 @@ const NAV_INJECT_JS: &str = r#"
       // ページ上部の UI が隠れる分は各エンジン側ではなく利用者のドラッグで
       // カバーする(バー自体は半透明にせず常時最前面)。
       'html,body{margin-top:0 !important;}' +
-      '#__kasugai_tb{position:fixed;top:0;left:0;right:0;height:34px;z-index:2147483647;' +
+      '#__kasugai_tb{position:fixed;top:0;left:0;right:0;height:calc(34px + var(--tb-inset,0px));' +
+      'padding-top:var(--tb-inset,0px);box-sizing:border-box;z-index:2147483647;' +
       'display:flex;align-items:stretch;background:#20293b;color:#e8edf4;' +
       'font-family:system-ui,"Segoe UI","Yu Gothic",sans-serif;user-select:none;}' +
       '#__kasugai_tb .tb-btn{border:0;background:transparent;color:#e8edf4;width:40px;' +
@@ -379,9 +380,18 @@ fn open_webview_window(port: u16, title: &str) {
     let url = format!("http://127.0.0.1:{port}/");
     // 注入タイトルバーからのウィンドウ操作(drag/resize/min/max/close)を処理する
     let window_ipc = std::sync::Arc::clone(&window);
-    let _webview = WebViewBuilder::new_with_web_context(&mut web_context)
+    let webview = WebViewBuilder::new_with_web_context(&mut web_context)
         .with_url(&url)
         .with_initialization_script(NAV_INJECT_JS)
+        // target="_blank" (ホスト版CDNリンク等) はフレームレスの WebView2 内に
+        // 新ウィンドウを作らず、既定ブラウザへ引き渡す。ハンドラ未設定だと
+        // クリックが無反応になる。
+        .with_new_window_req_handler(|url, _features| {
+            if url.starts_with("http://") || url.starts_with("https://") {
+                let _ = opener::open(&url);
+            }
+            wry::NewWindowResponse::Deny
+        })
         .with_ipc_handler(move |req| {
             use tao::window::ResizeDirection;
             let msg = req.body().as_str();
@@ -419,16 +429,44 @@ fn open_webview_window(port: u16, title: &str) {
                 "WebView2 の起動に失敗しました: {e}\n\nWebView2 Runtime (Evergreen) をインストールしてください。\n(サーバーは http://127.0.0.1:{port}/ で起動済みですが終了します)"
             ));
         });
+    let webview = std::sync::Arc::new(webview);
+
+    // フレームレス最大化では不可視リサイズボーダー分(約8px×DPI)が画面上端
+    // からはみ出し、注入タイトルバーの上部がクリップされる。実際のはみ出し
+    // 量(outer_position の負の Y)を CSS px に換算し --tb-inset へ反映して、
+    // タイトルバーのパディングで正確に補正する。
+    fn push_tb_inset(window: &tao::window::Window, webview: &wry::WebView) {
+        let inset = if window.is_maximized() {
+            match window.outer_position() {
+                Ok(pos) if pos.y < 0 => (-pos.y) as f64 / window.scale_factor(),
+                _ => 0.0,
+            }
+        } else {
+            0.0
+        };
+        let js = format!(
+            "document.documentElement.style.setProperty('--tb-inset','{inset:.1}px');void 0"
+        );
+        let _ = webview.evaluate_script(&js);
+    }
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
-        if let Event::WindowEvent {
-            event: WindowEvent::CloseRequested,
-            ..
-        } = event
-        {
-            // ウィンドウを閉じたらサーバースレッドごと終了しポートを解放する
-            std::process::exit(0);
+        match event {
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => {
+                // ウィンドウを閉じたらサーバースレッドごと終了しポートを解放する
+                std::process::exit(0);
+            }
+            Event::WindowEvent {
+                event: WindowEvent::Resized(_),
+                ..
+            } => {
+                push_tb_inset(&window, &webview);
+            }
+            _ => {}
         }
     });
 }
