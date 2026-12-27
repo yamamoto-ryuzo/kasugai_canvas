@@ -11,6 +11,7 @@ import { createKascFlyPaths } from "../shared/fly-kasc.js";
 import { backendUrl } from "../shared/backend.js";
 import { loadVectorItem, probeQmlSidecar, compileEmbeddedStyle } from "../shared/vector-load.js";
 import { createAttrWidget, renderAttrContent, attrEntriesFromProps } from "../shared/attr-widget.js";
+import { queryWmsFeatureInfos, wmsDegWindow } from "../shared/wms-featureinfo.js";
 import { initAiChat, hasBackendFeature } from "../shared/ai-chat.js";
 import { createPlayerApi } from "../shared/player-api.js";
 import { configureLive, configureFollow, liveUpdate, liveNotifyCamera, liveNotifySelection, liveWritebackEntries, liveQueryFeatures, camFromGroundTargetLive } from "../shared/live.js";
@@ -3124,10 +3125,42 @@ const pointerToLL = ev => {
 let _toolClickHandled = false;
 let _pendingSelClear = false;
 let _lastFeatureClickAt = -Infinity;
+// ---- WMS GetFeatureInfo(地図クリックの属性問い合わせ) ----
+// クリック系の属性表示は renderClickAttr 経由に統一し、最新 records を保持する。
+// WMS の応答は非同期のため、到着時に保持中の records へ追記して再描画する
+let lastClickAttrRecords = [];
+let wmsClickSeq = 0;
+function renderClickAttr(el, records, opts) {
+  if (el === panel.attrContent) lastClickAttrRecords = records || [];
+  renderAttrContent(el, records, opts);
+}
+function navaraDegWin() {
+  // カメラ高さ→表示幅(度)の近似。minimap の footprint 計算と同じ換算を使う
+  const { lat, height } = lastCam;
+  if (!Number.isFinite(lat) || !(height > 0)) return 0.002;
+  const mapEl = document.querySelector("#map");
+  const vw = Math.max(1, mapEl?.clientWidth || 512);
+  const cosLat = Math.max(0.087, Math.cos(lat * Math.PI / 180));
+  const mpp = 156543.03392 * cosLat / Math.pow(2, heightToViewZoom(lat, height, vw));
+  return wmsDegWindow((vw * mpp) / (111320 * cosLat), vw);
+}
+function fireWmsFeatureInfo(ll) {
+  if (!ll) return;
+  const wmsItems = layerEntries.filter(en =>
+    en.item?.type === "wms" && en.item.visible !== false).map(en => en.item);
+  if (!wmsItems.length) return;
+  const seq = ++wmsClickSeq;
+  void queryWmsFeatureInfos(wmsItems, ll.lng, ll.lat, navaraDegWin()).then(wmsRecs => {
+    if (seq !== wmsClickSeq || !wmsRecs.length) return;
+    renderClickAttr(panel.attrContent, [...lastClickAttrRecords, ...wmsRecs]);
+  });
+}
+
 try {
   view.on("click", ev => {
     const ll = pointerToLL(ev);
     if (ll && geoTools.handleClick(ll)) _toolClickHandled = true;
+    else fireWmsFeatureInfo(ll); // WMS GetFeatureInfo(ツールモード時は発行しない)
     // 空白クリックで選択解除。発火順は環境により featureClick→click の場合も
     // あるため、直前の featureClick と同じジェスチャなら解除しない
     if (performance.now() - _lastFeatureClickAt > 150) {
@@ -3157,7 +3190,7 @@ try {
           });
         } catch (_) { /* 逆通知失敗は無視 */ }
         window.switchPanelTab?.("attr");
-        renderAttrContent(panel.attrContent, recs);
+        renderClickAttr(panel.attrContent, recs);
       }, 0);
     }
   });
@@ -3204,7 +3237,7 @@ try {
       } catch (_) { /* 逆通知失敗は無視 */ }
     }
     window.switchPanelTab?.("attr");
-    renderAttrContent(panel.attrContent, records);
+    renderClickAttr(panel.attrContent, records);
   });
 } catch (_) { /* イベント非対応環境ではピック無効 */ }
 

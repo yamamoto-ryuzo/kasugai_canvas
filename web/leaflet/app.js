@@ -14,6 +14,7 @@ import { createMinimap } from "../shared/minimap.js";
 import { scaleNiceFloor } from "../shared/scale-nice.js";
 import { initGeoTools2d, makeLeafletOverlay } from "../shared/geo-tools-2d.js";
 import { createAttrWidget, renderAttrContent, attrEntriesFromProps } from "../shared/attr-widget.js";
+import { queryWmsFeatureInfos, wmsDegWindow } from "../shared/wms-featureinfo.js";
 import { initAiChat, hasBackendFeature } from "../shared/ai-chat.js";
 import { createPlayerApi } from "../shared/player-api.js";
 import { configureLive, configureFollow, liveUpdate, liveNotifyCamera, liveNotifySelection, liveWritebackEntries, liveQueryFeatures } from "../shared/live.js";
@@ -1043,7 +1044,7 @@ async function buildMvtGridLayer(item, baseUrl, pane) {
     } catch (_) { /* 逆通知失敗は無視 */ }
     window.switchPanelTab?.("attr");
     const entry = layerEntries.find(en => en.item === item);
-    renderAttrContent(panel.attrContent, [{
+    renderClickAttr(panel.attrContent, [{
       title: item.title || item.url,
       entries: attrEntriesFromProps(props),
       layerId: entry ? String(layerEntries.indexOf(entry)) : null,
@@ -1531,7 +1532,7 @@ async function addKascLayer(item, baseUrl, preloaded, paneName) {
           // 属性タブ(Cesium 版 attr-panel 相当)を自動で開き、クリックした地物の属性を表示
           window.switchPanelTab?.("attr");
           const entry = layerEntries.find(en => en.item === item);
-          renderAttrContent(panel.attrContent, [{
+          renderClickAttr(panel.attrContent, [{
             title: item.title || item.url,
             entries: attrEntriesFromProps(f.properties),
             layerId: entry ? String(layerEntries.indexOf(entry)) : null,
@@ -3070,6 +3071,28 @@ function leafletPickPolygons(latlng) {
 }
 // Path hit-test に乗らないクリック(空白・塗り無しポリゴン内部・反転マスクの
 // 穴/マスク領域)の共通拾い。地物ハンドラからも呼ばれる
+// ---- WMS GetFeatureInfo(地図クリックの属性問い合わせ) ----
+// クリック系の属性表示は renderClickAttr 経由に統一し、最新 records を保持する。
+// WMS の応答は非同期のため、到着時に保持中の records へ追記して再描画する
+let lastClickAttrRecords = [];
+let wmsClickSeq = 0;
+function renderClickAttr(el, records, opts) {
+  if (el === panel.attrContent) lastClickAttrRecords = records || [];
+  renderAttrContent(el, records, opts);
+}
+function fireWmsFeatureInfo(latlng) {
+  const wmsItems = layerEntries.filter(en =>
+    en.item?.type === "wms" && en.layer && map.hasLayer(en.layer)).map(en => en.item);
+  if (!wmsItems.length) return;
+  const seq = ++wmsClickSeq;
+  const b = map.getBounds();
+  const degWin = wmsDegWindow(b.getEast() - b.getWest(), map.getSize()?.x || 1);
+  void queryWmsFeatureInfos(wmsItems, latlng.lng, latlng.lat, degWin).then(wmsRecs => {
+    if (seq !== wmsClickSeq || !wmsRecs.length) return;
+    renderClickAttr(panel.attrContent, [...lastClickAttrRecords, ...wmsRecs], { onRecordClick: rec => focusFeatureExtent(rec.feature) });
+  });
+}
+
 function leafletEmptyPick(e) {
   window.switchPanelTab?.("attr");
   // 包含判定でポリゴン地物を拾えたら属性表示+選択ハイライト(空白なら下へ)
@@ -3084,7 +3107,7 @@ function leafletEmptyPick(e) {
         ...(Number.isFinite(Number(fid)) ? { ids: [Number(fid)] } : {}),
       });
     } catch (_) { /* 逆通知失敗は無視 */ }
-    renderAttrContent(panel.attrContent, hits.map(h => ({
+    renderClickAttr(panel.attrContent, hits.map(h => ({
       title: h.entry.item.title || h.entry.item.url,
       entries: attrEntriesFromProps(h.f.properties),
       layerId: String(layerEntries.indexOf(h.entry)),
@@ -3094,24 +3117,25 @@ function leafletEmptyPick(e) {
     return;
   }
   updateLocalSelection([]); // 空白クリックで選択解除
-  if (!deckInst) { renderAttrContent(panel.attrContent, []); return; }
+  if (!deckInst) { renderClickAttr(panel.attrContent, []); return; }
   try {
     const p = e.containerPoint;
     const info = deckInst.pickObject({ x: p.x, y: p.y, radius: 5 });
     const props = info?.object?.properties;
     if (props) {
       const def = deckDefs.get(info?.layer?.id);
-      renderAttrContent(panel.attrContent, [{ title: def?.item?.title, entries: attrEntriesFromProps(props) }]);
+      renderClickAttr(panel.attrContent, [{ title: def?.item?.title, entries: attrEntriesFromProps(props) }]);
       // deck オブジェクトにジオメトリがあれば選択ハイライト対象にする
       if (info.object?.geometry) updateLocalSelection([{ feature: info.object, baseCss: null }]);
     } else {
-      renderAttrContent(panel.attrContent, []);
+      renderClickAttr(panel.attrContent, []);
     }
   } catch (_) {}
 }
 map.on("click", e => {
   // 計測・断面・見通しツールのモードがアクティブなら頂点拾いに使う
   if (geoTools.handleClick(e.latlng)) return;
+  fireWmsFeatureInfo(e.latlng); // WMS GetFeatureInfo(ベクター有無に関わらず問い合わせ)
   const target = e.originalEvent?.target;
   if (target && target.closest && target.closest(".leaflet-interactive")) return;
   leafletEmptyPick(e);
@@ -3996,7 +4020,7 @@ function syncCoordPinLayer(fc) {
         updateLocalSelection([{ feature: f, baseCss: leafletLayerBaseCss(l) }]);
         // 属性タブ(Cesium 版 attr-panel 相当)へ通常地物と同じ内容を表示する
         window.switchPanelTab?.("attr");
-        renderAttrContent(panel.attrContent, [{
+        renderClickAttr(panel.attrContent, [{
           title: entry.item.title,
           entries: attrEntriesFromProps(f.properties),
           layerId: String(layerEntries.indexOf(entry)),

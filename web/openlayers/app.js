@@ -33,6 +33,7 @@ import { createMinimap } from "../shared/minimap.js";
 import { scaleNiceCeil } from "../shared/scale-nice.js";
 import { initGeoTools2d } from "../shared/geo-tools-2d.js";
 import { createAttrWidget, renderAttrContent, attrEntriesFromProps } from "../shared/attr-widget.js";
+import { queryWmsFeatureInfos, wmsDegWindow } from "../shared/wms-featureinfo.js";
 import { initAiChat, hasBackendFeature } from "../shared/ai-chat.js";
 import { createPlayerApi } from "../shared/player-api.js";
 import { configureLive, configureFollow, liveUpdate, liveNotifyCamera, liveNotifySelection, liveWritebackEntries, liveQueryFeatures } from "../shared/live.js";
@@ -2361,6 +2362,9 @@ map.on("pointermove", e => {
 });
 
 // 地物クリック → 属性タブを自動で開いて属性を表示(Cesium 版 attr-panel と同様)
+// WMS GetFeatureInfo の応答順序管理(新しいクリックで古い応答を破棄)
+let wmsClickSeq = 0;
+
 map.on("singleclick", e => {
   if (performance.now() - lastToolClickAt < 400) return;
   // 計測・断面・見通しツールのモードがアクティブなら属性ピックより優先して頂点拾いに使う
@@ -2451,6 +2455,20 @@ map.on("singleclick", e => {
   }
   window.switchPanelTab?.("attr");
   renderAttrContent(panel.attrContent, records, { onRecordClick: rec => focusFeatureExtent(rec.feature) });
+  // WMS GetFeatureInfo: 可視 wms レイヤへクリック点の属性問い合わせを発行し、
+  // ベクターのピック結果へ追記して再描画する(応答は非同期・seq で古い結果を破棄)
+  const wmsItems = layerEntries.filter(en => en.item?.type === "wms" && en.layer?.getVisible?.() !== false).map(en => en.item);
+  if (wmsItems.length) {
+    const seq = ++wmsClickSeq;
+    const llw = toLonLat(e.coordinate);
+    const ext = map.getView().calculateExtent(map.getSize());
+    const widthDeg = ext ? Math.abs(toLonLat([ext[2], ext[1]])[0] - toLonLat([ext[0], ext[1]])[0]) : 0;
+    const degWin = wmsDegWindow(widthDeg, map.getSize()?.[0] || 1);
+    void queryWmsFeatureInfos(wmsItems, llw[0], llw[1], degWin).then(wmsRecs => {
+      if (seq !== wmsClickSeq || !wmsRecs.length) return;
+      renderAttrContent(panel.attrContent, [...records, ...wmsRecs], { onRecordClick: rec => focusFeatureExtent(rec.feature) });
+    });
+  }
 });
 
 // ui.config.json の UI カスタマイズ(非同期で適用。fetch 待ちの間に

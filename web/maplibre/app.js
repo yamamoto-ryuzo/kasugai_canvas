@@ -2,6 +2,7 @@
 // .kasc プレイヤーモード: projects/<id>/ の .kasc+canvas_data/ を MapLibre GL で再生する
 import * as maplibregl from "https://cdn.jsdelivr.net/npm/maplibre-gl@6.23.0/dist/maplibre-gl.mjs";
 import { loadKascProject, NON_LAYER_TYPES, parseKasc, resolveKascUrl, camToZoom, zoomToCamHeightView, heightToViewZoom, viewZoomToHeight, groundCenterFromCam, camFromGroundCenter, parseUrlView, hasUrlView, writeUrlView, geojsonExtent, splitKascTitle, appendGroupedTitleOptions, syncBasemapList, sanitizeAttributionFragment, layerAttribution, loadKascInfoContent, buildWmsTileTemplate, buildWmtsTileTemplate, rewriteKascVisibility, rewriteKascLineVisibility, rewriteKascLineOpt, themeShowSet, kascTitleInTheme, normKascTitle, fillThemeSelect, loadKascBookmarks, parseQgisBookmarksXml, qgisBookmarkToCam, downloadQgisBookmarksXml, downloadKascCamLines, projectsBaseUrl, applyPanelTitle, defaultPointRadius, cssColorAlpha, markerSymbolSpec, togeojsonIconSpec, kascOptOn, parseImageOverlay, kascScaleZoomRange, applyKascGroupStates, setAllLayerGroupsExpanded, parseKascPluginLine } from "../shared/kasc.js";
+import { queryWmsFeatureInfos, wmsDegWindow } from "../shared/wms-featureinfo.js";
 import { initI18n, t, applyI18n } from "../shared/i18n.js";
 import { createKascPortal } from "../shared/portal.js";
 import { compileWhereExpression } from "../shared/where-eval.js";
@@ -3151,6 +3152,9 @@ map.on("moveend", () => {
 });
 
 // 地物クリック → 属性タブを自動で開いて属性を表示(Cesium 版 attr-panel と同様)
+// WMS GetFeatureInfo の応答順序管理(新しいクリックで古い応答を破棄)
+let wmsClickSeq = 0;
+
 map.on("click", e => {
   // 計測・断面・見通しツールのモードがアクティブなら属性ピックより優先して頂点拾いに使う
   if (geoTools.handleClick(e.lngLat)) return;
@@ -3235,6 +3239,22 @@ map.on("click", e => {
   }
   window.switchPanelTab?.("attr");
   renderAttrContent(panel.attrContent, records, { onRecordClick: rec => focusFeatureExtent(rec.feature) });
+  // WMS GetFeatureInfo: 可視 wms レイヤへクリック点の属性問い合わせを発行し、
+  // ベクターのピック結果へ追記して再描画する(応答は非同期・seq で古い結果を破棄)
+  const wmsItems = layerEntries.filter(en => {
+    if (en.item?.type !== "wms") return false;
+    const lids = en.lids || [];
+    return lids.some(lid => map.getLayer(lid) && map.getLayoutProperty(lid, "visibility") !== "none");
+  }).map(en => en.item);
+  if (wmsItems.length) {
+    const seq = ++wmsClickSeq;
+    const b = map.getBounds();
+    const degWin = wmsDegWindow(b.getEast() - b.getWest(), map.getCanvas().clientWidth || 1);
+    void queryWmsFeatureInfos(wmsItems, e.lngLat.lng, e.lngLat.lat, degWin).then(wmsRecs => {
+      if (seq !== wmsClickSeq || !wmsRecs.length) return;
+      renderAttrContent(panel.attrContent, [...records, ...wmsRecs], { onRecordClick: rec => focusFeatureExtent(rec.feature) });
+    });
+  }
 });
 
 // ツールモード: 右クリック確定とラバーバンドプレビュー

@@ -37,6 +37,7 @@ import { createPanelHost, attachPanelApi } from "../shared/plugin-panels.js";
 import { renderLayerView, bindLayerView } from "../shared/layer-view.js";
 import { installStoragePluginSupport } from "../shared/plugin-storage.js";
 import { createAttrWidget, attrEntriesFromProps, renderAttrContent } from "../shared/attr-widget.js";
+import { queryWmsFeatureInfos, wmsDegWindow } from "../shared/wms-featureinfo.js";
 import { createPlayerApi } from "../shared/player-api.js";
 import { mountEngineSwitcher } from "../shared/engine-switch.js";
 import { matchSessionState, bindSessionState, applySessionState, sessionBootView, sessionInspectorFor, markSessionKascBase } from "../shared/session-state.js";
@@ -760,6 +761,7 @@ function wireMapEvents() {
     if (w?.L) toolOverlayRef = makeLeafletOverlay(w.L, gmap);
     gmap.on("click", e => {
       if (geoTools.handleClick(e.latlng)) return;
+      fireWmsFeatureInfo(e.latlng); // WMS GetFeatureInfo(ベクター有無に関わらず問い合わせ)
       // ベクタ地物のクリックは地物側ハンドラで選択済み。空白クリックのみ解除する
       const target = e.originalEvent?.target;
       if (target && target.closest && target.closest(".leaflet-interactive")) return;
@@ -779,7 +781,7 @@ function wireMapEvents() {
           });
         } catch (_) { /* 逆通知失敗は無視 */ }
         window.switchPanelTab?.("attr");
-        renderAttrContent(attrContentEl(), hits.map(h => ({
+        renderClickAttr(attrContentEl(), hits.map(h => ({
           title: h.title,
           entries: attrEntriesFromProps(Object.fromEntries(
             Object.entries(h.f.properties || {}).filter(([k]) => !k.startsWith("_")))),
@@ -1406,6 +1408,29 @@ async function reloadLiveEntry(entry) {
 // ---- 属性 ----
 const attrContentEl = () => document.getElementById("attr-content");
 
+// ---- WMS GetFeatureInfo(地図クリックの属性問い合わせ) ----
+// クリック系の属性表示は renderClickAttr 経由に統一し、最新 records を保持する。
+// WMS の応答は非同期のため、到着時に保持中の records へ追記して再描画する
+let lastClickAttrRecords = [];
+let wmsClickSeq = 0;
+function renderClickAttr(el, records, opts) {
+  if (el === attrContentEl()) lastClickAttrRecords = records || [];
+  renderAttrContent(el, records, opts);
+}
+function fireWmsFeatureInfo(latlng) {
+  if (!latlng || !gmap) return;
+  const wmsItems = layerEntries.filter(en =>
+    en.item?.type === "wms" && en.item.visible !== false).map(en => en.item);
+  if (!wmsItems.length) return;
+  const seq = ++wmsClickSeq;
+  const b = gmap.getBounds();
+  const degWin = wmsDegWindow(b.getEast() - b.getWest(), gmap.getSize()?.x || 1);
+  void queryWmsFeatureInfos(wmsItems, latlng.lng, latlng.lat, degWin).then(wmsRecs => {
+    if (seq !== wmsClickSeq || !wmsRecs.length) return;
+    renderClickAttr(attrContentEl(), [...lastClickAttrRecords, ...wmsRecs]);
+  });
+}
+
 // iframe 内地物クリック → 属性タブへ表示。`_`-props(中間層の内部スタイル値)は除く
 function showFeatureAttrs(props, title, ev) {
   if (geoTools.isActive()) return; // ツールモード中は頂点拾い優先
@@ -1424,7 +1449,7 @@ function showFeatureAttrs(props, title, ev) {
       updateLocalSelection(hits.map(h => ({
         feature: { ...h.f, geometry: logicalPickGeom(h.f.geometry) || h.f.geometry }, baseCss: null })));
       // マスク領域のみのクリックは空白クリックと同等(地物無し=空表示)
-      renderAttrContent(el, hits.map(h => ({ title: h.title,
+      renderClickAttr(el, hits.map(h => ({ title: h.title,
         entries: attrEntriesFromProps(Object.fromEntries(
           Object.entries(h.f.properties || {}).filter(([k]) => !k.startsWith("_")))) })));
       return;
@@ -1445,7 +1470,7 @@ function showFeatureAttrs(props, title, ev) {
       ...(Number.isFinite(Number(fid)) ? { ids: [Number(fid)] } : {}),
     });
   } catch (_) { /* 逆通知失敗は無視 */ }
-  renderAttrContent(el, [{ title: title || null, entries: attrEntriesFromProps(clean) }]);
+  renderClickAttr(el, [{ title: title || null, entries: attrEntriesFromProps(clean) }]);
 }
 
 // QGIS 側選択 → 地物ハイライト(#62 双方向)。iframe内 Leaflet へ黄色オーバーレイ

@@ -1,0 +1,2 @@
+# WMS GetFeatureInfo 検証用プロジェクト。mock WMS(127.0.0.1:8519)を参照する
+wms: テストWMS | http://127.0.0.1:8519/wms | layers=test | format=image/png | transparent=true
