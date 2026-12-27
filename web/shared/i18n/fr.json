@@ -649,7 +649,7 @@
   "manage.section.datasource": "Sources de données",
   "mcp.hint": "Ajoutez des outils de sources de données externes au chat IA (MCP - Model Context Protocol). Les outils des serveurs connectés sont fusionnés dans les outils du chat pour permettre à l'IA de rechercher des fichiers et consulter des documents. Les outils en lecture seule sont exposés par défaut ; les outils d'écriture uniquement si l'option ci-dessous est activée (une boîte de confirmation apparaît à chaque appel).",
   "mcp.canvasBridge.title": "Partager Canvas via MCP",
-  "mcp.canvasBridge.hint": "Activez cette option uniquement si un client MCP de ce PC doit contrôler le projet actuel. Les actions utilisent les confirmations de sécurité de Canvas. Le partage reste actif uniquement tant que cette page est ouverte.",
+  "mcp.canvasBridge.hint": "Activé par défaut dans l’application locale ; désactivez-le si inutile. Dans la version statique/CDN, activez-le seulement si nécessaire. Les actions utilisent les confirmations de sécurité de Canvas. Le partage reste actif uniquement tant que cette page est ouverte.",
   "mcp.canvasBridge.enable": "Activer l'accès MCP local",
   "mcp.canvasBridge.endpoint": "Point de terminaison MCP",
   "mcp.canvasBridge.copy": "Copier l'URL",

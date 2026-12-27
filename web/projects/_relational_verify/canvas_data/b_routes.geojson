@@ -1,0 +1,57 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            133.7463,
+            34.6725
+          ],
+          [
+            133.742,
+            34.675
+          ],
+          [
+            133.738,
+            34.678
+          ]
+        ]
+      },
+      "properties": {
+        "id": "r1",
+        "site_id": "s1",
+        "name": "駅前巡視路線",
+        "owner": "A班"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            133.733,
+            34.681
+          ],
+          [
+            133.737,
+            34.684
+          ],
+          [
+            133.741,
+            34.687
+          ]
+        ]
+      },
+      "properties": {
+        "id": "r2",
+        "site_id": "s2",
+        "name": "吉備路巡視路線",
+        "owner": "B班"
+      }
+    }
+  ]
+}

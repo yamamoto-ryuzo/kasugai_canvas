@@ -499,6 +499,40 @@ fn mcp_tool_result(id: &Value, result: Value, is_error: bool) -> McpReply {
     }
 }
 
+// `app_<操作>` 規約の公開名。ブラウザ宣言の原名（flyTo 等の camelCase）を
+// `canvas_<snake_case>` に変換する。tools/list ではこの正規名だけを公開し、
+// tools/call は旧名・正規名のどちらでも受け付ける（段階的移行）
+fn mcp_tool_public_name(name: &str) -> String {
+    if name.starts_with("canvas_") {
+        return name.to_string();
+    }
+    let mut out = String::from("canvas_");
+    let mut prev_lower_or_digit = false;
+    for ch in name.chars() {
+        if ch.is_uppercase() {
+            // 連続する大文字（CZML 等）はまとめて小文字化する
+            if prev_lower_or_digit {
+                out.push('_');
+            }
+            out.push(ch.to_ascii_lowercase());
+            prev_lower_or_digit = false;
+        } else {
+            out.push(ch);
+            prev_lower_or_digit = ch.is_lowercase() || ch.is_ascii_digit();
+        }
+    }
+    out
+}
+
+// tools/call の指定名をブラウザ宣言の原名へ解決する。
+// 原名完全一致を優先し、なければ正規名（canvas_<snake>）一致で解決する
+fn resolve_mcp_tool_name<'a>(decls: &'a [ToolDecl], name: &str) -> Option<&'a str> {
+    decls.iter()
+        .find(|d| d.name == name)
+        .or_else(|| decls.iter().find(|d| mcp_tool_public_name(&d.name) == name))
+        .map(|d| d.name.as_str())
+}
+
 async fn call_browser_tool(
     shared: &McpShared,
     project: &str,
@@ -618,7 +652,7 @@ async fn handle_mcp_rpc_inner(
                     id,
                     json!({
                         "tools": decls.iter().map(|d| json!({
-                            "name": d.name,
+                            "name": mcp_tool_public_name(&d.name),
                             "description": d.description,
                             "inputSchema": d.parameters,
                         })).collect::<Vec<_>>()
@@ -652,9 +686,11 @@ async fn handle_mcp_rpc_inner(
                     .map(|m| m.get(project).cloned().unwrap_or_default())
                     .unwrap_or_default(),
             };
-            if !decls.iter().any(|d| d.name == name) {
+            // tools/list は正規名（canvas_<snake>）のみ公開するが、
+            // 呼び出しは旧名（原名）でも正規名でも受け付ける
+            let Some(name) = resolve_mcp_tool_name(&decls, name) else {
                 return mcp_tool_result(id, json!({ "error": format!("unknown tool: {name}") }), true);
-            }
+            };
             if browser_is_active {
                 return match call_browser_tool(shared, project, name, args).await {
                     Ok(result) => {
@@ -806,12 +842,30 @@ mod mcp_tests {
             .expect("MCP tools/list includes an array");
 
         assert_eq!(tools.len(), 1);
-        assert_eq!(tools[0]["name"], "setLayerVisible");
+        // tools/list は app_<操作> 規約の正規名で公開する
+        assert_eq!(tools[0]["name"], "canvas_set_layer_visible");
         assert_eq!(tools[0]["inputSchema"]["type"], "object");
         assert_eq!(
             tools[0]["inputSchema"]["properties"]["visible"]["type"],
             "boolean"
         );
+    }
+
+    #[test]
+    fn mcp_tool_public_names_follow_canvas_snake_case_convention() {
+        assert_eq!(mcp_tool_public_name("flyTo"), "canvas_fly_to");
+        assert_eq!(mcp_tool_public_name("listLayers"), "canvas_list_layers");
+        assert_eq!(
+            mcp_tool_public_name("setLayerVisible"),
+            "canvas_set_layer_visible"
+        );
+        assert_eq!(mcp_tool_public_name("addDataLayer"), "canvas_add_data_layer");
+        // 連続大文字はまとめる
+        assert_eq!(mcp_tool_public_name("loadCZML"), "canvas_load_czml");
+        // snake_case の原名には接頭を付けるだけ
+        assert_eq!(mcp_tool_public_name("run_code"), "canvas_run_code");
+        // すでに canvas_ 接頭の名前はそのまま
+        assert_eq!(mcp_tool_public_name("canvas_open"), "canvas_open");
     }
 
     #[tokio::test]
@@ -842,10 +896,14 @@ mod mcp_tests {
         let state_reply = tool_call(&shared, "project-a", "getCamera", json!({})).await;
         assert_eq!(queued_action(&state_reply), camera);
 
+        // 正規名（canvas_<snake>）でも呼び出せる
+        let aliased_reply = tool_call(&shared, "project-a", "canvas_get_camera", json!({})).await;
+        assert_eq!(queued_action(&aliased_reply), camera);
+
         let action_reply = tool_call(
             &shared,
             "project-a",
-            "setLayerVisible",
+            "canvas_set_layer_visible",
             json!({ "layer": "roads", "visible": false }),
         )
         .await;

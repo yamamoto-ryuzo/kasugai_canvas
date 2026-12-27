@@ -83,14 +83,14 @@ export const pluginStore = {
 };
 
 // kasugaiApi へストレージプラグイン系メソッドと最小ローダーを取り付ける。
-// registerPluginLayer 未対応エンジンでも layer 宣言は無視して init だけ動かす
+// 動的レイヤ API があるエンジンではプラグイン所有レイヤの登録・撤去も行う
 export function installStoragePluginSupport(api) {
   if (!api) return null;
 
   const loaded = new Map();      // id -> blobUrl
   const pluginMeta = new Map();  // id -> registerPlugin(meta) で登録されたメタ
 
-  function storageScopedApi(pluginId, panelDefaults = {}) {
+  function storageScopedApi(pluginId, panelDefaults = {}, projectScope = false) {
     const scoped = Object.create(api);
     scoped.pluginId = pluginId;
     if (api.registerPanel) {
@@ -101,6 +101,13 @@ export function installStoragePluginSupport(api) {
       );
       scoped.unregisterPanel = keyOrId => api.unregisterPanel(keyOrId, pluginId);
       scoped.selectPanel = keyOrId => api.selectPanel(keyOrId, pluginId);
+    }
+    if (api.registerPluginLayer) {
+      // plugin: 行で起動したプラグインのレイヤーはプロジェクトスコープへ強制し、
+      // プロジェクト切替・行削除で本体のレイヤー撤去経路に乗せる。
+      // pluginId 未指定の呼び出しにも所有者を補う（unregister/unload で撤去するため）
+      scoped.registerPluginLayer = (config = {}, pid) =>
+        api.registerPluginLayer(projectScope ? { ...config, scope: "project" } : config, pid || pluginId);
     }
     scoped.registerPlugin = meta => { pluginMeta.set(meta?.id || pluginId, meta); };
     scoped.unregisterPlugin = id => {
@@ -114,11 +121,18 @@ export function installStoragePluginSupport(api) {
     const meta = pluginMeta.get(id);
     if (meta) { try { meta.dispose?.(); } catch (e) { console.error(e); } pluginMeta.delete(id); }
     try { api.removePluginPanels?.(id); } catch (e) { /* ignore */ }
+    if (api.removePluginLayer) {
+      // プラグインが動的に作ったレイヤーも停止時に撤去する
+      // （removePluginLayer は pluginId 指定で1件ずつ処理する）
+      for (let i = 0; i < 20; i++) {
+        if (!(await api.removePluginLayer(id))) break;
+      }
+    }
     const blobUrl = loaded.get(id);
     if (blobUrl) { URL.revokeObjectURL(blobUrl); loaded.delete(id); }
   }
 
-  async function load(record, options) {
+  async function load(record, options, projectScope = false) {
     if (!record?.id) return { ok: false, error: "invalid record" };
     await unload(record.id);
     try {
@@ -132,7 +146,7 @@ export function installStoragePluginSupport(api) {
       if (record.url) manifest.url = record.url;
       if (options) manifest.options = options;
       const scoped = storageScopedApi(record.id,
-        { after: options?.after, before: options?.before });
+        { after: options?.after, before: options?.before }, projectScope);
       if (typeof module.init === "function") {
         await module.init(scoped, manifest);
       } else if (typeof module.default === "function") {
@@ -267,7 +281,7 @@ export function installStoragePluginSupport(api) {
         approvedInline.add(key);
       }
     }
-    return await load({ id: spec.id, name: spec.options?.name || spec.id, code, url: absolute }, spec.options || null);
+    return await load({ id: spec.id, name: spec.options?.name || spec.id, code, url: absolute }, spec.options || null, true);
   }
 
   let inspectorReconcileRunning = false;
@@ -307,7 +321,7 @@ export function installStoragePluginSupport(api) {
             continue;
           }
           const named = want.spec.options?.name ? { ...record, name: want.spec.options.name } : record;
-          result = await load(named, want.spec.options || null);
+          result = await load(named, want.spec.options || null, true);
         }
         if (result?.ok) inspectorLoaded.set(id, want.signature);
       }

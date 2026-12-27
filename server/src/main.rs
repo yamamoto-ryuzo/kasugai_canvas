@@ -5,6 +5,7 @@ use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
+use kasugai_canvas::bridge::{self, common::McpShared};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -104,6 +105,9 @@ struct AppState {
     // ロングポーリング受信してチャットツールとして実行し、結果を
     // POST /api/command/results で返す。外部は GET /api/command/results で回収する
     remote: Arc<RemoteBus>,
+    // Canvas 本体に埋め込む MCP 状態。bridge-hub から独立し、同一オリジンの
+    // browser action/result long-poll と外部 MCP クライアントを接続する
+    mcp: Arc<McpShared>,
 }
 
 // リモートコマンド中継の状態。キューは直近 REMOTE_QUEUE_MAX 件に制限する
@@ -241,6 +245,8 @@ async fn capabilities(State(state): State<AppState>) -> Json<Value> {
         features.push("cloudRclone");
         features.push("remoteCommand");
         features.push("localFileRead");
+        features.push("projectWrite");
+        features.push("canvasMcp");
     }
     // ブリッジハブはアプリ内蔵を廃止し、常駐の bridge-hub.exe（127.0.0.1:8511）
     // に一本化したため capabilities では通知しない。フロントは /health 疎通で
@@ -4092,6 +4098,7 @@ mod localize_tests {
                     notify_commands: Notify::new(),
                     notify_results: Notify::new(),
                 }),
+                mcp: Arc::new(McpShared::default()),
             };
             Self { root, state }
         }
@@ -6312,6 +6319,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             notify_commands: Notify::new(),
             notify_results: Notify::new(),
         }),
+        mcp: Arc::new(McpShared::default()),
     };
 
     // 引数指定の .kasc を外部プロジェクトとして登録し、そのプロジェクトで開く
@@ -6423,7 +6431,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 静的配信は Cache-Control を出さないとブラウザがヒューリスティックに長期キャッシュし、
     // ?t= バスターで更新されるエントリ(app.js 等)と入れ子 import(../shared/*.js)の版がズレて
     // 起動不能になる。no-cache で毎回再検証させる(未変更なら 304 で転送量は増えない)
-    let app = app
+    let mut app = app
         .route("/projects/{*path}", get(serve_project_files))
         // vendor/* の CDN 中継はブラウザ側 vendor-proxy-sw.js(SW)に一本化。
         // 非 SW 環境は gsimaps/navara 各ガードがホスト版へ転送する
@@ -6433,6 +6441,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .layer(axum::middleware::from_fn(no_cache_middleware))
         .layer(axum::middleware::from_fn(local_api_cors))
         .with_state(state.clone());
+    if is_local {
+        app = app.merge(bridge::mcp_router(state.mcp.clone()));
+    }
 
     // 自動更新の残骸(旧 exe/web の .update-old 退避)を掃除する。
     // --finish-update 側の掃除が失敗した場合の保険も兼ねる

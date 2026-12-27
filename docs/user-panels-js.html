@@ -21,7 +21,7 @@
           プラグインは <code>api.registerPanel(spec)</code> でパネルタブへ独自のユーザーパネルを追加できます。
           機構は <code>web/shared/plugin-panels.js</code>（エンジン非依存）が担い、
           Cesium（<code>.panel-tab</code>/<code>section.plugin-panel</code> 規約）と
-          2D プレイヤー各エンジン — maplibre / openlayers / leaflet / navara
+          2D プレイヤー各エンジン — maplibre / openlayers / leaflet / gsimaps / navara
           （<code>.tab[data-tab]</code>/<code>.tab-pane</code> 規約）の両方で同じ API 面を提供します。
         </p>
         <ul>
@@ -69,15 +69,36 @@ api.registerPanel({
         </p>
         <ul>
           <li><code>bindLayerView</code> は <code>layers-changed</code> を購読して自動再描画し、<code>{ unbind }</code> を返します（パネル撤去時に解除）</li>
-          <li>完全に独自の表示は <code>api.listLayers()</code>・<code>api.setLayerVisible()</code>・<code>api.focusLayer()</code>・<code>api.setLayerLegendVisible()</code> と <code>api.on("layers-changed", cb)</code> を直接使って構築します</li>
+          <li>完全に独自の表示は <code>api.listLayers()</code>・<code>api.setLayerVisible()</code>・<code>api.setLayersVisible()</code>・<code>api.focusLayer()</code>・<code>api.setLayerLegendVisible()</code> と <code>api.on("layers-changed", cb)</code> を直接使って構築します</li>
           <li><code>listLayers()</code> の各エントリは <code>options</code>（.kasc 行の <code>key=value</code> をそのまま保持するマップ）を持ちます。<code>site=</code> などの独自キーをレイヤ行へ付けてプラグイン側で集約・制御する用途に使えます</li>
+          <li><code>api.setLayersVisible(changes)</code> — 複数レイヤの表示状態を1回のバッチで変更します。統合レイヤ・テーマ操作・一括 ON/OFF では個別 <code>setLayerVisible</code> の繰り返しより描画更新回数を抑えられるため、こちらを使います。入力は <code>[{name, visible}, ...]</code> または <code>{name: visible}</code> 形式です</li>
           <li><code>api.setLayerOrder(keys)</code> — 表示順の制御。<code>keys</code>（id または title・先頭=最前面）に挙げたレイヤ同士の相対順を keys 順に並べ替えます。未指定のレイヤは現在の位置を維持する（＝指定レイヤが占めていたスロットを指定順で埋める）ため、レイヤ群だけをまとめて並べ替えられます。全エンジン対応（実描画反映はエンジン別に map.moveLayer / zIndex＋再挿入 / bringToFront / 再マウントで実現）</li>
-          <li>参考実装: <code>PLUGIN/sample-layer-panel/plugin.js</code>（レイヤを型別にまとめた別タブ表示）、<code>PLUGIN/custom-layer/plugin.js</code>（<a href="user-panels-webview.html">4-1 WEBVIEW連携</a> の実体）</li>
+          <li>参考実装: <code>PLUGIN/sample-layer-panel/plugin.js</code>（レイヤを型別にまとめた別タブ表示）、<code>web/projects/default/canvas_data/plugins/unified-layers.js</code>（全レイヤを1つの仮想統合レイヤとして表示し、バッチ表示切替・種別集計を行うプロジェクト同梱プラグイン）、<code>web/projects/default/canvas_data/plugins/relational-mixed-layers.js</code>（A/B/C レイヤをリレーションし、ポイントとラインを1つの混合ジオメトリ論理レイヤとして表示するデータ可視化プラグイン）、<code>PLUGIN/custom-layer/plugin.js</code>（<a href="user-panels-webview.html">4-1 WEBVIEW連携</a> の実体）</li>
         </ul>
       </section>
 
       <section>
-        <h2>4. プラグインの起動 — <code>plugin:</code> 行</h2>
+        <h2>4. データ可視化レイヤ — リレーション合成と混合ジオメトリ</h2>
+        <p>データの意味に合わせた表現は、プラグインが入力レイヤの GeoJSON を読み、関係付け・集計・フィルタを行った FeatureCollection を生成して表示するのが基本形です。ポイント・ライン・ポリゴンは1つの FeatureCollection に混在できるため、「1つの論理対象」として1レイヤへまとめられます。地物ごとの <code>marker-color</code>・<code>stroke</code>・<code>stroke-width</code> など simplestyle properties は各エンジンの描画経路で使えます。</p>
+        <pre class="text"><code>const item = await api.registerPluginLayer({
+  title: "リレーション統合レイヤ",
+  format: "geojson",
+  data: featureCollection,
+  visible: true,
+}, manifest.id);
+await api.setPluginLayerData(item.id, nextFeatureCollection);
+await api.removePluginLayer(item.id);</code></pre>
+        <ul>
+          <li><code>registerPluginLayer</code> / <code>setPluginLayerData</code> / <code>removePluginLayer</code> は全エンジンで GeoJSON 形式の動的レイヤを扱えます。プレイヤー系では内部で同じエントリ位置へ描画を差し替えます。<code>format:"entities"</code> は Cesium 固有なので、クロスエンジンの可視化プラグインでは <code>format:"geojson"</code> を使ってください</li>
+          <li><code>getLayerGeoJson(name)</code> は読み込み済みソースの同期参照、<code>await loadLayerGeoJson(name)</code> は非表示・未描画レイヤでも必要に応じてデータをロードする async 参照です。ソースレイヤを非表示にするリレーション可視化では <code>loadLayerGeoJson</code> を使います</li>
+          <li><code>addDataLayer</code> / <code>removeDataLayer</code> も混合 GeoJSON を表示できますが、AI の一時データ向けです。プラグインが継続管理する論理レイヤは ID と所有プラグインを持つ <code>registerPluginLayer</code> を使います</li>
+          <li><code>plugin:</code> 行から起動したプラグインでは project scope が強制され、行削除・プロジェクト切替・プラグイン停止でパネルと動的レイヤが撤去されます。プラグイン側は <code>api.registerPlugin({ dispose })</code> でイベント購読・タイマー・生成レイヤを解放してください</li>
+          <li>参考実装 <code>relational-mixed-layers.js</code> は、A（拠点）1—n B（路線）1—n C（観測値）をキーで結合し、役割別色分け・未接続データ警告・拠点ごとの絞り込み・混合ジオメトリ論理レイヤを行います。<code>plugin: relation-mixed | url=canvas_data/plugins/relational-mixed-layers.js | siteLayer=A拠点 | routeLayer=B路線 | observationLayer=C観測値</code> のように宣言します</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>5. プラグインの起動 — <code>plugin:</code> 行</h2>
         <pre class="text"><code>plugin: プラグインID | name=表示名 | url=JSファイル | after=タブキー | before=タブキー | key=value | off
 plugin: my-panel | name=レイヤ2 | url=canvas_data/my-panel.js | after=info-panel</code></pre>
         <ul>
@@ -87,12 +108,12 @@ plugin: my-panel | name=レイヤ2 | url=canvas_data/my-panel.js | after=info-pa
           <li><code>url=&lt;JSファイル&gt;</code> はプラグインコードの設置場所を .kasc 内で直接指定する記法です。<code>canvas_data/my-panel.js</code> のような相対パスは .kasc のあるフォルダ基準で解決されるため、<code>.kasc</code>＋<code>canvas_data/</code>＋プラグインJS をまとめて配布すれば、CDN 配信でもユーザー側でプラグインを設置できます（IndexedDB への取込・ローカルサーバーへの公開は不要）。<code>manifest.url</code> に解決後の絶対 URL が渡されます</li>
           <li><code>url=</code> で同一オリジン（配備物に同梱したJS）は無確認で読み込みますが、クロスオリジン（<code>?kasc=</code> で共有された .kasc が指す外部ホストのJS 等）は任意コード実行防止のため、コード全文を表示する確認ダイアログを出します。承認は同一コードに限りそのセッション内で記憶されます</li>
           <li>起動したプラグインのレイヤーはプロジェクトスコープになり、プロジェクト切替・行削除・<code>| off</code> でレイヤー除去＋停止（<code>dispose</code>）されます</li>
-          <li><code>plugin:</code> 行は全エンジンで読めます。Cesium は <code>plugin-loader.js</code>、maplibre / openlayers / leaflet / navara は <code>web/shared/plugin-storage.js</code> の <code>setInspectorPlugins</code> が差分ロード/停止を担います。プレイヤー系は同梱カタログ（<code>plugins.json</code>）を持たないため、ID 指定は IndexedDB のストレージプラグインを解決します（<code>url=</code> は全エンジンで同一の動作）</li>
+          <li><code>plugin:</code> 行は全エンジンで読めます。Cesium は <code>plugin-loader.js</code>、maplibre / openlayers / leaflet / gsimaps / navara は <code>web/shared/plugin-storage.js</code> の <code>setInspectorPlugins</code> が差分ロード/停止を担います。プレイヤー系は同梱カタログ（<code>plugins.json</code>）を持たないため、ID 指定は IndexedDB のストレージプラグインを解決します（<code>url=</code> は全エンジンで同一の動作）</li>
         </ul>
       </section>
 
       <section>
-        <h2>5. プラグインの設置方法 — <code>url=</code>（.kasc 埋め込み）を標準とする</h2>
+        <h2>6. プラグインの設置方法 — <code>url=</code>（.kasc 埋め込み）を標準とする</h2>
         <p>ユーザー側へのプラグイン設置・配布は <code>plugin: id | url=&lt;JS&gt;</code> の .kasc 埋め込みを標準経路とします。プラグインJS を <code>canvas_data/</code> などプロジェクトと同じ場所に置き、.kasc に1行書くだけで、CDN 配信・ローカルサーバー・全エンジンで同一に動作します。</p>
         <figure class="mermaid-fig"><figcaption>プラグイン設置経路の全体像</figcaption>
 <pre class="mermaid" aria-label="プラグイン設置経路の全体像">
@@ -131,7 +152,7 @@ flowchart TB
       </section>
 
       <section class="card">
-        <h2>6. 関連リンク</h2>
+        <h2>7. 関連リンク</h2>
         <ul>
           <li><a href="user-panels.html">← ユーザーパネル概要</a></li>
           <li><a href="user-panels-webview.html">4-1 WEBVIEW連携 — QGIS からカスタムレイヤ＋フィルタを出力</a></li>

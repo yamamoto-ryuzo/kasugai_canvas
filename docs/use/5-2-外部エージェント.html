@@ -151,25 +151,38 @@ style SVC fill:#e6f4ea
 </div>        
 </div>        
 <p>
-<small>逆方向の「外部 → ブラウザを操る」は、外部MCPクライアントから bridge-hub のMCPへ接続する方法と、ローカルプロセスからアプリ本体（
-<code>127.0.0.1:8510
-</code>）の 
-<code>/api/command
-</code> を使う方法があります。MCP の設定手順は次節を参照してください。
+<small>逆方向の「外部 → Canvas を操る」は、ローカルアプリ本体の直接 MCP または <code>/api/command</code> を使います。静的/CDN 版は bridge-hub の MCP を使います。MCP の設定手順は次節を参照してください。
 </small>
 </p>        
 <div class="url-box">
 <h3>外部 MCP クライアントから Canvas を直接操作
 </h3>
-<p>Canvas 内のチャットを経由せず、Claude Desktop など同じ PC 上の MCP クライアントから現在の地図を操作する場合は、管理（⚙）→ AI → データソースで「ローカル MCP 接続を有効にする」を ON にします。表示された URL を MCP クライアントへ登録してください:
+<p>Canvas 内のチャットを経由せず、同じ PC 上の MCP クライアントから現在の地図を操作できます。ローカルアプリ版では「ローカル MCP 接続を有効にする」が既定で ON になり、Canvas 本体の同一オリジン MCP を使います。静的/CDN 版では必要なときだけ管理（⚙）→ AI → データソースで ON にし、bridge-hub を使います。表示された URL を MCP クライアントへ登録してください:
 </p>
 <pre>
-<code>http://127.0.0.1:8511/mcp/&lt;project-id&gt;
+<code>http://127.0.0.1:8510/mcp/&lt;project-id&gt;
 </code>
 </pre>
-<p>これはアプリ版（:8510）と CDN/WebGIS の両方で使える同じローカル bridge-hub の MCP エンドポイントです。ブラウザがツール定義をハブへ登録し、MCP の tools/call を受けるとブラウザが <code>executeChatTool</code> で実行して結果を MCP クライアントへ返します。アプリの高権限機能は実行環境の capabilities で除外され、破壊的操作には Canvas の確認ダイアログが残ります。
+<p>ローカルアプリ版では MCP server と browser action/result の往復を Canvas 本体（:8510）が処理し、bridge-hub（:8511）やブラウザの Local Network Access 許可に依存しません。静的/CDN 版ではサーバーが無いため <code>http://127.0.0.1:8511/mcp/&lt;project-id&gt;</code> を使い、bridge-hub とブラウザの Local Network Access 許可が必要です。どちらもブラウザがツール定義を登録し、MCP の <code>tools/call</code> を <code>executeChatTool</code> で実行して結果を返します。URL の project 部分は共有開始時のセッション識別子なので、<code>switchProject</code> で現在プロジェクトが変わっても同じ MCP endpoint を使い続けられます。高権限機能は実行環境の capabilities で絞り、破壊的操作には Canvas の確認ダイアログが残ります。ローカルアプリ版ではページを開くと既定で共有を開始し、不要なときは同じチェックボックスでそのページセッションだけ OFF にできます。
 </p>
-<p><strong>共有は明示的な ON が必要で、ブラウザページを開いている間だけ有効</strong>です。OFF にすると登録を解除します。CDN 版では Chrome のローカルネットワークアクセス許可と、同じ PC への bridge-hub インストールが必要です。ハブは <code>127.0.0.1</code> のみで待ち受けるため、この URL をインターネットへ公開しないでください。
+<h4>外部 AI で GIS を構築・拡張する</h4>
+<p>外部 AI は自身の Web 検索・ブラウザー機能で他 WebGIS の公開機能や仕様を調査し、利用規約・ライセンスを確認したうえで、Canvas MCP を実行・検証の窓口として使えます。データ取得は Canvas の <code>fetchData</code>（CORS 許可サイト・約400KBまで）や <code>addLayer</code>、実行中の QGIS Live 接続に公開されたデータ取得ツールを利用し、<code>addDataLayer</code>・<code>applyInspector</code> などでレイヤーや .kasc の GIS 構成を作成します。QGIS geo_webview の <code>kasugaiExport</code> 出力は <code>registerProject</code> でローカルプロジェクトとして登録し、<code>switchProject</code> で切り替えられます。<code>applyInspector</code> と <code>switchProject</code> は現在の設定全体を置き換えるため、対象プロジェクトを確認してから使ってください。
+</p>
+<p>QGIS のツールは、QGIS で <code>geo_driver</code> または <code>geo_webview</code> の Live セッションが起動し、Canvas が QGIS Live MCP に接続できた場合だけ外部 MCP のツール一覧へ追加されます。接続・切断や書き込み許可の変更はブラウザ側の宣言へ即時反映されます。未接続時は QGIS ツールは表示されず、QGIS 経由の取得・編集は実行できません。QGIS の書き込み・任意コード実行ツールに加え、注釈のない <code>qgis_bridge_call</code>・<code>qgis_instruction</code>・外部エージェント起動/停止ツールも書き込み系として扱われ、設定で公開を許可した場合に限り使えます。カタログ検索からデータを QGIS へ読み込む操作や <code>kasugaiExport</code> もこの許可が必要です。
+</p>
+<p>プラグイン案は <code>savePlugin</code> でブラウザー内へ保存・有効化し、<code>listPlugins</code>/<code>getPluginCode</code> で確認・修正できます。プラグインコードは Canvas の API にアクセスできるため、保存前にコード確認ダイアログが表示されます。全利用者向けの <code>publishPlugin</code> は配布用 <code>PLUGIN/</code> を変更し、ツールから取り消せないため、内容を確認したうえで人が最終承認してください。外部 AI の WebGIS 調査そのものは AI 側の機能であり、Canvas MCP は Canvas/QGIS の操作・検証を担当します。
+</p>
+<p><strong>共有はブラウザページを開いている間だけ有効</strong>です。ローカルアプリ版では既定 ON、静的/CDN 版では明示 ON が必要です。OFF にすると登録を解除します。ローカル MCP は <code>127.0.0.1</code> のみで待ち受けるため、この URL をインターネットへ公開しないでください。
+</p>
+</div>
+<div class="url-box">
+<h3>ローカルコマンド API（MCP クライアント以外）
+</h3>
+<p>ローカルプロセスからエンジン中立の command queue を使う場合は、アプリ本体（
+<code>127.0.0.1:8510
+</code>）の
+<code>/api/command
+</code> を使います。こちらは MCP ではなく REST command API です。
 </p>
 </div>
 <div class="url-box">          
@@ -189,7 +202,7 @@ style SVC fill:#e6f4ea
 <pre class="mermaid" aria-label="ブリッジ経由の通信シーケンス図">sequenceDiagram
 autonumber
 participant C as AI チャット（ブラウザ）
-participant T as executeChatTool（地図操作・81ツール宣言）
+participant T as executeChatTool（地図操作・98ツール宣言）
 participant H as bridge-hub :8511または /agent 互換
 participant CLI as プロバイダ CLI + AI
 C->>H: GET /health（ハブ検出 → 専用プロバイダ選択肢を表示）
@@ -640,7 +653,7 @@ Unblock-File "$env:TEMP\bridge-hub-setup.exe"
 </a>
 </li>          
 <li>
-<a href="5-3-AIツール.html">AI ツール仕様（全81ツールの定義）
+<a href="5-3-AIツール.html">AI ツール仕様（全98ツールの定義）
 </a>
 </li>          
 <li>

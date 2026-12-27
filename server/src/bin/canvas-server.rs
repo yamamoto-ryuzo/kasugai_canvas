@@ -387,6 +387,17 @@ fn open_webview_window(port: u16, title: &str) {
     let webview = WebViewBuilder::new_with_web_context(&mut web_context)
         .with_url(&url)
         .with_initialization_script(NAV_INJECT_JS)
+        // ホスト版 CDN エンジン(公開 https)から 127.0.0.1 のこのサーバーへの
+        // fetch は Chrome の Local Network Access 権限が必要。
+        // WebView2 は PermissionRequested をハンドルしないとサイレント拒否
+        // されるため明示的に許可する。現行 SDK の COREWEBVIEW2_PERMISSION_KIND
+        // に LOCAL_NETWORK_ACCESS が無く wry は PermissionKind::Other へ
+        // 流すので Other を許可対象にする(canvas-server はローカルデータを
+        // エンジンへ配信する専用サーバーであり、この経路自体が用途)。
+        .with_permission_handler(|kind| match kind {
+            wry::PermissionKind::Other => wry::PermissionResponse::Allow,
+            _ => wry::PermissionResponse::Default,
+        })
         // target="_blank" (ホスト版CDNリンク等) はフレームレスの WebView2 内に
         // 新ウィンドウを作らず、既定ブラウザへ引き渡す。ハンドラ未設定だと
         // クリックが無反応になる。

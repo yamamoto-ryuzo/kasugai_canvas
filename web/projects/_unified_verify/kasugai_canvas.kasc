@@ -1,0 +1,6 @@
+geojson: Base//A | canvas_data/multiline.geojson
+geojson: Base//B | canvas_data/catline.geojson
+geojson: Arrow | canvas_data/qmltest_ArrowLine.geojson
+geojson: Marker | canvas_data/qmltest_MarkerLine.geojson
+geojson: Multi | canvas_data/multiline.geojson | off
+plugin: unified-layers | name=統合レイヤ | url=/projects/default/canvas_data/plugins/unified-layers.js | after=layers

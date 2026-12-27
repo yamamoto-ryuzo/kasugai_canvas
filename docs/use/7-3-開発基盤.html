@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>7-3 開発・公開基盤 — KASUGAI Canvas ドキュメント</title>
+  <link rel="stylesheet" href="../style.css">
+  <script src="../nav.js" defer></script>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>KASUGAI Canvas <span class="version-badge">v7.4.6</span></h1>
+      <p>7-3 開発・公開基盤（V12 計画） — 完全 AI 対応とプラグイン優先開発</p>
+    </header>
+    <main>
+      <p><a href="../tech/2-1-バージョン履歴.html">← バージョン履歴へ戻る</a></p>
+
+      <h2 id="v12">V12 のテーマ</h2>
+      <p><strong>Canvas を WebGIS の公開基盤かつ開発環境基盤にする</strong>のが V12 のテーマです。中心は2つで、<strong>完全 AI 対応</strong>（外部 AI がデータ取得・Inspector 設定・GIS 構築・検証まで行えること）と、<strong>開発方針のプラグイン化</strong>（Canvas 本体開発とユーザー独自開発を分離し、利用者の多いものだけを本体標準機能へ取り込むこと）です。特にプラグインの中心用途は、データ構造や業務意味に合わせた<strong>カスタムデータ可視化 UI</strong>です。</p>
+      <p><strong>本ページは計画を含むロードマップです。</strong>プラグイン機構・<code>plugin: url=</code> 配布・IndexedDB 草稿・<code>.kasp</code> 出力・ローカル MCP などの土台は実装済みですが、パッケージ管理・権限モデル・公開前検証・標準機能への昇格手順は未整備です。</p>
+
+      <h3>🧱 本体とユーザー開発の分離方針</h3>
+      <table>
+        <thead><tr><th>層</th><th>置くもの</th><th>変更主体</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Canvas コア</strong></td><td><code>window.kasugaiApi</code>、<code>web/shared/</code>、エンジンアダプタ、.kasc ローダー、MCP/REST、セキュリティ境界、全エンジン共通の基礎描画</td><td>Canvas 本体開発。後方互換と全エンジン検証が必須</td></tr>
+          <tr><td><strong>プロジェクト同梱プラグイン</strong></td><td><code>.kasc + canvas_data/</code> に置く業務・プロジェクト固有 UI。<code>plugin: id | url=canvas_data/xxx.js</code> で配布</td><td>プロジェクト作者。本体更新なしで配布できる標準形</td></tr>
+          <tr><td><strong>ユーザープラグイン草稿</strong></td><td>AI 生成コードや取り込んだ <code>.kasp</code>。IndexedDB に保存し、コード確認のうえ有効化</td><td>利用者・外部 AI。実験場として使う</td></tr>
+          <tr><td><strong>公開プラグイン</strong></td><td>レビュー後にローカル版の <code>PLUGIN/</code> へ登録するもの。またはプロジェクト同梱 JS として配布するもの</td><td>人間のレビュー後に昇格</td></tr>
+        </tbody>
+      </table>
+      <p>原則として、ユーザー独自機能は本体フォークや <code>web/shared/</code> 改造ではなくプラグインで作ります。本体側が提供するのは安定 API、イベント、権限、検証基盤です。</p>
+
+      <h3>🎯 最重点: データ可視化プラグイン</h3>
+      <p>現在の Canvas が弱いのは UI の自由さ、特に<strong>データの意味に合わせた表現の自由さ</strong>です。例えば A・B・C のデータをキーでリレーションし、親子・時系列・1対多の関係を1画面で辿れるようにしたい、ポイントとラインを別々の管理レイヤではなく1つの論理レイヤとして見せたい、といった表現はデータや業務ごとに異なります。本体が全業務の UI を内蔵するのではなく、<strong>プラグインがデータモデル・可視化・操作性を作り込む</strong>のを V12 の中心に据えます。</p>
+      <table>
+        <thead><tr><th>可視化プラグインが担うもの</th><th>例</th></tr></thead>
+        <tbody>
+          <tr><td>リレーション構成</td><td>A:B:C のキー結合、1対多、親子、時系列、履歴、関連資料の束ね。プラグインがデータを読み、業務意味のあるレコードモデルへ正規化する</td></tr>
+          <tr><td>混合ジオメトリの論理レイヤ化</td><td>ポイント・ライン・ポリゴンを1つの FeatureCollection へ合成し、1つの「対象」として表示。<code>registerPluginLayer</code> / <code>setPluginLayerData</code> が全エンジンで混合 GeoJSON の動的レイヤを扱う</td></tr>
+          <tr><td>データ固有の視覚エンコーディング</td><td>状態・重要度・品質・時間・関係方向で色/形/太さ/ラベルを変える。QML/simplestyle に加え、プラグインが properties を生成して制御する</td></tr>
+          <tr><td>自由な UI</td><td>カード、ツリー、マトリクス、タイムライン、凡例、フィルタ、詳細パネル、帳票ビュー。<code>registerPanel</code> 内は通常の DOM/CSS で自由に構築できる</td></tr>
+          <tr><td>関係性を辿る操作</td><td>地物クリック → 関連レコード表示 → 関連ポイント/ラインのハイライト → 詳細ドリルダウン。選択イベント・ハイライト API は本体側の不足機能</td></tr>
+        </tbody>
+      </table>
+      <p>本体コアは業務固有の表現を覚えず、プラグインが安全に作り込めるためのプリミティブを提供します。不足している重要部品は、<strong>選択/ホバーイベント、クロスハイライト、カスタムレンダラー登録、エンジンネイティブへの逃がし口、再利用可能な可視化コンポーネント</strong>です。動的な GeoJSON 論理レイヤ登録・差替と、非表示ソースを読む async データ参照は本体 API へ追加済みです。</p>
+
+      <h3>✅ すでにある土台</h3>
+      <ul>
+        <li><strong>プロジェクト配布</strong>: <code>.kasc + canvas_data/</code> にデータ・QML・プラグイン JS をまとめて置き、CDN/ローカルのどちらでも再生できます</li>
+        <li><strong>プラグイン宣言</strong>: <code>plugin: id | name=表示名 | url=canvas_data/xxx.js | after=layers</code> でプロジェクトごとに有効化できます。クロスオリジン JS はコード確認ダイアログを挟みます</li>
+        <li><strong>パネル/データ API</strong>: <code>registerPanel</code>・<code>bindLayerView</code>・<code>listLayers</code>・<code>setLayerOrder</code>・<code>setLayersVisible</code> に加え、<code>registerPluginLayer</code>・<code>setPluginLayerData</code>・<code>removePluginLayer</code>・<code>loadLayerGeoJson</code> を全エンジン共通で提供します</li>
+        <li><strong>AI 開発ルート</strong>: AI 生成 → IndexedDB 草稿 → <code>.kasp</code> 出力 → レビュー → <code>PLUGIN/</code> またはプロジェクト同梱配布の昇格ルートがあります</li>
+        <li><strong>外部 AI 入口</strong>: ローカルアプリは <code>http://127.0.0.1:8510/mcp/&lt;project&gt;</code>、ブラウザ WebGIS は bridge-hub <code>:8511</code> 経由で MCP 接続できます。実行は常にブラウザ側です</li>
+        <li><strong>参考実装</strong>: <code>web/projects/default/canvas_data/plugins/unified-layers.js</code> は全レイヤを1つの仮想統合レイヤとして表示し、<code>relational-mixed-layers.js</code> は A/B/C リレーションと混合ジオメトリ論理レイヤを表示します。どちらも全エンジンで検証しています</li>
+      </ul>
+
+      <h3>🧩 標準プラグイン例: 統合レイヤ</h3>
+      <pre class="text"><code>plugin: unified-layers | name=統合レイヤ | url=canvas_data/plugins/unified-layers.js | after=layers</code></pre>
+      <p>統合レイヤプラグインは、標準レイヤタブを置き換えずに「統合レイヤ」タブを追加し、全レイヤを1つの仮想親レイヤ配下へ表示します。親チェックで一括 ON/OFF、子チェックで個別切替、全表示/全非表示ボタン、種別件数集計、排他グループ（1つだけ表示）の反映を行います。仮想レイヤは地図上に新しい実レイヤを追加せず、既存レイヤの表示状態を束ねるだけです。</p>
+      <p>この実装で必要になった本体側の最小拡張は、<code>api.setLayersVisible(changes)</code> のバッチ操作と GSI Maps でのプラグイン API 公開でした。個別 <code>setLayerVisible</code> を多数回呼ぶ方式でも機能は実現できますが、描画更新が多数回走るため、プラグイン基盤としてバッチ API を本体へ追加しています。</p>
+
+      <h3>🔗 標準プラグイン例: リレーション可視化</h3>
+      <pre class="text"><code>plugin: relation-mixed | url=canvas_data/plugins/relational-mixed-layers.js | siteLayer=A拠点 | routeLayer=B路線 | observationLayer=C観測値 | outputTitle=リレーション統合レイヤ | hideSources=true</code></pre>
+      <p>リレーション可視化プラグインは、A（拠点）・B（路線）・C（観測値）をキーで結合し、ポイントとラインを1つの混合ジオメトリ論理レイヤとして生成します。役割別の simplestyle 色分け、未接続レコードの警告色、拠点ごとの件数一覧と絞り込み、統合解除/再合成を独自パネルへ実装しています。ソースレイヤは非表示のままでも <code>loadLayerGeoJson</code> でデータを読めるため、元データ管理レイヤと可視化レイヤを分離できます。</p>
+      <p>この実装で必要になった本体側の拡張は、全エンジン共通の <code>registerPluginLayer</code> / <code>setPluginLayerData</code> / <code>removePluginLayer</code>（GeoJSON 動的レイヤ）と <code>loadLayerGeoJson</code>（非表示・未描画ソースの async 読込）です。検証プロジェクト <code>web/projects/_relational_verify</code> と E2E <code>tools/hub-test/relational-layers.mjs</code> では、ソースを最初から <code>| off</code> にした状態でも全エンジンで合成できることを確認します。</p>
+
+      <h2>不足機能の整理（V12 ロードマップ）</h2>
+      <table>
+        <colgroup><col style="width:20%" /><col style="width:46%" /><col style="width:14%" /><col style="width:20%" /></colgroup>
+        <thead><tr><th>領域</th><th>必要な機能</th><th>現状</th><th>優先度</th></tr></thead>
+        <tbody>
+          <tr><td>データ可視化プリミティブ</td><td>リレーション合成、混合ジオメトリ論理レイヤ、動的データ更新は参考実装済み。選択/ホバーイベント、クロスハイライト、カスタムレンダラー、エンジン逃がし口をプラグイン向け API として整備する</td><td>一部実装</td><td>最優先</td></tr>
+          <tr><td>プラグイン manifest</td><td><code>apiVersion</code>・対応エンジン・最低 Canvas バージョン・依存関係・要求権限・作者/ライセンス・ハッシュまたは署名を <code>.kasp</code>/<code>manifest.json</code> で明示する</td><td>未整備</td><td>最優先</td></tr>
+          <tr><td>権限モデル</td><td>外部 fetch、ファイル保存、プラグイン公開、QGIS 書き込み、MCP 接続、ローカルストレージ等を個別権限として表示し、プロジェクト単位で許可/拒否する</td><td>確認ダイアログ中心</td><td>最優先</td></tr>
+          <tr><td>AI 公開面の完全化</td><td>既存 API だが AI ツール化されていない <code>setLayerOrder</code>、theme/view/portal/dashboard 操作などを宣言へ揃える。MCP ツール schema と API バージョンを安定化する</td><td>一部未公開</td><td>最優先</td></tr>
+          <tr><td>プラグイン開発 UX</td><td>公式テンプレート、型定義、エラー境界、ログビューア、ホットリロード、最小単体テスト、Playwright 検証雛形を用意する</td><td>部分的</td><td>高</td></tr>
+          <tr><td>パッケージ管理</td><td><code>.kasp</code> のインポート時差分レビュー、版更新、ロールバック、依存解決、同一 ID の更新判定を行う</td><td>出力/取込のみ</td><td>高</td></tr>
+          <tr><td>公開前プリフライト</td><td>.kasc 行の URL 実在確認、CORS、認証要否、秘密情報混入、データ容量、ライセンス/出典、プラグイン互換性、描画件数と性能を検査する</td><td>未整備</td><td>高</td></tr>
+          <tr><td>全エンジン検証</td><td>プラグインを Cesium / MapLibre / OpenLayers / Leaflet / GSI Maps / Navara で自動検証するマトリクスを CI 化する</td><td>手順あり・CI 未統合</td><td>高</td></tr>
+          <tr><td>データ取得ワークフロー</td><td>外部 AI が公開データを調査し、QGIS Live / MCP で取得・変換し、Canvas へレイヤ追加する定型手順。進捗・失敗時の再開をジョブ化する</td><td>QGIS→Canvas E2E済</td><td>高</td></tr>
+          <tr><td>WebGIS 機能調査ループ</td><td>他 WebGIS の機能調査結果を仕様マトリクス化し、Canvas への適合性・プラグイン/本体取込の判定・実装検証まで行う AI 運用を定型化する</td><td>未定型</td><td>中</td></tr>
+          <tr><td>配布カタログ</td><td>ユーザー plugins の検索・導入・更新を行うカタログ。まずはプロジェクト内/ローカルカタログ、将来はコミュニティレジストリ</td><td>PLUGIN/ のみ</td><td>中</td></tr>
+          <tr><td>標準機能への昇格</td><td>利用者数・汎用性・全エンジン適合・セキュリティ・性能・保守コストの判定基準と、プラグイン API からコア API への移行/非推奨化手順を決める</td><td>未整備</td><td>中</td></tr>
+          <tr><td>公開環境の運用</td><td>CDN stable/unstable の選択、プロジェクト固定バージョン、キャッシュ更新、利用者向けトラブル診断、共有 URL の再現性確認を整備する</td><td>部分的</td><td>中</td></tr>
+        </tbody>
+      </table>
+
+      <h3>🏛️ 本体標準機能へ取り込む判定基準（案）</h3>
+      <ul>
+        <li>複数プロジェクト・複数利用者で繰り返し必要になっている</li>
+        <li>全エンジンまたは明確な対象エンジン群で安定して動作する</li>
+        <li>セキュリティ・性能・地図描画の中心部分に深く関わり、プラグイン境界では安全に実現できない</li>
+        <li>API が安定し、後方互換を保って保守できる</li>
+        <li>外部サービス固有・単一案件固有・実験的なものは本体へ入れずプラグインに留める</li>
+      </ul>
+
+      <h3>🤖 外部 AI を使った開発運用（目標形）</h3>
+      <ol>
+        <li>AI が他 WebGIS・公開仕様・データ配信元を調査し、機能/データ/制約の比較表を作る</li>
+        <li>QGIS Live または公開データ URL からデータを取得し、必要なら QGIS/変換サイドカーで形式を整える</li>
+        <li>Canvas MCP で <code>fetchData</code> → <code>addDataLayer</code> / <code>addLayer</code> → <code>applyInspector</code> を行い、GIS 構成を作る</li>
+        <li>不足機能をプラグインとして生成し、IndexedDB または <code>canvas_data/</code> で試験する</li>
+        <li>Playwright で表示・操作・全エンジン互換を確認し、失敗時は AI がコードを修正する</li>
+        <li>人間がコードと権限をレビューし、<code>.kasp</code>・プロジェクト同梱・<code>PLUGIN/</code> のいずれかで配布する</li>
+        <li>広く使われるものだけを、判定基準に従って本体標準機能へ昇格する</li>
+      </ol>
+
+      <h3>🧪 検証の入口</h3>
+      <ul>
+        <li>統合レイヤの全エンジン E2E: <code>node tools/hub-test/unified-layers.mjs</code>（<code>web/projects/_unified_verify</code> を使用）</li>
+        <li>リレーション可視化の全エンジン E2E: <code>node tools/hub-test/relational-layers.mjs</code>（<code>web/projects/_relational_verify</code> を使用）</li>
+        <li>QGIS Live → Canvas MCP のデータ取得 E2E: <code>node tools/hub-test/qgis-external-mcp.mjs</code>（開発サーバーと QGIS Live Driver の起動が必要）</li>
+        <li>プラグイン API: <a href="../user-panels-js.html">ユーザーパネル JS作成</a></li>
+        <li>外部 AI / MCP: <a href="5-2-外部エージェント.html">外部エージェント連携</a>・<a href="5-3-AIツール.html">AI ツール仕様</a></li>
+        <li>プロジェクト形式: <a href="6-2-インスペクター.html">.kasc 設定仕様</a></li>
+      </ul>
+    </main>
+  </div>
+</body>
+</html>

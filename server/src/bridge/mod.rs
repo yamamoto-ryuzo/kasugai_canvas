@@ -9,6 +9,7 @@
 // - ブラウザ → エージェント（チャットから AI を使う）… 本ハブ（/agent・/models）
 // - エージェント → ブラウザ（外から地図を操る）… アプリ本体（8510）の /api/command
 //
+// 地図 MCP ルーターは Canvas 本体（8510）と本ハブ（8511）で共有する。
 // ルーティング:
 //   GET  /health              → ハブ自身の状態
 //   GET  /models?provider=<p> → プロバイダの /models
@@ -448,7 +449,7 @@ async fn setup_job(
 // MCP エンドポイント（devin / agy の MCP クライアントから呼ばれる）。
 // /mcp は現在処理中のプロジェクト、/mcp/<project> は明示指定として扱う
 async fn mcp(
-    state: &Arc<BridgeState>,
+    shared: &McpShared,
     project: Option<String>,
     headers: &HeaderMap,
     body: axum::body::Bytes,
@@ -460,11 +461,10 @@ async fn mcp(
         )
             .into_response();
     }
-    state.mcp.hits.fetch_add(1, Ordering::SeqCst);
+    shared.hits.fetch_add(1, Ordering::SeqCst);
     let browser_endpoint = project.is_some();
     let project = project.unwrap_or_else(|| {
-        state
-            .mcp
+        shared
             .current_project
             .lock()
             .map(|p| p.clone())
@@ -501,9 +501,9 @@ async fn mcp(
         }
     }
     let reply = if browser_endpoint {
-        common::handle_browser_mcp_rpc(&state.mcp, &project, &msg).await
+        common::handle_browser_mcp_rpc(shared, &project, &msg).await
     } else {
-        common::handle_mcp_rpc(&state.mcp, &project, &msg).await
+        common::handle_mcp_rpc(shared, &project, &msg).await
     };
     json_response(
         reply.status,
@@ -513,40 +513,89 @@ async fn mcp(
 }
 
 async fn mcp_root(
-    State(state): State<Arc<BridgeState>>,
+    State(shared): State<Arc<McpShared>>,
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> impl IntoResponse {
-    mcp(&state, None, &headers, body).await
+    mcp(&shared, None, &headers, body).await
 }
 
 async fn mcp_project(
-    State(state): State<Arc<BridgeState>>,
+    State(shared): State<Arc<McpShared>>,
     Path(project): Path<String>,
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> impl IntoResponse {
-    mcp(&state, Some(project), &headers, body).await
+    mcp(&shared, Some(project), &headers, body).await
 }
 
 fn trusted_canvas_origin(headers: &HeaderMap) -> bool {
-    headers
+    let origin = headers
         .get(axum::http::header::ORIGIN)
         .and_then(|origin| origin.to_str().ok())
-        .is_some_and(|origin| {
-            matches!(
-                origin,
-                "https://yamamoto-ryuzo.github.io"
-                    | "http://127.0.0.1:8510"
-                    | "http://localhost:8510"
-                    | "http://127.0.0.1:8520"
-                    | "http://localhost:8520"
-            )
-        })
+        .map(str::to_owned)
+        .or_else(|| {
+            // Same-origin GET fetches commonly omit Origin. Browsers send Referer
+            // instead; derive only its scheme+authority and apply the same allowlist.
+            let referer = headers
+                .get(axum::http::header::REFERER)
+                .and_then(|value| value.to_str().ok())?;
+            let authority_start = referer.find("://")? + 3;
+            let authority_end = referer[authority_start..]
+                .find(|ch| matches!(ch, '/' | '?' | '#'))
+                .map(|offset| authority_start + offset)
+                .unwrap_or(referer.len());
+            Some(referer[..authority_end].to_string())
+        });
+    origin.as_deref().is_some_and(|origin| {
+        matches!(
+            origin,
+            "https://yamamoto-ryuzo.github.io"
+                | "http://127.0.0.1:8510"
+                | "http://localhost:8510"
+                | "http://127.0.0.1:8520"
+                | "http://localhost:8520"
+        )
+    })
+}
+
+#[cfg(test)]
+mod canvas_origin_tests {
+    use super::trusted_canvas_origin;
+    use axum::http::{HeaderMap, HeaderValue};
+
+    #[test]
+    fn accepts_canvas_same_origin_referer_when_get_omits_origin() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::REFERER,
+            HeaderValue::from_static("http://127.0.0.1:8520/cesium/?project=default"),
+        );
+        assert!(trusted_canvas_origin(&headers));
+    }
+
+    #[test]
+    fn rejects_untrusted_origin_even_with_trusted_referer() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::ORIGIN,
+            HeaderValue::from_static("https://attacker.example"),
+        );
+        headers.insert(
+            axum::http::header::REFERER,
+            HeaderValue::from_static("http://127.0.0.1:8520/"),
+        );
+        assert!(!trusted_canvas_origin(&headers));
+    }
+
+    #[test]
+    fn rejects_requests_without_origin_or_referer() {
+        assert!(!trusted_canvas_origin(&HeaderMap::new()));
+    }
 }
 
 async fn mcp_browser_register(
-    State(state): State<Arc<BridgeState>>,
+    State(shared): State<Arc<McpShared>>,
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> impl IntoResponse {
@@ -559,7 +608,7 @@ async fn mcp_browser_register(
     let project = body.get("project").and_then(Value::as_str).unwrap_or("");
     let session_id = body.get("sessionId").and_then(Value::as_str);
     let tools = body.get("tools").cloned().unwrap_or(Value::Null);
-    match common::register_mcp_browser(&state.mcp, project, session_id, &tools) {
+    match common::register_mcp_browser(&shared, project, session_id, &tools) {
         Ok(session_id) => (
             StatusCode::OK,
             Json(json!({ "ok": true, "sessionId": session_id })),
@@ -572,7 +621,7 @@ async fn mcp_browser_register(
 }
 
 async fn mcp_browser_unregister(
-    State(state): State<Arc<BridgeState>>,
+    State(shared): State<Arc<McpShared>>,
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> impl IntoResponse {
@@ -584,7 +633,7 @@ async fn mcp_browser_unregister(
     }
     let project = body.get("project").and_then(Value::as_str).unwrap_or("");
     let session_id = body.get("sessionId").and_then(Value::as_str).unwrap_or("");
-    let removed = common::unregister_mcp_browser(&state.mcp, project, session_id);
+    let removed = common::unregister_mcp_browser(&shared, project, session_id);
     (
         if removed {
             StatusCode::OK
@@ -596,7 +645,7 @@ async fn mcp_browser_unregister(
 }
 
 async fn mcp_browser_actions(
-    State(state): State<Arc<BridgeState>>,
+    State(shared): State<Arc<McpShared>>,
     headers: HeaderMap,
     Query(query): Query<std::collections::HashMap<String, String>>,
 ) -> impl IntoResponse {
@@ -614,7 +663,7 @@ async fn mcp_browser_actions(
         .unwrap_or(25)
         .clamp(1, 30);
     match common::poll_mcp_browser_actions(
-        &state.mcp,
+        &shared,
         project,
         session_id,
         std::time::Duration::from_secs(wait),
@@ -630,7 +679,7 @@ async fn mcp_browser_actions(
 }
 
 async fn mcp_browser_result(
-    State(state): State<Arc<BridgeState>>,
+    State(shared): State<Arc<McpShared>>,
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> impl IntoResponse {
@@ -647,13 +696,33 @@ async fn mcp_browser_result(
         "ok": body.get("ok").and_then(Value::as_bool).unwrap_or(false),
         "result": body.get("result").cloned().unwrap_or(Value::Null),
     });
-    match common::submit_mcp_browser_result(&state.mcp, project, session_id, action_id, result) {
+    match common::submit_mcp_browser_result(&shared, project, session_id, action_id, result) {
         Ok(()) => (StatusCode::OK, Json(json!({ "ok": true }))),
         Err(error) => (
             StatusCode::NOT_FOUND,
             Json(json!({ "ok": false, "error": error })),
         ),
     }
+}
+
+// Canvas と bridge-hub の両方に載せられる地図 MCP ルーター。
+// MCP 状態だけを受け取るため Canvas 本体へ provider bridge を持ち込まずに再利用できる。
+pub fn mcp_router(shared: Arc<McpShared>) -> Router {
+    let cors = CorsLayer::very_permissive().allow_private_network(true);
+    Router::new()
+        .route("/mcp", post(mcp_root).delete(mcp_root_delete))
+        .route(
+            "/mcp/{project}",
+            post(mcp_project).delete(mcp_project_delete),
+        )
+        .route(
+            "/mcp/browser/register",
+            post(mcp_browser_register).delete(mcp_browser_unregister),
+        )
+        .route("/mcp/browser/actions", get(mcp_browser_actions))
+        .route("/mcp/browser/results", post(mcp_browser_result))
+        .layer(cors)
+        .with_state(shared)
 }
 
 // hub 用の axum ルーターを構築する
@@ -674,7 +743,7 @@ fn router(state: Arc<BridgeState>) -> Router {
         .route("/vector/probe.geojson", get(vector::probe_geojson))
         .route("/vector/query", post(vector::query))
         .layer(CompressionLayer::new());
-    Router::new()
+    let provider_routes = Router::new()
         .route("/", get(status_page))
         .route("/health", get(health))
         .route("/shutdown", post(shutdown_requested))
@@ -682,20 +751,10 @@ fn router(state: Arc<BridgeState>) -> Router {
         .route("/agent", post(agent))
         .route("/setup", get(setup_status).post(setup_run))
         .route("/setup/job/{id}", get(setup_job))
-        .route("/mcp", post(mcp_root).delete(mcp_root_delete))
-        .route(
-            "/mcp/{project}",
-            post(mcp_project).delete(mcp_project_delete),
-        )
-        .route(
-            "/mcp/browser/register",
-            post(mcp_browser_register).delete(mcp_browser_unregister),
-        )
-        .route("/mcp/browser/actions", get(mcp_browser_actions))
-        .route("/mcp/browser/results", post(mcp_browser_result))
         .merge(vector_routes)
         .layer(cors)
-        .with_state(state)
+        .with_state(state.clone());
+    provider_routes.merge(mcp_router(state.mcp.clone()))
 }
 
 async fn mcp_root_delete() -> StatusCode {
@@ -755,13 +814,13 @@ mod mcp_browser_route_tests {
     }
 
     #[tokio::test]
-    async fn local_mcp_endpoint_registers_tools_and_returns_browser_results() {
-        let app = router(Arc::new(BridgeState::new(8511)));
+    async fn embedded_canvas_mcp_router_registers_tools_and_returns_browser_results() {
+        let app = mcp_router(Arc::new(McpShared::default()));
         let (status, registration) = request_json(
             app.clone(),
             "POST",
             "/mcp/browser/register",
-            Some("https://yamamoto-ryuzo.github.io"),
+            Some("http://127.0.0.1:8510"),
             json!({
                 "project": "project-a",
                 "tools": [{
@@ -784,9 +843,10 @@ mod mcp_browser_route_tests {
         )
         .await;
         assert_eq!(status, StatusCode::OK);
+        // tools/list は canvas_<snake_case> 規約の正規名を返す
         assert_eq!(
             listed.pointer("/result/tools/0/name"),
-            Some(&json!("getCamera"))
+            Some(&json!("canvas_get_camera"))
         );
 
         let call_app = app.clone();
@@ -1029,7 +1089,7 @@ mod mcp_browser_route_tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(
             listed.pointer("/result/tools/0/name"),
-            Some(&json!("getCamera"))
+            Some(&json!("canvas_get_camera"))
         );
 
         let (status, removed) = request_json(
@@ -1081,7 +1141,7 @@ mod mcp_browser_route_tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(
             internal.pointer("/result/tools/0/name"),
-            Some(&json!("getCamera"))
+            Some(&json!("canvas_get_camera"))
         );
     }
 }

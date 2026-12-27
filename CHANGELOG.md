@@ -4,6 +4,21 @@
 
 形式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に準拠し、バージョン番号は [Semantic Versioning](https://semver.org/lang/ja/) を使用します。
 
+## [Unreleased]
+
+- **canvas-server.exe のホスト版 CDN 経路が WebView2 で失敗する問題を修正** — Edge 159 系 WebView2 は公開 https サイトから loopback への fetch に Local Network Access 権限を要求し、`PermissionRequested` 未ハンドル時はプロンプト無しでサイレント拒否されるため、CDN エンジンが 127.0.0.1 の .kasc/canvas_data を読めず「データ読み込みに失敗」していた。`with_permission_handler` を追加し `PermissionKind::Other`(現行 SDK に LOCAL_NETWORK_ACCESS 定数が無く Other へ流れる)を明示許可。通常ブラウザでは Chrome の「ローカルネットワークへアクセス」許可プロンプト承認で動作する従来仕様のまま(サーバー側の `Access-Control-Allow-Private-Network` 応答は従来通り)
+- **リレーション可視化プラグインの参考実装を追加** — `projects/default/canvas_data/plugins/relational-mixed-layers.js` が A/B/C レイヤをキーで結合し、ポイントとラインを1つの混合ジオメトリ論理レイヤとして生成。役割別色分け・未接続レコード警告・拠点別件数一覧・拠点フィルタ・統合解除/再合成を独自パネルへ実装。ソースを最初から `| off` にした `_relational_verify` プロジェクトで、全エンジン E2E `tools/hub-test/relational-layers.mjs` により表示・フィルタ・再生成を検証
+- **全エンジン共通の動的プラグインレイヤ API を追加** — `registerPluginLayer` / `setPluginLayerData` / `removePluginLayer` が GeoJSON FeatureCollection の生成・差替・除去を可能にし、プレイヤー系でもプラグイン所有レイヤがレイヤ一覧・表示切替・検索経路へ乗るようにした。`plugin:` 行起動では project scope を強制し、プラグイン停止・行削除でパネルと動的レイヤを撤去する。表示状態はデータ差替後も維持し、id 指定は pluginId より優先して解決する
+- **非表示ソースレイヤのデータ参照 API `loadLayerGeoJson` を追加** — 可視化プラグインが元レイヤを非表示にしても、必要時だけ GeoJSON をロード/再利用してリレーション合成できるようにした（Cesium は `vectorSourceCache`、プレイヤー系は各エンジンの再読込フックを利用。描画の可視状態は変更しない）
+- **統合レイヤ プラグインの参考実装を追加** — `projects/default/canvas_data/plugins/unified-layers.js` が全レイヤを1つの仮想レイヤとして集約表示する「統合レイヤ」タブを追加。子レイヤ個別操作・全表示/全非表示・排他グループ1件化・件数/種別集計に対応し、全エンジンで使えるプロジェクト同梱プラグインの最小例とする。検証用 `_unified_verify` プロジェクトと全エンジン E2E `tools/hub-test/unified-layers.mjs` を追加
+- **プラグイン向けバッチ表示 API `setLayersVisible` を追加** — 複数レイヤの表示切替で毎回一覧再描画・地図更新が走る問題を避け、排他グループ処理を保ったまま一括変更できるようにした（Cesium/player-api 共通）
+- **Cesium の CDN 専用プロジェクト直リンクを修正** — 静的/CDN ページがローカルアプリを検出している環境で、ローカルアプリに無い `?project=` が 404 になる問題を修正。プレイヤーエンジンと同じく配信元側へフォールバックし、そのプロジェクトの相対データ参照も配信元基準で解決する
+- **V12 開発・公開基盤ドキュメントを追加** — Canvas 本体とユーザー開発の分離、完全 AI 対応、カスタム WebGIS 基盤化に必要な不足機能を整理。特にリレーション結合・混合ジオメトリ・自由な可視化 UI を作り込むデータ可視化プラグインを最重点領域として明記
+- **Canvas 本体に直接 MCP 窓口を追加** — ローカルアプリ版は `:8510/mcp/<project>` を公開し、ブラウザ共有の登録・action/result 往復も同一オリジンで処理。Canvas→AI の bridge-hub `:8511` とは独立し、静的/CDN 版は引き続き bridge-hub を利用する。同一オリジンのブラウザー GET で Origin が省略される場合は Referer から信頼済み Canvas Origin を検証する。ローカルアプリ版の共有はページ単位で既定 ON（セッション内で OFF 可能）、静的/CDN 版は明示 ON
+- **外部 MCP のツール一覧を即時更新** — QGIS Live の接続・切断や MCP 書き込み許可の変更でブラウザ側の long-poll を中断し、最新ツール宣言を再登録する。注釈のない MCP ツールのうち `bridge_call`・`instruction`・外部エージェント `run/abort`・任意実行系は書き込み系として保守的に判定し、書き込み許可 OFF では公開しない。MCP エンドポイントの project 部分は共有開始時のセッション識別子として固定し、`switchProject` 後も外部クライアントの接続が切れないようにする
+- **QGIS エクスポート取り込み用 `registerProject` ツールを追加** — ローカル `.kasc+canvas_data/` を外部 MCP から登録し、`switchProject` で切り替え可能にする（ローカルアプリ版のみ）
+- **QGIS Live → Canvas のデータ取得 E2E を追加** — `tools/hub-test/qgis-external-mcp.mjs` が Canvas 本体 MCP 経由で QGIS ツール公開を確認し、geo_custom プロファイル検出・ベクター地物取得・Canvas 一時レイヤー描画/削除までを実機検証する
+
 ## [7.4.6] - 2026-12-25
 
 - **タイトルバーとコンテンツを完全分離** — ユーザー指摘(「画面の一部を占用している」「北マークが切れる」「ドラッグで動かせない」)への対応。body 全体に `transform:translateY` を掛け、position:fixed の要素(コンパス等のエンジン固定 UI)まで含めてページ全体がバーの下に収まる構造に変更。スクロールバーはバーの下から始まり、バーはページ内容を覆わない通常アプリと同じ構造。WebGL canvas の破綻がないことを Cesium/MapLibre で実機確認

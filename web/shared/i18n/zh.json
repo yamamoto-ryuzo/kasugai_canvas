@@ -649,7 +649,7 @@
   "manage.section.datasource": "数据源",
   "mcp.hint": "为 AI 聊天添加外部数据源工具（MCP - Model Context Protocol）。已连接服务器的工具会合并到聊天工具中，供 AI 搜索文件和查阅文档。只读工具默认公开；写入工具仅在启用下方选项后公开（每次调用都会弹出确认对话框）。",
   "mcp.canvasBridge.title": "通过 MCP 共享 Canvas",
-  "mcp.canvasBridge.hint": "仅在此电脑上的 MCP 客户端需要控制当前项目时启用。操作仍使用 Canvas 现有的安全确认。仅在此页面打开期间保持共享。",
+  "mcp.canvasBridge.hint": "本地应用版默认启用；不需要时请关闭。静态/CDN 版请仅在需要时启用。操作仍使用 Canvas 现有的安全确认。仅在此页面打开期间保持共享。",
   "mcp.canvasBridge.enable": "启用本地 MCP 访问",
   "mcp.canvasBridge.endpoint": "MCP 端点",
   "mcp.canvasBridge.copy": "复制 URL",

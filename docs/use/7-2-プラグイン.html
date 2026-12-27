@@ -37,6 +37,7 @@ plugin: my-panel | name=レイヤ2 | url=canvas_data/my-panel.js | after=info-pa
 
       <h3>🗂️ ユーザーパネル（プラグインによるパネル追加）</h3>
       <p>プラグインは <code>api.registerPanel(spec)</code> でパネルタブへ独自のユーザーパネルを追加できます（全エンジン対応）。詳細は <a href="../user-panels.html">カスタマイズ 4. ユーザーパネル</a> を参照してください。</p>
+      <p>参考実装として、既定プロジェクト同梱の <code>canvas_data/plugins/unified-layers.js</code> は全レイヤを1つの仮想統合レイヤとして表示する「統合レイヤ」タブを追加し、<code>canvas_data/plugins/relational-mixed-layers.js</code> は A/B/C レイヤをリレーションしてポイントとラインを1つの混合ジオメトリ論理レイヤとして表示します。どちらもプロジェクト同梱プラグインの全エンジン検証例です。次期テーマの本体/ユーザー開発分離と公開基盤化の方針は <a href="7-3-開発基盤.html">7-3 開発・公開基盤</a> を参照してください。</p>
 
       <h3>💾 ユーザー側へのプラグイン設置</h3>
       <p>ユーザー側への設置・配布は <strong>.kasc 埋め込み（<code>plugin: id | url=&lt;JS&gt;</code>・全エンジン）</strong> を標準経路とします。プラグインJS を <code>canvas_data/</code> 等に置き .kasc へ1行書くだけで、CDN でもローカルでも動作します。詳細は <a href="../user-panels.html">カスタマイズ 4. ユーザーパネル</a> を参照してください。</p>

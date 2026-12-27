@@ -1,0 +1,8 @@
+title: リレーション可視化検証
+base: ベースマップなし | none
+
+geojson: A拠点 | canvas_data/a_sites.geojson | off
+geojson: B路線 | canvas_data/b_routes.geojson | off
+geojson: C観測値 | canvas_data/c_observations.geojson | off
+
+plugin: relation-mixed | url=../default/canvas_data/plugins/relational-mixed-layers.js | siteLayer=A拠点 | routeLayer=B路線 | observationLayer=C観測値 | siteKey=id | routeKey=id | routeSiteKey=site_id | observationRouteKey=route_id | outputTitle=リレーション統合レイヤ | hideSources=true

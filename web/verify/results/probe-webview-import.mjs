@@ -77,6 +77,13 @@ function readKasc(dir) {
           row.fileFeatures = Array.isArray(gj.features) ? gj.features.length : 0;
         } catch { row.fileFeatures = null; }
       }
+      // グループ所属の判定: タイトルが "グループ/レイヤ名" パス形式か、
+      // site= パラメータでグループパスを持つか。group: 行はメタ情報であり
+      // メンバーレイヤが無ければ .layer-group セクションは描画されない
+      // (cesium はグループ無しレイヤでも .layer-group セクションを出す
+      // マークアップのため、types.group のみでは誤判定する — 2026-12-24)
+      row.grouped = title.includes("/") ||
+        fields.slice(1).some(p => /^site=.+/i.test(p));
       layerRows.push(row);
     }
     return { file: path.join(dir, f), text, types, offTitles, layerRows };
@@ -254,8 +261,11 @@ for (const eng of engines) {
         ok(ui.themeOpts === (kasc.types.theme || 0) + 1,
           "theme: が #theme-select へ反映",
           `options=${ui.themeOpts} expect=${(kasc.types.theme || 0) + 1}`);
-      if ((kasc.types.group || 0) > 0)
+      // group: 行はメタ情報で、メンバーレイヤが無ければ .layer-group は
+      // 描画されない。期待値は「グループに属するレイヤ行の有無」で決める
+      if ((kasc.layerRows || []).some(r => r.grouped))
         ok(ui.groups > 0, "group: がレイヤグループへ反映", `groups=${ui.groups}`);
+      else note("グループ所属レイヤなし(グループ描画対象外のプロジェクト)");
       if ((kasc.types.cam || 0) + (kasc.types.bookmark || 0) > 0) {
         if (ui.cams === 0) note("カメラプリセット UI を持たない/未描画エンジン");
         else {
@@ -488,6 +498,11 @@ console.log("== Q qgis-import プラグインボタン ==");
   }
 }
 
-await browser.close();
+// 開いたままのページのネットワーク待ちで close が返らないことがあるため
+// タイムアウト付きにする(結果集計を阻害しない)
+await Promise.race([
+  browser.close().catch(() => {}),
+  new Promise(r => setTimeout(r, 10000)),
+]);
 console.log(`\n==== ${pass}/${total} PASS ====`);
 process.exit(fail ? 1 : 0);

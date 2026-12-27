@@ -649,7 +649,7 @@
   "manage.section.datasource": "Datenquellen",
   "mcp.hint": "Fügen Sie dem AI-Chat Werkzeuge externer Datenquellen hinzu (MCP - Model Context Protocol). Werkzeuge verbundener Server werden in die Chat-Werkzeuge integriert, damit die KI Dateien suchen und Dokumente nutzen kann. Lese-Werkzeuge sind standardmäßig freigegeben; Schreib-Werkzeuge nur bei aktivierter Option unten (bei jedem Aufruf erscheint ein Bestätigungsdialog).",
   "mcp.canvasBridge.title": "Canvas für MCP freigeben",
-  "mcp.canvasBridge.hint": "Aktivieren Sie dies nur, wenn ein MCP-Client auf diesem PC das aktuelle Projekt steuern soll. Aktionen verwenden die vorhandenen Canvas-Bestätigungen. Die Freigabe gilt nur, solange diese Seite geöffnet ist.",
+  "mcp.canvasBridge.hint": "In der lokalen App standardmäßig aktiviert; bei Bedarf deaktivieren. In der statischen/CDN-Version nur bei Bedarf aktivieren. Aktionen verwenden die vorhandenen Canvas-Bestätigungen. Die Freigabe gilt nur, solange diese Seite geöffnet ist.",
   "mcp.canvasBridge.enable": "Lokalen MCP-Zugriff aktivieren",
   "mcp.canvasBridge.endpoint": "MCP-Endpunkt",
   "mcp.canvasBridge.copy": "URL kopieren",

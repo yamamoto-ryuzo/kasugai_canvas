@@ -649,7 +649,7 @@
   "manage.section.datasource": "데이터 소스",
   "mcp.hint": "AI 채팅에 외부 데이터 소스의 도구를 추가합니다(MCP - Model Context Protocol). 연결된 서버의 도구는 채팅 도구에 합성되어 AI가 파일 검색과 문서 참조에 사용합니다. 읽기 도구만 기본 공개되며, 쓰기 도구는 아래 옵션을 켰을 때만 공개됩니다(호출마다 확인 대화상자가 표시됩니다).",
   "mcp.canvasBridge.title": "MCP로 Canvas 공유",
-  "mcp.canvasBridge.hint": "이 PC의 MCP 클라이언트가 현재 프로젝트를 제어해야 할 때만 활성화하세요. 작업은 Canvas의 기존 확인 절차를 따르며 이 페이지가 열려 있는 동안에만 공유됩니다.",
+  "mcp.canvasBridge.hint": "로컬 앱 버전에서는 기본으로 활성화됩니다. 필요 없으면 끄세요. 정적/CDN 버전에서는 필요할 때만 활성화하세요. 작업은 Canvas의 기존 확인 절차를 따르며 이 페이지가 열려 있는 동안에만 공유됩니다.",
   "mcp.canvasBridge.enable": "로컬 MCP 접근 활성화",
   "mcp.canvasBridge.endpoint": "MCP 엔드포인트",
   "mcp.canvasBridge.copy": "URL 복사",

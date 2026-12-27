@@ -91,8 +91,8 @@
             <td>単発キュー — 応答の <code>actions</code> を一括実行</td>
           </tr>
         </table>
-        <p>どちらの系統でもチャット UI・地図操作・<code>runCode</code> サンドボックス・MCP データソース（Box・QGIS 等）・AI プラグイン生成は共通です。ハブはアプリ版・ブラウザ WebGIS 共通の <code>bridge-hub.exe</code> 1本（<code>127.0.0.1:8511</code>）に集約しており、フロントは <code>/health</code> で検出して接続するため、CDN 経由のブラウザ WebGIS からもブリッジ系プロバイダが選べます。逆方向の「外部 → ブラウザを操る」はローカルアプリ本体 <code>:8510</code> の <code>/api/command</code> 経路です。</p>
-        <p>設定手順は <a href="use/5-1-内蔵AI.html">【API】内蔵AI</a>・<a href="use/5-2-外部エージェント.html">【ブリッジ】外部エージェント連携</a>（接続方式ごとの規約判断もこちら）、81ツール宣言（環境・エンジンで絞り込み）の引数・提供条件は <a href="use/5-3-AIツール.html">AI ツール仕様</a> を参照してください。</p>
+        <p>どちらの系統でもチャット UI・地図操作・<code>runCode</code> サンドボックス・MCP データソース（Box・QGIS 等）・AI プラグイン生成は共通です。Canvas から各 AI への接続は <code>bridge-hub.exe</code>（<code>127.0.0.1:8511</code>）が担当します。逆方向の「外部 → Canvas」はローカルアプリ本体 <code>:8510/mcp/&lt;project&gt;</code> または <code>/api/command</code>、静的/CDN 版では bridge-hub の MCP を使います。</p>
+        <p>設定手順は <a href="use/5-1-内蔵AI.html">【API】内蔵AI</a>・<a href="use/5-2-外部エージェント.html">【ブリッジ】外部エージェント連携</a>（接続方式ごとの規約判断もこちら）、98ツール宣言（環境・エンジンで絞り込み）の引数・提供条件は <a href="use/5-3-AIツール.html">AI ツール仕様</a> を参照してください。</p>
       </section>
 
       
@@ -158,7 +158,7 @@
           </a>
           <a class="feature-card" href="tech/2-1-バージョン履歴.html">
             <h3>🗺️ 2-1 バージョン履歴（機能カード索引）</h3>
-            <p>V0〜V11 のテーマごとの機能追加履歴。GIS 基本機能・Fly プレゼン機能の一覧と、現行実装の仕組み・ドレープ・制限事項</p>
+            <p>V0〜V12 のテーマごとの機能追加履歴。GIS 基本機能・Fly プレゼン機能の一覧と、現行実装の仕組み・ドレープ・制限事項</p>
           </a>
         </div>
         <h3>記録（挑戦中）</h3>

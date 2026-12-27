@@ -656,7 +656,7 @@
   "manage.section.datasource": "データソース",
   "mcp.hint": "AI チャットへ外部データソースのツールを追加します（MCP・Model Context Protocol）。接続したサーバーのツールはチャットツールへ合成され、AI がファイル検索や資料参照に利用します。読み取り系ツールのみ既定公開で、書き込み系は下の許可を ON にした場合のみ公開されます（実行ごとに確認ダイアログが出ます）。",
   "mcp.canvasBridge.title": "Canvas を MCP に公開",
-  "mcp.canvasBridge.hint": "この PC 上の MCP クライアントから現在のプロジェクトを操作するときだけ有効にしてください。操作は Canvas の既存の確認ダイアログを通り、このページを開いている間だけ共有されます。",
+  "mcp.canvasBridge.hint": "ローカルアプリ版では既定で有効です。不要なときは OFF にしてください。静的/CDN 版では必要なときだけ有効にしてください。操作は Canvas の既存の確認ダイアログを通り、このページを開いている間だけ共有されます。",
   "mcp.canvasBridge.enable": "ローカル MCP 接続を有効にする",
   "mcp.canvasBridge.endpoint": "MCP エンドポイント",
   "mcp.canvasBridge.copy": "URL をコピー",

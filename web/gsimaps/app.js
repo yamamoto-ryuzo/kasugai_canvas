@@ -23,7 +23,7 @@ import {
   resolveDefaultPointStyle, resolveDefaultLineStyle, resolveDefaultPolygonStyle, cssColorAlpha,
   defaultPointRadius, markerSymbolSpec, markerSymbolDivHtml, togeojsonIconSpec, buildWmsTileTemplate, buildWmtsTileTemplate,
   kascScaleZoomRange, setAllLayerGroupsExpanded,
-  appendGroupedTitleOptions, syncBasemapList,
+  appendGroupedTitleOptions, syncBasemapList, parseKascPluginLine,
 } from "../shared/kasc.js";
 import { createKascPortal } from "../shared/portal.js";
 import { compileWhereExpression } from "../shared/where-eval.js";
@@ -33,6 +33,9 @@ import { createMinimap } from "../shared/minimap.js";
 import { initGeoTools2d, makeLeafletOverlay } from "../shared/geo-tools-2d.js";
 import { qmlLegendSwatchDataUrl, defaultVectorLegendSpec, specToStyle, loadCompiledQml, installExprFeatureResolver, installLayerVisibilityResolver, setMapScaleGetter, qmlLabelElement, resToZoom, qmlExpandGeneratedFeatures, applyInvertedMaskGeojson, qmlSpecHasVisual } from "../shared/qml-2d.js";
 import { renderLayerLegendPicker } from "../shared/legend-tab.js";
+import { createPanelHost, attachPanelApi } from "../shared/plugin-panels.js";
+import { renderLayerView, bindLayerView } from "../shared/layer-view.js";
+import { installStoragePluginSupport } from "../shared/plugin-storage.js";
 import { createAttrWidget, attrEntriesFromProps, renderAttrContent } from "../shared/attr-widget.js";
 import { createPlayerApi } from "../shared/player-api.js";
 import { mountEngineSwitcher } from "../shared/engine-switch.js";
@@ -2340,6 +2343,12 @@ async function buildFromDoc({ doc, baseUrl, noFit = false, sw = null, baseKey = 
   currentDefaultStyles = doc.defaultStyles || {};
   // fly_geojson: はフライパスとして扱う（未対応警告には出さない）
   kascFlyPaths.setItems(doc.unsupported);
+  // plugin: 行 → ユーザーパネル等の起動（url= の .kasc 埋め込み / IndexedDB id 解決。
+  // plugin-storage.js の setInspectorPlugins が差分ロード/停止する）
+  void window.kasugaiApi?.setInspectorPlugins?.(
+    doc.unsupported.filter(i => i.type === "plugin").map(i => parseKascPluginLine(i.line))
+      .filter(Boolean)
+      .map(s => s.url ? { ...s, url: resolveKascUrl(s.url, baseUrl) } : s));
   currentUnsupported = doc.unsupported.filter(i => i.type !== "fly_geojson" && !NON_LAYER_TYPES.has(i.type));
   lastBaseUrl = baseUrl || lastBaseUrl;
 
@@ -3278,6 +3287,18 @@ Object.assign(window.kasugaiApi, {
     return Number.isFinite(r?.elevation) ? r.elevation : 0;
   },
 });
+// ---- プラグインパネル（ユーザーパネル追加機構。shared/plugin-panels.js）----
+attachPanelApi(window.kasugaiApi, createPanelHost({
+  nav: document.querySelector("#tabs"),
+  panels: document.querySelector("#panel"),
+  mode: "panes",
+}));
+window.kasugaiApi.renderLayerView = (container, opts = {}) => renderLayerView(container, window.kasugaiApi.listLayers(), { api: window.kasugaiApi, ...opts });
+window.kasugaiApi.bindLayerView = (container, opts = {}) => bindLayerView(container, window.kasugaiApi, opts);
+// ユーザー側設置プラグイン（IndexedDB・CDN でも有効。shared/plugin-storage.js）
+installStoragePluginSupport(window.kasugaiApi);
+// plugin: 行の url= 解決（canvas_data/ 等の相対参照 → プロジェクト基準 URL）に使う
+window.kasugaiApi.resolveProjectUrl = resolveProjectUrl;
 // 汎用 setBasemap は .kasc 未登録の GSI ベースマップ名も受け付ける
 // (base: 行の自動追記まで行う setGsiBasemap へフォールバック)
 const genericSetBasemap = window.kasugaiApi.setBasemap;

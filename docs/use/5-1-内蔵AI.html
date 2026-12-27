@@ -282,7 +282,7 @@ style LO fill:#e8f0fe</pre>
 autonumber
 participant U as ユーザー
 participant C as AI チャット（ブラウザ）
-participant T as executeChatTool（地図操作・81ツール宣言）
+participant T as executeChatTool（地図操作・98ツール宣言）
 participant API as AI API（設定エンドポイント）
 U->>C: メッセージ送信
 Note over C,API: 送信先はプロバイダ別。Gemini は BYO キーならGoogle へ直接、サーバーキー環境では /api/gemini プロキシ
@@ -309,7 +309,7 @@ Note over C,API: 往復上限 = ツール実行の上限往復数（既定10・1
 <h3>🤖 AIチャット（Gemini / OpenAI互換）
 </h3>            
 <p>右下の Chat パネルから AI の function calling で地図を操作。「◯◯へ飛んで」「レイヤを消して」等をAIが実行。
-<strong>81ツール宣言
+<strong>98ツール宣言
 </strong>でカメラ・レイヤ・ベースマップ・検索・地形/効果・地下表示・断面クリップ・Flyパス・プロジェクト切替・データ取得/加工・プラグイン生成・資料生成（showReport＋パーマリンク）まで網羅（一覧は 
 <a href="5-5-AI連携.html">5-5 AI 連携の構成
 </a>）。AI移動はドローン視点（対象地上+200m・-30°）が既定。管理（⚙）→ AI → チャット で API キー・モデルを設定。Cloudflare/Cloud Run にサーバーキー（
@@ -586,7 +586,7 @@ Note over C,API: 往復上限 = ツール実行の上限往復数（既定10・1
 </h2>        
 <ul>          
 <li>
-<a href="5-3-AIツール.html">AI ツール仕様（全81ツールの定義）
+<a href="5-3-AIツール.html">AI ツール仕様（全98ツールの定義）
 </a>
 </li>          
 <li>

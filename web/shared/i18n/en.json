@@ -656,7 +656,7 @@
   "manage.section.datasource": "Data sources",
   "mcp.hint": "Add external data source tools to the AI chat (MCP - Model Context Protocol). Tools from connected servers are merged into the chat tools so the AI can search files and reference documents. Read-only tools are exposed by default; write tools are exposed only when enabled below (a confirmation dialog appears on each call).",
   "mcp.canvasBridge.title": "Expose Canvas to MCP",
-  "mcp.canvasBridge.hint": "Enable this only when you want an MCP client on this PC to control the current project. Actions use Canvas's existing safety confirmations. Sharing stays active only while this page is open.",
+  "mcp.canvasBridge.hint": "Enabled by default in the local app; turn it off when not needed. On static/CDN Canvas, enable it only when needed. Actions use Canvas's existing safety confirmations. Sharing stays active only while this page is open.",
   "mcp.canvasBridge.enable": "Enable local MCP access",
   "mcp.canvasBridge.endpoint": "MCP endpoint",
   "mcp.canvasBridge.copy": "Copy URL",

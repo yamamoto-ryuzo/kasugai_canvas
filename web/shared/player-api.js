@@ -253,8 +253,27 @@ function flyAutoSpeedKmh(totalDistance) {
   return totalDistance < 5e3 ? 60 : totalDistance < 5e4 ? 300 : 900;
 }
 
+// GeoJSON入力を FeatureCollection に正規化する。
+// Cesium 版 normalizeGeoJsonInput と同じく、単体 Feature・Feature 配列・
+// 裸ジオメトリ・JSON文字列もプラグイン/API入力として受け付ける
+function normalizeGeoJsonInput(input) {
+  let data = input;
+  if (typeof data === "string") { try { data = JSON.parse(data); } catch { return null; } }
+  if (!data || typeof data !== "object") return null;
+  if (data.type === "FeatureCollection") return Array.isArray(data.features) ? data : null;
+  if (data.type === "Feature" || Array.isArray(data)) {
+    const features = (Array.isArray(data) ? data : [data]).filter(f => f && f.type === "Feature");
+    return features.length ? { type: "FeatureCollection", features } : null;
+  }
+  if (data.type === "GeometryCollection" || Array.isArray(data.coordinates)) {
+    return { type: "FeatureCollection", features: [{ type: "Feature", properties: {}, geometry: data }] };
+  }
+  return null;
+}
+
 export function createPlayerApi(hooks) {
   const listeners = new Map();
+  let pluginLayerSeq = 0;
 
   const findEntry = name => {
     const key = String(name ?? "").trim();
@@ -264,6 +283,29 @@ export function createPlayerApi(hooks) {
     return hooks.getEntries().find(e =>
       e.item.title === key || splitKascTitle(e.item.title).title === key ||
       e.item.url === key || e.item.id === key || e.sid === key) || null;
+  };
+
+  // setLayerVisible/setLayersVisible 共通の状態反映。layers-changed の発火だけは
+  // 呼び出し側へ委ね、バッチ操作では最後に1回だけ通知できるようにする
+  const applyEntryVisibilityState = (e, on) => {
+    let affected = false;
+    // 排他グループ（ラジオ）の場合は他メンバーを OFF にする
+    if (on && e.cb?.type === "radio" && e._siblings) {
+      for (const sib of e._siblings) {
+        if (sib === e) continue;
+        if (sib.item.visible !== false) affected = true;
+        sib.item.visible = false;
+        if (sib.cb) sib.cb.checked = false;
+        hooks.applyEntryVisibility(sib);
+      }
+    }
+    if ((e.item.visible !== false) !== !!on) affected = true;
+    e.item.visible = on;
+    if (e.cb) e.cb.checked = on;
+    hooks.applyEntryVisibility(e);
+    hooks.maybeLoadEntry(e);
+    e._groupCtl?.sync?.();
+    return affected;
   };
 
   // ベースマップ: .kasc の base: 行一覧 + 「なし」疑似項目
@@ -437,14 +479,19 @@ export function createPlayerApi(hooks) {
     listLayers() {
       return hooks.getEntries().map((e, index) => {
         const item = e.item;
+        const titleParts = splitKascTitle(item.title);
         const entry = {
           id: item.id ?? e.sid ?? item.title,
           index,
           title: item.title || item.url,
-          group: splitKascTitle(item.title).group || "",
+          group: titleParts.group || "",
+          exclusiveGroup: !!titleParts.exclusiveGroup,
           visible: item.visible !== false,
           type: item.type,
           filter: item.opts?.where || "",
+          plugin: !!item.plugin,
+          pluginId: item.pluginId || null,
+          scope: item.scope || null,
           options: { ...(item.opts || {}) },
         };
         // flatgeobuf: のヘッダメタ(件数/索引有無/列/CRS)を listLayers へ露出
@@ -474,25 +521,30 @@ export function createPlayerApi(hooks) {
     setLayerVisible(name, visible) {
       const e = findEntry(name);
       if (!e) return false;
-      const on = !!visible;
-      // 排他グループ（ラジオ）の場合は他メンバーを OFF にする
-      if (on && e.cb?.type === "radio" && e._siblings) {
-        for (const sib of e._siblings) {
-          if (sib === e) continue;
-          sib.item.visible = false;
-          if (sib.cb) sib.cb.checked = false;
-          hooks.applyEntryVisibility(sib);
-        }
-      }
-      e.item.visible = on;
-      if (e.cb) e.cb.checked = on;
-      hooks.applyEntryVisibility(e);
-      hooks.maybeLoadEntry(e);
-      e._groupCtl?.sync?.();
+      applyEntryVisibilityState(e, !!visible);
       // 標準一覧は行 DOM を直更新するため rerenderLayers を通らない。
       // プラグインパネル等の外部ビューへはここで変更を通知する
       this.emit("layers-changed");
       return true;
+    },
+    // 複数レイヤの表示状態をまとめて変更するプラグイン向けAPI。
+    // 個別に setLayerVisible を呼ぶとエンジンによっては毎回全描画が走るため、
+    // 統合レイヤ/一括操作パネルではこのバッチ経路を使う。戻り値は処理件数。
+    // 入力は [{id|name|title, visible}, ...] または { "<id|title>": true|false }
+    setLayersVisible(changes) {
+      const list = Array.isArray(changes)
+        ? changes
+        : Object.entries(changes || {}).map(([name, visible]) => ({ name, visible }));
+      const result = { ok: true, total: list.length, changed: 0, missing: [] };
+      for (const change of list) {
+        const name = change?.id ?? change?.name ?? change?.title ?? (Array.isArray(change) ? change[0] : null);
+        const visible = Array.isArray(change) ? change[1] : change?.visible;
+        const e = findEntry(name);
+        if (!e) { result.missing.push(String(name ?? "")); continue; }
+        if (applyEntryVisibilityState(e, !!visible)) result.changed++;
+      }
+      if (result.changed) this.emit("layers-changed");
+      return result;
     },
     setLayerLegendVisible(name, label, visible) {
       const e = findEntry(name);
@@ -742,9 +794,84 @@ export function createPlayerApi(hooks) {
       return true;
     },
 
+    // プラグイン宣言レイヤー（geojson 形式）。Cesium 版 registerPluginLayer と
+    // 同じ API 面を 2D プレイヤーへ提供し、リレーション合成・混合ジオメトリ等の
+    // 動的な可視化レイヤーを差し替えできるようにする。entities 形式は
+    // エンジン固有オブジェクトを必要とするためプレイヤー共通APIでは未対応
+    async registerPluginLayer(config = {}, pluginId = "") {
+      const format = config.format === "geojson" ? "geojson" : "entities";
+      if (format !== "geojson") return null;
+      const data = normalizeGeoJsonInput(config.data) || { type: "FeatureCollection", features: [] };
+      const item = {
+        id: `plugin-${pluginId || "anon"}-${pluginLayerSeq++}`,
+        title: String(config.title || pluginId || "Plugin"),
+        type: "geojson",
+        visible: config.visible !== false,
+        group: config.group || "",
+        scope: config.scope === "project" ? "project" : "app",
+        plugin: true,
+        pluginId: String(pluginId || ""),
+        attribution: typeof config.attribution === "string" ? config.attribution : "",
+        styleUrl: typeof config.style === "string" && config.style.trim() ? config.style.trim() : null,
+        opts: typeof config.style === "string" && config.style.trim() ? { style: config.style.trim() } : {},
+        _geojson: data,
+        _preloaded: { geojson: data },
+        _env: geojsonExtent(data) || null,
+      };
+      const entry = { item, pending: false, plugin: true, pluginId: item.pluginId };
+      hooks.getEntries().push(entry);
+      await hooks.mountEntry(entry, { geojson: data });
+      hooks.rerenderLayers();
+      this.emit("plugin-layer-registered", { id: item.id, pluginId: item.pluginId, type: item.type });
+      this.emit("layers-changed");
+      return item;
+    },
+    getPluginDataSource() {
+      return null;
+    },
+    async setPluginLayerData(idOrPluginId, geojson) {
+      const key = String(idOrPluginId ?? "");
+      const entries = hooks.getEntries();
+      const entry = entries.find(e => e.item?.plugin && e.item.id === key)
+        || entries.find(e => e.item?.plugin && e.item.pluginId === key);
+      const data = normalizeGeoJsonInput(geojson);
+      if (!entry || !data) return false;
+      entry.item._geojson = data;
+      entry.item._preloaded = { geojson: data };
+      entry.item._env = geojsonExtent(data) || null;
+      // 各エンジンの reloadEntryData は URL 再取得を前提とするため、
+      // インライン GeoJSON は描画だけを外し直して同じエントリ位置へ差し替える。
+      // unmount が item.visible を false にするエンジンがあるため、更新前の
+      // 表示状態を保存し、再 mount 後へ復元する
+      const wasVisible = entry.item.visible !== false;
+      if (hooks.unmountEntry) hooks.unmountEntry(entry);
+      entry.item.visible = wasVisible;
+      await hooks.mountEntry(entry, { geojson: data });
+      entry.item.visible = wasVisible;
+      hooks.applyEntryVisibility?.(entry);
+      hooks.rerenderLayers();
+      this.emit("layers-changed");
+      return true;
+    },
+    async removePluginLayer(idOrPluginId) {
+      const key = String(idOrPluginId ?? "");
+      const arr = hooks.getEntries();
+      const entry = arr.find(e => e.item?.plugin && e.item.id === key)
+        || arr.find(e => e.item?.plugin && e.item.pluginId === key);
+      if (!entry) return false;
+      if (hooks.unmountEntry) hooks.unmountEntry(entry);
+      arr.splice(arr.indexOf(entry), 1);
+      hooks.rerenderLayers();
+      this.emit("plugin-layer-removed", { id: entry.item.id, pluginId: entry.item.pluginId });
+      this.emit("layers-changed");
+      return true;
+    },
+
     // GeoJSON を一時レイヤーとして追加（プレイヤーでは永続化しない）
     async addDataLayer(title, geojson) {
-      if (!geojson || !Array.isArray(geojson.features)) return null;
+      const normalized = normalizeGeoJsonInput(geojson);
+      if (!normalized) return null;
+      geojson = normalized;
       const item = { type: "geojson", title: String(title || "data"), visible: true, _geojson: geojson, _preloaded: { geojson } };
       item._env = geojsonExtent(geojson) || null;
       const entry = { item, pending: false };
@@ -793,6 +920,17 @@ export function createPlayerApi(hooks) {
       const e = findEntry(name);
       if (!e) return null;
       return hooks.getEntryGeoJson ? hooks.getEntryGeoJson(e) : (e.item._geojson || null);
+    },
+    // 非表示・未描画レイヤーの地物も必要に応じてロードして返す async 面。
+    // 2D プレイヤーは _geojson をロード後も保持するため通常は同期面と同じだが、
+    // 未ロード時は reloadEntryData フックでデータだけ再評価する。描画の可視状態は変えない
+    async loadLayerGeoJson(name) {
+      const current = this.getLayerGeoJson(name);
+      if (current) return current;
+      const e = findEntry(name);
+      if (!e || !hooks.reloadEntryData) return null;
+      await hooks.reloadEntryData(e);
+      return this.getLayerGeoJson(name);
     },
     // where= (と属性テーブルの表示限定)適用後の「実際に表示中」の地物だけを返す。
     // getLayerGeoJson はフルソース/クエリ適用済みソースを返す設計のまま維持。

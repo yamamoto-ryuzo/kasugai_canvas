@@ -1,0 +1,35 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          133.7463,
+          34.6725
+        ]
+      },
+      "properties": {
+        "id": "s1",
+        "name": "総社駅前拠点",
+        "kind": "base"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          133.733,
+          34.681
+        ]
+      },
+      "properties": {
+        "id": "s2",
+        "name": "吉備路拠点",
+        "kind": "base"
+      }
+    }
+  ]
+}

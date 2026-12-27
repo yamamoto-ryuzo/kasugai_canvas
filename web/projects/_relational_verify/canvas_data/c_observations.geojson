@@ -1,0 +1,69 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          133.742,
+          34.675
+        ]
+      },
+      "properties": {
+        "id": "o1",
+        "route_id": "r1",
+        "name": "橋梁点検",
+        "value": 82
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          133.738,
+          34.678
+        ]
+      },
+      "properties": {
+        "id": "o2",
+        "route_id": "r1",
+        "name": "照明点検",
+        "value": 45
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          133.737,
+          34.684
+        ]
+      },
+      "properties": {
+        "id": "o3",
+        "route_id": "r2",
+        "name": "路面点検",
+        "value": 67
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          133.73,
+          34.676
+        ]
+      },
+      "properties": {
+        "id": "o4",
+        "route_id": "missing",
+        "name": "未接続観測",
+        "value": 12
+      }
+    }
+  ]
+}

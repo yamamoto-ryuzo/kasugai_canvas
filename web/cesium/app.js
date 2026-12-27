@@ -14,6 +14,7 @@ import {
   listUiControls as sharedListUiControls, controlUi as sharedControlUi,
   updateChatPanelVisibility, updateBridgeProviderOptions, resyncProviderSelect,
   startRemoteCommandLoop, autoConnectQgis, isFetchProxyTarget, refreshCliSetupStates,
+  mcpBrowserBridgeEnabled, startMcpBrowserBridge,
 } from "../shared/ai-chat.js";
 import {
   detectBackend, backendUrl, isBackendAlive, getBackendCapabilities, hasBackendFeature, backendBaseUrl,
@@ -29,7 +30,7 @@ import { createMinimap } from "../shared/minimap.js";
 import { mountSunControls } from "../shared/sun-time.js";
 import { scaleNiceCeil } from "../shared/scale-nice.js";
 import { initGeoTools } from "./geo-tools.js";
-import { buildWmsTileTemplate, buildWmtsTileTemplate, rewriteKascLineVisibility, rewriteKascLineOpt, themeShowSet, kascTitleInTheme, normKascTitle, fillThemeSelect, resolveKascUrl, resolveExternalLocalFileUrl, registerExternalProjectEntries, readKascSource, loadKascBookmarks, parseQgisBookmarksXml, qgisBookmarkToCam, downloadQgisBookmarksXml, downloadKascCamLines, parseKasc, zoomToCamHeightView, camToZoomView, appendGroupedTitleOptions, syncBasemapList, fetchKascProjectTitle, projectsBaseUrl, projectsManifestUrl, applyPanelTitle, loadKascInfoContent, clearKascInfoContent, parseDefaultStyleSpec as parseKascDefaultStyleSpec, rememberedKascUrl, parseKascViewValue, parseKascPortalValue, parseKascLinkValue, parseKascProjectValue, parseKascNewsValue, splitKascTail, geojsonExtent, parseUrlDeepLink, setAllLayerGroupsExpanded } from "../shared/kasc.js";
+import { buildWmsTileTemplate, buildWmtsTileTemplate, rewriteKascLineVisibility, rewriteKascLineOpt, themeShowSet, kascTitleInTheme, normKascTitle, fillThemeSelect, resolveKascUrl, resolveExternalLocalFileUrl, registerExternalProjectEntries, readKascSource, loadKascBookmarks, parseQgisBookmarksXml, qgisBookmarkToCam, downloadQgisBookmarksXml, downloadKascCamLines, parseKasc, zoomToCamHeightView, camToZoomView, appendGroupedTitleOptions, syncBasemapList, fetchKascProjectTitle, projectsBaseUrl, projectsManifestUrl, hostedProjectsBaseUrl, applyPanelTitle, loadKascInfoContent, clearKascInfoContent, parseDefaultStyleSpec as parseKascDefaultStyleSpec, rememberedKascUrl, parseKascViewValue, parseKascPortalValue, parseKascLinkValue, parseKascProjectValue, parseKascNewsValue, splitKascTail, geojsonExtent, parseUrlDeepLink, setAllLayerGroupsExpanded } from "../shared/kasc.js";
 import { compileWhereExpression, filterGeoJsonByWhere } from "../shared/where-eval.js";
 import { executeOgrSelect } from "../shared/ogr-sql.js";
 import { createKascPortal } from "../shared/portal.js";
@@ -230,6 +231,9 @@ let currentProjectId = currentKascUrl
   ? (decodeURIComponent(new URL(currentKascUrl).pathname.split("/").pop() || "")
       .replace(/\.kasc$/i, "") || "kasc")
   : (urlParams.get("project") || "default");
+// ?project= 読込でローカルアプリ側に無く配信元側へフォールバックした場合の
+// プロジェクト基準URL。通常は null（projectsBaseUrl(currentProjectId) を使う）
+let projectBaseOverride = null;
 let yahooAppId = "";
 let terrainEnabled = true;
 let undergroundTransparency = 0;
@@ -1198,7 +1202,7 @@ function updateAppPanelVisibility() {
 
 
 function getProjectBaseUrl() {
-  return projectsBaseUrl(currentProjectId);
+  return projectBaseOverride || projectsBaseUrl(currentProjectId);
 }
 
 // 共有URLのプロジェクト指定は shared/kasc.js の buildViewUrl が正典形式で組み立てる
@@ -1352,6 +1356,7 @@ let switchRestore = null;
 // 共通経路。linkedKascUrl 指定時は ?kasc= 直読み、null 時は ?project= モードへ移行する
 async function switchProjectInPlace(projectId, linkedKascUrl) {
   currentProjectId = projectId;
+  projectBaseOverride = null;
   const params = new URLSearchParams(window.location.search);
   if (linkedKascUrl) {
     // 群マニフェスト由来のエントリは ?kasc= 直読みのまま切り替える
@@ -1386,16 +1391,38 @@ async function loadInspectorConfig() {
     // プロジェクト読込ごとの起動時ポータル自動表示を1回に戻す
     portalAutoOpened = false;
     const projectId = currentProjectId || "default";
-    const staticUrl = currentKascUrl
+    let staticUrl = currentKascUrl
       || `${projectsBaseUrl(projectId)}kasugai_canvas.kasc`;
     let text = "";
+    let src = null;
     try {
-      const src = await readKascSource(staticUrl);
+      src = await readKascSource(staticUrl);
       text = src.text;
+    } catch {}
+    if (!text && !currentKascUrl && backendBaseUrl()) {
+      // 静的/CDN 配信ページからローカルアプリを検出していると projects/ は
+      // ローカルアプリ側へ向く。配信元にのみあるプロジェクトの直リンクでは
+      // 404 になるため、プレイヤーエンジン(shared/kasc.js)と同じく配信元側でも探す。
+      // HTTP 応答がある場合はバックエンド自体を死んだ扱いにせず、このプロジェクトの
+      // 基準URLだけを配信元へ切り替える
+      const hostedUrl = `${hostedProjectsBaseUrl(projectId)}kasugai_canvas.kasc`;
+      if (hostedUrl !== staticUrl) {
+        try {
+          const srcHosted = await readKascSource(hostedUrl);
+          if (srcHosted.text) {
+            src = srcHosted;
+            text = srcHosted.text;
+            staticUrl = hostedUrl;
+            projectBaseOverride = hostedProjectsBaseUrl(projectId);
+          }
+        } catch {}
+      }
+    }
+    if (src) {
       // ZIP 直読なら baseUrl=kasczip://<id>/ が返り、canvas_data/ 参照はメンバの
       // blob: URL(resolveKascUrl 経由)または fetch シムで解決される
       kascBaseOverride = /^kasczip:/i.test(src.baseUrl || "") ? src.baseUrl : null;
-    } catch {}
+    }
     if (!text && !currentKascUrl) {
       // ?project=<.kascファイル名> は projects/ 直下に存在しない仮ID
       // (?kasc= 読込のファイル名由来。プレイヤーエンジンと同じく、記憶した
@@ -15287,7 +15314,9 @@ function removePluginLayer(item) {
 }
 
 function findPluginLayer(idOrPluginId) {
-  return pluginLayers.find(item => item.id === idOrPluginId || item.pluginId === idOrPluginId) || null;
+  return pluginLayers.find(item => item.id === idOrPluginId)
+    || pluginLayers.find(item => item.pluginId === idOrPluginId)
+    || null;
 }
 
 // GeoJSON入力を FeatureCollection に正規化する。
@@ -15467,7 +15496,7 @@ window.kasugaiApi = {
   },
   listLayers() {
     return getOrderedLayerItems().map(layer => {
-      const entry = { id: layer.id, title: layer.title, sourceTitle: layer.sourceTitle || null, exclusiveGroup: !!layer.exclusiveGroup, group: layer.group || "", visible: !!layer.visible, type: layer.type, filter: (layer.type === "sql" || layer.type === "ogrsql") ? (layer.query || "") : (layer.where || ""), bboxAuto: layer.bboxAuto ?? null, entityLimited: layer.entityLimited || null, viewportSliced: !!layer.viewportSliced, options: { ...(layer.opts || {}) } };
+      const entry = { id: layer.id, title: layer.title, sourceTitle: layer.sourceTitle || null, exclusiveGroup: !!layer.exclusiveGroup, group: layer.group || "", visible: !!layer.visible, type: layer.type, plugin: !!layer.plugin, pluginId: layer.pluginId || null, scope: layer.scope || null, filter: (layer.type === "sql" || layer.type === "ogrsql") ? (layer.query || "") : (layer.where || ""), bboxAuto: layer.bboxAuto ?? null, entityLimited: layer.entityLimited || null, viewportSliced: !!layer.viewportSliced, options: { ...(layer.opts || {}) } };
       // attr= は本エンジンでは attribution(クレジット)へ消費されるが、他エンジンは
       // options.attr に残るため、listLayers 読取面だけ統一して露出する
       if (layer.attribution && entry.options.attr == null) entry.options.attr = layer.attribution;
@@ -15502,18 +15531,45 @@ window.kasugaiApi = {
     return true;
   },
   setLayerVisible(idOrTitle, visible) {
-    const layer = getOrderedLayerItems().find(item => item.id === idOrTitle || item.title === idOrTitle);
-    if (!layer) return false;
-    layer.visible = !!visible;
-    if (layer.visible && layer.exclusiveGroup) {
-      getOrderedLayerItems().forEach(other => {
-        if (other !== layer && other.group === layer.group && other.exclusiveGroup) other.visible = false;
-      });
+    const result = this.setLayersVisible([{ name: idOrTitle, visible }]);
+    return !result.missing.length;
+  },
+  // 複数レイヤの表示状態をまとめて変更するプラグイン向けAPI。
+  // 個別に setLayerVisible を呼ぶと毎回 renderLayerList/refreshLayers が走るため、
+  // 統合レイヤ等の一括操作ではこのバッチ経路を使う。入力は
+  // [{id|name|title, visible}, ...] または { "<id|title>": true|false }
+  setLayersVisible(changes) {
+    const list = Array.isArray(changes)
+      ? changes
+      : Object.entries(changes || {}).map(([name, visible]) => ({ name, visible }));
+    const result = { ok: true, total: list.length, changed: 0, missing: [] };
+    const items = getOrderedLayerItems();
+    const findLayer = key => items.find(item => item.id === key || item.title === key);
+    let affected = false;
+    for (const change of list) {
+      const name = change?.id ?? change?.name ?? change?.title ?? (Array.isArray(change) ? change[0] : null);
+      const visible = Array.isArray(change) ? change[1] : change?.visible;
+      const layer = findLayer(name);
+      if (!layer) { result.missing.push(String(name ?? "")); continue; }
+      let entryAffected = false;
+      if (!!layer.visible !== !!visible) entryAffected = true;
+      layer.visible = !!visible;
+      if (layer.visible && layer.exclusiveGroup) {
+        items.forEach(other => {
+          if (other !== layer && other.group === layer.group && other.exclusiveGroup) {
+            if (other.visible) entryAffected = true;
+            other.visible = false;
+          }
+        });
+      }
+      if (entryAffected) { result.changed++; affected = true; }
     }
-    renderLayerList();
-    refreshLayers();
-    liveWritebackEntries(getOrderedLayerItems());
-    return true;
+    if (affected) {
+      renderLayerList();
+      refreshLayers();
+      liveWritebackEntries(getOrderedLayerItems());
+    }
+    return result;
   },
   // listLayers().legend[].spec から凡例スウォッチの dataURL を生成する。
   // プラグインが独自凡例を描くための公開ヘルパ
@@ -16166,6 +16222,18 @@ window.kasugaiApi = {
   getLayerGeoJson(idOrTitle) {
     return getLayerGeoJson(idOrTitle);
   },
+  // 非表示・未描画レイヤーの地物も必要に応じてロードして返す。
+  // getLayerGeoJson は描画済みソース同期参照、こちらはデータ加工プラグイン向けの
+  // async 読込面。geojson: 等の全件読み込み系は vectorSourceCache を再利用し、
+  // クエリ系は現在のレイヤー条件でローダーを実行する（描画は行わない）
+  async loadLayerGeoJson(idOrTitle) {
+    const current = getLayerGeoJson(idOrTitle);
+    if (current) return current;
+    const item = getOrderedLayerItems().find(layer => layer.id === idOrTitle || layer.title === idOrTitle);
+    if (!item || (!item.url && !item.data && !item.query)) return null;
+    if (item.type !== "geojson" && item.type !== "layer" && !vectorDecoders.has(item.type)) return null;
+    return await loadVectorSourceCached(item, vectorDecoders.get(item.type));
+  },
   // where= 適用後の「表示中」地物のみを返す(フィルタUIの表示実態同期用)
   getLayerFilteredGeoJson(idOrTitle) {
     return getLayerFilteredGeoJson(idOrTitle);
@@ -16420,6 +16488,7 @@ window.addEventListener("pagehide", () => {
   // 起動時の QGIS Live 自動接続（manageBackend:false のため startAiBackend 経由では
   // 呼ばれないので、ここで同じ順序（connectEnabledMcpServers 直後）で呼ぶ）
   void autoConnectQgis();
+  if (mcpBrowserBridgeEnabled()) startMcpBrowserBridge();
   updateAppPanelVisibility();
   // capabilities 確定後に Copilot/Devin 選択肢の可否を再評価する（アプリ版のみ表示）
   updateBridgeProviderOptions();

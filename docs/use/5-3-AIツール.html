@@ -11,21 +11,22 @@
   <div class="container">
     <header>
       <h1>KASUGAI Canvas <span class="version-badge">v6.23.0</span></h1>
-      <p>AI ツール仕様 — 内蔵AIが制御できる全93ツールの定義</p>
+      <p>AI ツール仕様 — 内蔵AIが制御できる全98ツールの定義</p>
     </header>
     <main>
       <section>
         <h2>使い方</h2>
-        <p>内蔵AI（Gemini または OpenAI互換プロバイダの function/tool calling）が呼び出せるツールは <code>web/shared/ai-chat.js</code> の <code>CHAT_TOOLS</code> に宣言された <strong>93 種</strong>（実行時に <code>activeChatTools</code> が環境・エンジン・キー設定で絞り込みます）です。このページはその宣言の仕様ミラーであり、<code>CHAT_TOOLS</code> を変更したらここも更新してください。概要・体験説明は <a href="5-5-AI連携.html">5-5 AI 連携の構成</a>、キー供給経路は <a href="5-1-内蔵AI.html">【API】内蔵AI（Google 連携・AI）</a> を参照。</p>
+        <p>内蔵AI（Gemini または OpenAI互換プロバイダの function/tool calling）が呼び出せるツールは <code>web/shared/ai-chat.js</code> の <code>CHAT_TOOLS</code> に宣言された <strong>98 種</strong>（実行時に <code>activeChatTools</code> が環境・エンジン・キー設定で絞り込みます）です。このページはその宣言の仕様ミラーであり、<code>CHAT_TOOLS</code> を変更したらここも更新してください。概要・体験説明は <a href="5-5-AI連携.html">5-5 AI 連携の構成</a>、キー供給経路は <a href="5-1-内蔵AI.html">【API】内蔵AI（Google 連携・AI）</a> を参照。</p>
         <p>実行モデル：ユーザーの発言 → AI がツール呼び出しを返す → ブラウザが <code>kasugaiApi</code> 経由で実行 → 結果を AI に返す、の function calling ループ（OpenAI互換選択時は宣言を OpenAI tools 形式へ変換し、往復結果は tool メッセージとして返送）。ツール実行の上限往復数は既定10（管理 → AI → チャット の「ツール実行の上限往復数」または AI への指示で <code>setToolMaxSteps</code> により 1〜20 で変更可）。上限到達時はユーザーに継続確認が出て、承認なら同じ往復数を1枠追加して続行、拒否なら中断します。推論はすべてブラウザ側。破壊的ツールは実行前に確認ダイアログを挟み、最終判断はユーザーにあります。</p>
 
         <h3>提供条件（activeChatTools で絞り込み）</h3>
         <table>
           <thead><tr><th>条件</th><th>対象ツール</th></tr></thead>
           <tbody>
-            <tr><td>常時（60ツール）</td><td>下記以外のすべて</td></tr>
+            <tr><td>常時（API が存在する共通ツール）</td><td>下記以外のすべて</td></tr>
             <tr><td>Google Maps API キー設定時</td><td><code>searchPlaces</code>・<code>openStreetView</code></td></tr>
             <tr><td>ローカルサーバー版（capabilities の <code>fileWrite</code>）</td><td><code>listDataFiles</code>・<code>saveDataFile</code>・<code>deleteDataFile</code></td></tr>
+            <tr><td>ローカルサーバー版（capabilities の <code>projectWrite</code>）</td><td><code>registerProject</code></td></tr>
             <tr><td>ローカルサーバー版（capabilities の <code>pluginWrite</code>）</td><td><code>publishPlugin</code></td></tr>
             <tr><td>ローカルサーバー版（capabilities の <code>update</code>）</td><td><code>checkUpdate</code>・<code>installUpdate</code></td></tr>
             <tr><td>ローカルサーバー版（capabilities の <code>shutdown</code>）</td><td><code>shutdownApp</code></td></tr>
@@ -54,7 +55,7 @@
       </section>
 
       <section>
-        <h2>🗂 レイヤー（10）</h2>
+        <h2>🗂 レイヤー（11）</h2>
         <table>
           <thead><tr><th>ツール</th><th>引数</th><th>説明</th></tr></thead>
           <tbody>
@@ -62,6 +63,7 @@
             <tr><td><code>setLayerFilter</code></td><td>name*, filter*</td><td>ベクターレイヤーの絞り込み条件を変更（Cesium では全ベクター型対象）。レイヤー行の ⏷ ボタン／属性一覧「SQL」のレイヤフィルタと同じ操作。sql/ogrsql 型はクエリ全文、それ以外は WHERE 式を指定（空文字で解除・sql/ogrsql 型は空文字不可）。<code>where=</code> は <code>.kasc</code> 行へ書き戻され、描画と属性一覧に反映されます</td></tr>
             <tr><td><code>queryOgrSql</code></td><td>query*</td><td>OGR SQL 方言の SELECT 文を実行し GeoJSON を返す。FROM には読み込み済みレイヤー名・canvas_data/ 相対パス・ファイルURL・'ds'.layer 形式が使える。ローカル QGIS 検出時は GDAL 本体の ExecuteSQL、未検出時はブラウザ内実装で実行。結果をレイヤー化する場合は addLayer(type=ogrsql)</td></tr>
             <tr><td><code>setLayerVisible</code></td><td>name*, visible*</td><td>レイヤー名指定で表示/非表示を切替</td></tr>
+            <tr><td><code>setLayersVisible</code></td><td>changes*</td><td>複数レイヤーの表示/非表示を1回のバッチで切替。changes は <code>[{name, visible}, ...]</code>。統合レイヤ・テーマ操作など多数レイヤーを同時に切り替える場合に使い、描画更新回数を抑える</td></tr>
             <tr><td><code>setLayerLegendVisible</code></td><td>name*, label*, visible*</td><td>style=(QML) の分類・段階・ルールレンダラを持つレイヤーで、凡例の条件別シンボル単位に表示/非表示を切替。レイヤー行の凡例チェックボックスと同じ操作。label は listLayers の legend で確認</td></tr>
             <tr><td><code>focusLayer</code></td><td>name*</td><td>レイヤー名または ID 指定で全体が収まるようカメラ移動。非表示レイヤーは自動表示してから移動</td></tr>
             <tr><td><code>addLayer</code></td><td>title*, target*, type, options</td><td>ベクターレイヤーを追加して即適用。type: geojson(既定)/layer/geoparquet/flatgeobuf/gpkg/duckdb/sql/ogrsql/kml/kmz/wfs/shp/csv/tsv/image/model/geotiff(cog/tiff)。target は URL または canvas_data/ 相対パス（sql/ogrsql は SELECT 文）。options は <code>where=</code>/<code>limit=</code>/<code>format=</code>/<code>bbox=auto</code>/<code>proxy=on</code>/<code>render=primitive</code>/<code>attr=出典</code> 等を | 区切りで指定（geotiff 系は <code>mode=</code>/<code>opacity=</code>/<code>maxsize=</code>/<code>bands=</code> も可）。http(s) URL は実行前に実在確認され、到達不能なものは拒否される。インスペクター設定に反映されるためユーザー明示時のみ</td></tr>
@@ -174,11 +176,12 @@
       </section>
 
       <section>
-        <h2>📁 プロジェクト（2）</h2>
+        <h2>📁 プロジェクト（3）</h2>
         <table>
           <thead><tr><th>ツール</th><th>引数</th><th>説明</th></tr></thead>
           <tbody>
             <tr><td><code>listProjects</code></td><td>なし</td><td>切替可能なプロジェクト一覧を取得</td></tr>
+            <tr><td><code>registerProject</code> 💻</td><td>path*</td><td>ローカルPC上の .kasc+canvas_data/ プロジェクトを登録し projectId を返す。QGIS geo_webview の kasugaiExport 出力などの取り込み用。path は .kasc ファイルの絶対パス。ローカルサーバー版のみ</td></tr>
             <tr><td><code>switchProject</code></td><td>projectId*</td><td>プロジェクトを切替。レイヤー・カメラプリセット等の設定全体が入れ替わるためユーザー明示時のみ</td></tr>
           </tbody>
         </table>

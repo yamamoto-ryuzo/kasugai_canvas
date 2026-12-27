@@ -10,14 +10,16 @@
   - **V5**: アプリ化（ローカル連携）— ローカル Rust サーバーと一体で動く「アプリ」だから実現できる機能群（rclone クラウドストレージ連携・ドライブ割当・ローカルファイル保存・納品用ローカル化など）。ブラウザのみ・コンテナ実行では提供されない
   - **V6**: マルチエンジン — `web/` をエンジン別フロント（Cesium・MapLibre・OpenLayers・Leaflet・GSI Maps※調整中・Navara）に分割し、`.kasc` をエンジン非依存のプロジェクト形式として各エンジンで再生する構成。`?engine=` 選択・エンジン切替 UI・状態引継ぎ・`web/shared/` へのエンジン非依存コアの集約・CDN ホスト版（`kasugai-canvas-web` でエンジン一式を静的配信）を含む。メインエンジンは CesiumJS で、他エンジンは `.kasc` プレイヤーとしての互換実装
   - **V7**: QGIS連携（今後のメインテーマ）— **QGIS で作成したプロジェクトをそのまま再現する Canvas** を目指す。QGIS プラグイン `geo_webview` がレイヤーツリー・スタイル（.qml）・表示状態・テーマ・ブックマークを `.kasc + canvas_data/` へエクスポートし、起動中アプリへの登録・切替または静的ホスト経由（`?kasc=`）で再生。レイヤーフィルタ（subsetString）は `where=` として引き継ぎ、`where=` は全ベクター行で使用可（クエリ系は SQL 評価、非クエリ系は `shared/where-eval.js` でクライアント評価）。未対応課題は GitHub Issues と `docs/qgis.html`・`features/v7.html` で管理
-  - **V8**: UIカスタマイズ — デプロイ先が `web/<engine>/ui.config.json` を各エンジンの index.html と同階層に置くだけで画面構成を調整できるテーマ。`hide`（機能の表示/非表示・タブとパネルの連動・ツールドックと開くボタン等の付属要素連動）・`defaults`（コントロール初期値を input/change イベント発火で JS 状態に同期）・`open`（起動タブ）・`helpUrl`（?ボタンのリンク先）を起動時1回適用する `shared/ui-config.js` が全6エンジン共通の正本。UI カスタマイズ管理画面 `web/admin/ui-config-admin.html`（`http://127.0.0.1:8510/admin/ui-config-admin.html`。CDN にも配信・ブラウザ保存で修正可）は実エンジンを iframe でライブプレビューし、各機能のチェックバッジで OFF→グレー化/復帰・「実際に隠す」確認モード、コントロール操作や一覧からの defaults 記録、JSON 生成→`POST/DELETE /api/ui-config/{engine}` で保存まで完結。`web/admin/` は CDN にも配信される（CDN では `/api` が無いためサーバー保存/削除ボタンは `../health` 未応答で自動的に無効化されるが、「ブラウザに保存」= `localStorage["kasugai.ui-config.<配置dir>"]` への書き込みは有効で、`initUiConfig` がファイルより優先して適用するため CDN 上でもブラウザ単位で修正できる）。詳細は `docs/ui-config.html`、内部仕様は `docs/tech/1-3-設定内部仕様.html`
-  - **V9**: ポータル — レイヤー管理ではなく目的別の大きなカード/ボタンで GIS 業務を完結させるタスク指向ポータル。`.kasc` に `portal:`/`view:`/`link:`/`html:` の4行形式を追加し、`shared/portal.js` が全6エンジンへ同一UIを提供。`view:` は可視性+スタイル+`where=`+カメラ+背景を束ねたプリセット、`link:` は外部リンクカード、`data-view/link/cam/base/clear/close` 属性でカスタムHTMLからGIS操作。詳細は `docs/use/1-9-ポータル.html`
-  - **V10**: 解析（計画）— AI チャット経由で空間解析を駆動するテーマ。解析エンジンは自前実装せず **QGIS Processing をバックエンドとして借りる**方針で、経路は3層: (1) 起動中 QGIS の Live Driver MCP（`/api/qgis-live/mcp` リレー）→ `pyeval` で `processing.run`（接続基盤は実装済・長時間解析の非同期化と結果受け渡し定型化が課題）、(2) `qgis_process` の headless サイドカー化（構想・無人/重い解析用）、(3) ブラウザ内の軽量解析（DuckDB-WASM spatial・spatialSelect/aggregateWithin/createBuffer・runCode＝一部実装済）。詳細は `docs/use/5-6-解析.html`
+  - **V8**: QGIS 双方向オーサリング — Canvas 側の操作・成果物を QGIS プロジェクトへ書き戻すテーマ。`.kasc` → QGIS 復元（`kascImport`）、Live 書き戻し、地物投入、カメラ/選択逆通知を含む。詳細は `docs/features/v8.html`
+  - **V9**: UIカスタマイズ — デプロイ先が `web/<engine>/ui.config.json` を各エンジンの index.html と同階層に置くだけで画面構成を調整できるテーマ。`hide`（機能の表示/非表示・タブとパネルの連動・ツールドックと開くボタン等の付属要素連動）・`defaults`（コントロール初期値を input/change イベント発火で JS 状態に同期）・`open`（起動タブ）・`helpUrl`（?ボタンのリンク先）を起動時1回適用する `shared/ui-config.js` が全6エンジン共通の正本。UI カスタマイズ管理画面 `web/admin/ui-config-admin.html`（`http://127.0.0.1:8510/admin/ui-config-admin.html`。CDN にも配信・ブラウザ保存で修正可）は実エンジンを iframe でライブプレビューし、各機能のチェックバッジで OFF→グレー化/復帰・「実際に隠す」確認モード、コントロール操作や一覧からの defaults 記録、JSON 生成→`POST/DELETE /api/ui-config/{engine}` で保存まで完結。`web/admin/` は CDN にも配信される（CDN では `/api` が無いためサーバー保存/削除ボタンは `../health` 未応答で自動的に無効化されるが、「ブラウザに保存」= `localStorage["kasugai.ui-config.<配置dir>"]` への書き込みは有効で、`initUiConfig` がファイルより優先して適用するため CDN 上でもブラウザ単位で修正できる）。詳細は `docs/ui-config.html`、内部仕様は `docs/tech/1-3-設定内部仕様.html`
+  - **V10**: ポータル — レイヤー管理ではなく目的別の大きなカード/ボタンで GIS 業務を完結させるタスク指向ポータル。`.kasc` に `portal:`/`view:`/`link:`/`html:` の4行形式を追加し、`shared/portal.js` が全6エンジンへ同一UIを提供。`view:` は可視性+スタイル+`where=`+カメラ+背景を束ねたプリセット、`link:` は外部リンクカード、`data-view/link/cam/base/clear/close` 属性でカスタムHTMLからGIS操作。詳細は `docs/use/1-9-ポータル.html`
+  - **V11**: 解析（計画）— AI チャット経由で空間解析を駆動するテーマ。解析エンジンは自前実装せず **QGIS Processing をバックエンドとして借りる**方針で、経路は3層: (1) 起動中 QGIS の Live Driver MCP（`/api/qgis-live/mcp` リレー）→ `pyeval` で `processing.run`（接続基盤は実装済・長時間解析の非同期化と結果受け渡し定型化が課題）、(2) `qgis_process` の headless サイドカー化（構想・無人/重い解析用）、(3) ブラウザ内の軽量解析（DuckDB-WASM spatial・spatialSelect/aggregateWithin/createBuffer・runCode＝一部実装済）。詳細は `docs/use/5-6-解析.html`
+  - **V12**: WebGIS 公開基盤・開発環境基盤（次期メインテーマ）— Canvas の完全 AI 対応と、開発方針のプラグイン化を進める。外部 AI がデータ取得・Inspector 設定・GIS 構築・プラグイン開発・検証まで行えるようにし、本体コアとユーザー独自開発を分離する。利用者の多い汎用機能だけを本体標準機能へ取り込む。不足機能と昇格基準は `docs/use/7-3-開発基盤.html` を正本として整理する
 - ドキュメント構成: NAVI の項目単位で `docs/use/N-N-名前.html`（使い方）・`docs/tech/N-N-名前.html`（技術資料）に1項目1ファイルで分ける（`docs/nav.js` の章立てが正）。`features/` 配下はバージョンテーマの履歴ページ（V0/V1/V7）のみ残し、旧 URL はスタブで転送。バージョン横断の実装詳細は **V0: システム基本構成**（`features/v0.html`）に集約する
 - リリースは 4.x〜5.x 系（4.0.0, 4.1.0, ...）で進める
 - ハッカソン提出は「**V3（AI 連携）の強化**」として位置づける（詳細は `hackathon.html`）。提出可能状態の条件:
   - Cloud Run 上に KASUGAI Canvas（静的配信）＋GIS 保存 API＋`/api/gemini`（内蔵AI向けキー隠蔽プロキシ）が稼働し、`GEMINI_API_KEY` で審査員キーレスの AI 利用ができる
-  - ブラウザ内蔵AI（Gemini function calling・92ツール宣言を環境で絞り込み）によるサンプルデータ生成・資料生成＋パーマリンク（`showReport`/`buildShareUrl`）が動作する
+  - ブラウザ内蔵AI（Gemini function calling・98ツール宣言を環境で絞り込み）によるサンプルデータ生成・資料生成＋パーマリンク（`showReport`/`buildShareUrl`）が動作する
   - 審査用公開URLが維持され、「○○の資料を作って」→ レイヤー自動構成 → FlyTo → 資料出力のデモが通しで動く
 
 ## バージョン管理手順
@@ -76,7 +78,7 @@
 - **ブラウザ検証を始める前に、まず Chrome がインストール済みか確認する**。Playwright 管理ブラウザ（`ms-playwright/` キャッシュ）が空でも、`chromium.launch({ channel: 'chrome' })`・`channel: 'msedge'` で OS インストール済みブラウザをそのまま headless 起動できる。Chrome → Edge の順で探し、両方無い場合だけ `npx playwright install` で取得する（重いダウンロードを避け、まず既存ブラウザを使う）
 - 検証は「変更した機能が実際に動くこと」に加え、既存機能への影響（回帰）も対象とする
 - **QML/スタイル描画の検証は背景地図なしで行う**。地図の文字・道路・色と地物描画が混同して誤診するため、検証用 .kasc には `base: ベースマップなし | none`（URL の代わりにモード指定 `none`）を書くか、画面上で「ベースマップなし」を選択してからスクリーンショット・目視判定を行う（`qml-text` スキルの「背景なし検証手順」と同じ規約。透明が必要なら `transparent` も可）
-- **QML 描画変更時は QGIS↔Canvas のペア・スクリーンショット比較を行う**（機能リプレイだけで完了としない）。ハーネス `web/verify/results/qgis-vs-canvas/compare.mjs` が、live-drive 経由で QGIS 地図キャンバスを bbox 設定→`screenshot` 取得し、Canvas 側を同一範囲・同一解像度で Playwright 撮影する。全層モードと単層（solo）モードがあり、差異はまず単層で犯レイヤを特定する。Canvas 単体撮影は同ディレクトリ `_canvas_only.mjs`（`NOBASE`/`CANVAS_PORT`/`kasc:` 指定可）。結果はリポジトリルートの `.devin/RESULTS.archive.md` に「一致/許容近似/未対応/回帰」で記録する（`.devin/RESULTS.md` は課題引継ぎ台帳なので混在させない）。詳細手順・ポート区別・エンジン別 NOBASE/solo/カメラ要領・QGIS セッション選別規約は `qml-spec` スキルの「QGIS↔Canvas スクリーンショット比較」節を参照
+- **QML 描画変更時は QGIS↔Canvas のペア・スクリーンショット比較を行う**（機能リプレイだけで完了としない）。ハーネス `web/verify/results/qgis-vs-canvas/compare.mjs` が、live-drive 経由で QGIS 地図キャンバスを bbox 設定→`screenshot` 取得し、Canvas 側を同一範囲・同一解像度で Playwright 撮影する。全層モードと単層（solo）モードがあり、差異はまず単層で犯レイヤを特定する。Canvas 単体撮影は同ディレクトリ `_canvas_only.mjs`（`NOBASE`/`CANVAS_PORT`/`kasc:` 指定可）。判定（一致/許容近似/未対応/回帰）と根拠画像は実施 run の `result.json` / `result.md` に記録し、後続作業が必要な項目だけ `.devin/RESULTS.md` に課題登録する。詳細手順・ポート区別・エンジン別 NOBASE/solo/カメラ要領・QGIS セッション選別規約は `qml-spec` スキルの「QGIS↔Canvas スクリーンショット比較」節を参照
 - サーバー側の変更は起動して実リクエスト（curl 等）で確認する
 - 検証用の一時ファイル・スクリプトはシステムの temp ディレクトリ（Windows: `%TEMP%`）に置く。`.testtmp/` は gitignore 対象パスのためエージェントのファイル作成ツールで書き込めず、使わないこと（シェルのリダイレクトで生成する分には可）
 - **注意**: Git Bash で `>nul` と書くとカレントに `nul` という実ファイルが作られる。これが `web/` 内に残ると Cloud Build の `COPY web` が "operation not permitted" で失敗する（実際に発生）。リダイレクトは `> /dev/null` か `> /tmp/xxx.log` を使う
@@ -245,9 +247,10 @@ AI機能は「操作の影響範囲」でティアを分ける。**誰でも使�
 
 ```
 【外部エージェント → ブラウザ】（外から操る）
-  MCP クライアント ─POST /mcp/<project>─→ bridge-hub :8511 ─→ ブラウザが long-poll 受信
-    (ユーザーが共有ON)                  /mcp/browser/actions        ↓ executeChatTool
-                                                  ↑ /mcp/browser/results
+  MCP クライアント ─POST /mcp/<project>─→ Canvas :8510 ─→ ブラウザが同一オリジン long-poll
+    (ユーザーが共有ON)                    /mcp/browser/actions       ↓ executeChatTool
+                                                    ↑ /mcp/browser/results
+  静的/CDN 版は Canvas サーバーが無いため、MCP クライアント → bridge-hub :8511 を使う
   Devin Desktop / Copilot CLI / curl ─POST /api/command─→ アプリ本体 :8510 (local tier)
                                                   ↓ executeChatTool
 
@@ -258,9 +261,9 @@ AI機能は「操作の影響範囲」でティアを分ける。**誰でも使�
        └─ antigravity → agy (stream-json +MCP)                 → Antigravity
 ```
 
-- **直接MCP（外部MCPクライアント→Canvas）**: ユーザーが AI → データソースの「ローカル MCP 接続」を明示的に ON にした時だけ、ブラウザが `activeChatTools` を bridge-hub（8511）へ登録する。MCP tools/call はハブからブラウザへ配送し、`executeChatTool` の実結果を MCP 応答へ返す。CDN/WebGIS とアプリ版で同じハブを使い、共有OFFまたはページ終了でセッションを解除/失効させる。ツールは実行環境の capabilities で絞り、破壊的操作の確認ダイアログを維持する。登録・poll/result API は信頼済み Canvas Origin のみ許可し、ハブは loopback のみで待受ける
+- **直接MCP（外部MCPクライアント→Canvas）**: ブラウザが `activeChatTools` を公開する。ローカルアプリ版では既定で ON（ページセッション内で OFF 可能）とし、Canvas 本体（8510）の `/mcp/<project>` と同一オリジン `/mcp/browser/*` を使い、ブラウザの Local Network Access 許可や bridge-hub に依存しない。静的/CDN 版は起動時の Local Network Access プロンプトを避けるため明示 ON を既定とし、bridge-hub（8511）を使う。MCP tools/call はブラウザへ配送し、`executeChatTool` の実結果を MCP 応答へ返す。URL の project は共有開始時のセッション識別子で、`switchProject` 後も接続を維持する。共有OFFまたはページ終了でセッションを解除/失効させる。ツールは実行環境の capabilities で絞り、破壊的操作の確認ダイアログを維持する。登録・poll/result API は信頼済み Canvas Origin のみ許可し、ローカル MCP は loopback のみで待受ける。`activeChatTools` に統合済みの外部 MCP（QGIS Live 等）は接続中の宣言だけ共有され、書き込み系は `mcpAllowWrite` ゲートに従う。`savePlugin` は確認後にブラウザー内へ保存・有効化、`publishPlugin` は全利用者向けの `PLUGIN/` 配布となるため個別の最終確認を維持する
 
-- **外向き（エージェント→ブラウザ）**: `/api/command`（local ティアのみ・capabilities feature `remoteCommand`）はエージェント中立の中継キュー。MCP で直接接続する場合は bridge-hub の `/mcp/<project>` を使い、共有ON時にブラウザがツール登録・実行結果往復を担当する。両経路とも `executeChatTool` と確認ダイアログを共有する
+- **外向き（エージェント→ブラウザ）**: `/api/command`（local ティアのみ・capabilities feature `remoteCommand`）はエージェント中立の中継キュー。MCP で直接接続する場合、local ティアは Canvas 本体 `/mcp/<project>`、静的/CDN は bridge-hub `/mcp/<project>` を使い、共有ON時にブラウザがツール登録・実行結果往復を担当する。両経路とも `executeChatTool` と確認ダイアログを共有する
 - **内向き（ブラウザ→エージェント）**: プロトコルは共通（POST /agent → `{reply,actions:[{name,args}]}`）だが、エージェント固有の呼び出し部は `server/src/bridge/` のプロバイダ別実装（copilot.rs・devin.rs・antigravity.rs）。ハブは `bridge-hub.exe`（`server/src/bin/bridge-hub.rs`・bridge-hub.zip 配布・アプリ・CDN 共通の1本・8511）がプロバイダを振り分ける。新規エージェントはこのプロトコルに合うプロバイダ実装を `bridge/` に1本追加し、mod.rs の `PROVIDERS` に登録する形で接続する
 - **チャットプロバイダのタグ分類は3系統で統一**（qgis_live_harness geo_driver と同じ規則。新規プロバイダはいずれかに合わせる）:
   - `【API】` — ブラウザが LLM API を直叩きしツールループを Canvas 側で回す（gemini/openai互換/sakura/anthropic/azure/copilotapi=GitHub Copilot 直接API）
@@ -277,7 +280,7 @@ AI機能は「操作の影響範囲」でティアを分ける。**誰でも使�
 - Rust サーバーは原則として静的ファイル配信のみとし、独自 API は追加しない
 - ただし以下はこの制限から除く:
   - バージョンアップ関連の API (`/api/update/*`)、アプリ終了用の `/api/shutdown`、起動確認用の `/health`
-  - **ローカル開発向けの高権限 API**: `/api/capabilities`（能力通知）、`/api/fetch`（CORSプロキシ）、`/api/mcp`（リモート MCP 中継。`/api/fetch` と同じ SSRF ポリシー）、`/api/reinfolib`（不動産情報ライブラリ API 中継。`https://www.reinfolib.mlit.go.jp/ex-api/external/` 配下限定・`Ocp-Apim-Subscription-Key` はクライアント BYO ヘッダまたは環境変数 `REINFOLIB_API_KEY` を注入）、`/api/plugins`（PLUGIN/ へのプラグイン書き込み・削除）、`/api/files`（`projects/<id>/canvas_data/` へのファイル書き込み・一覧・削除）、`/api/local-file`（.kasc 内の Windows 絶対パス・UNC・file: URL、および登録情報から原本フォルダが分かる外部プロジェクトのルート外相対パスを親ディレクトリ基準で配信する読み取り専用 API。GIS データ系拡張子限定・Range 対応・CORS はホスト版エンジン/ループバックのみで Origin null は拒否）。これらはローカルサーバー（127.0.0.1）前提の機能であり、公開環境（Pages/Workers）では無制限の書き込み・fetchを無認証で提供してはならない。bridge-hub の `/mcp/browser/*` は別プロセスの loopback API で、Canvas Origin 許可とユーザー明示の共有ONを必須とする
+  - **ローカル開発向けの高権限 API**: `/api/capabilities`（能力通知）、`/api/fetch`（CORSプロキシ）、`/api/mcp`（リモート MCP 中継。`/api/fetch` と同じ SSRF ポリシー）、`/mcp`・`/mcp/{project}`・`/mcp/browser/*`（Canvas 本体内の直接 MCP server。local/loopback 限定、Canvas Origin 許可とユーザー明示の共有ONを必須とする）、`/api/reinfolib`（不動産情報ライブラリ API 中継。`https://www.reinfolib.mlit.go.jp/ex-api/external/` 配下限定・`Ocp-Apim-Subscription-Key` はクライアント BYO ヘッダまたは環境変数 `REINFOLIB_API_KEY` を注入）、`/api/plugins`（PLUGIN/ へのプラグイン書き込み・削除）、`/api/files`（`projects/<id>/canvas_data/` へのファイル書き込み・一覧・削除）、`/api/local-file`（.kasc 内の Windows 絶対パス・UNC・file: URL、および登録情報から原本フォルダが分かる外部プロジェクトのルート外相対パスを親ディレクトリ基準で配信する読み取り専用 API。GIS データ系拡張子限定・Range 対応・CORS はホスト版エンジン/ループバックのみで Origin null は拒否）。これらはローカルサーバー（127.0.0.1）前提の機能であり、公開環境（Pages/Workers）では無制限の書き込み・fetchを無認証で提供してはならない。Canvas 本体と bridge-hub の MCP 登録・poll/result API は信頼済み Canvas Origin のみ許可する
   - `/api/fetch` は SSRF 対策としてプライベート/ループバック/リンクローカル等への接続を既定で拒否する（ホスト名は名前解決してIPで判定）。LAN内データソースは exe 隣の `kasugai_canvas.fetch.json` に `{"allow":["192.168.0.0/16","my.server.local","127.0.0.1"]}` のように許可リスト（ホスト名・個別IP・IPv4 CIDR）を書いて有効化する。`/api/mcp` も同じ判定を使う
 - 地図タイル・検索等の外部 API へのアクセスは、ブラウザから直接呼ぶか、CORS 対応を前提とする
 
