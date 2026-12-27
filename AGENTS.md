@@ -1,5 +1,15 @@
 # KASUGAI Canvas — 開発ルール
 
+## コア方針(QGIS↔Web 連携思想)
+
+連携の正本は `C:\devin\AGENTS.md` の「コア方針 — QGIS↔Web 連携思想」。Canvas における意味づけ:
+
+- **Canvas は QGIS プロジェクトの写像の再生系**であり、編集機能を再実装しない。編集・生成は QGIS が唯一の正本として担い、Canvas は表示・配布・高速ビューア(3D Tiles 等の重いコンテンツのメイン表示)に専念する
+- **`.kasc`+`canvas_data/` はエンジン非依存の写像形式** — これがあるからマルチエンジン(Cesium/MapLibre/OpenLayers/Leaflet/GSI Maps/Navara)と配布形態(ローカルアプリ/canvas-server.exe 同梱エクスポート/静的ホスト/CDN/Cloud Run)の交換可能性が成立する。特定エンジン・特定配布形態に固有の意味論を形式へ持ち込まない
+- **逆方向は往復であって再編集ではない**: Canvas→QGIS は `.kasc` 書き戻し(KASC Import 経由)に限定する。`web/PLUGIN/qgis-import/` 等の連携もこの原則に従う
+- **AI 操作のコアは自己記述性**: Canvas 本体 MCP(`:8510/mcp/<project>`)・bridge-hub・CHAT_TOOLS・`registerProject` 等の公開面は、外部 AI が人間の仲介なしに機能を発見・呼出・検証できることを設計条件として維持する
+- 完成度は **写像の忠実度**(QML/プロジェクト再現率 = qml-style.js 系の責務) × **制御の到達度**(AI 検証カバレッジ)で測り、外側の UI 追加よりこの2指標を優先する
+
 ## バージョン採番方針
 
 - **メジャーバージョンの機能テーマ**（採番の区切りが実装に後追いした箇所があるため、機能面での位置づけは以下を正とする）:

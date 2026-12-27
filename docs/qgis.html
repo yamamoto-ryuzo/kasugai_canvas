@@ -17,6 +17,11 @@
       <p>本ページは <code>geo_webview</code> による QGIS→Canvas エクスポートの<strong>実装済みの再現範囲</strong>をまとめる。
       連携の基本方針・将来構想は <a href="features/v7.html#連携アーキテクチャ">QGIS連携 — 連携アーキテクチャ</a>、
       描画性能とデータ形式の既定は <a href="performance.html">描画性能とデータ形式の整備方針</a> を参照。</p>
+      <p><strong>前提となるコア方針</strong>: QGIS プロジェクトを唯一の正本とし Canvas はその写像の再生系とする
+      (編集機能は再実装しない。逆方向は <code>.kasc</code> 書き戻しの往復に限定)。
+      再現範囲の拡大はこの「写像の忠実度」を上げる作業であり、連携の完成度は 写像の忠実度 × 制御の到達度(AI 検証カバレッジ)で測る。
+      方針の正本は <a href="features/v7.html#コア方針">QGIS連携 — コア方針</a> を参照。</p>
+
       <h2 id="qgis連携実装状況">QGIS連携：実装済みの再現範囲</h2>
       <p>QGIS プラグイン <code>geo_webview</code> の <code>kasugaiExport</code>
       （パネル「KASUGAI」ボタン / <code>GET :8089/kasugai</code> / bridge

@@ -2,7 +2,18 @@
 
 ローカルPC・ブラウザ完結で動作する 2D/3D データ可視化システム「KASUGAI Canvas」です。Re:Earth GeoSuite と上位互換の GIS 基本機能に加え、KASUGAI 独自の FLY 機能・AIチャット（Gemini連携）を備えています。
 
-フロントエンドは **純粋な CesiumJS** に整理されており、`web/` ディレクトリを任意の HTTP サーバーに置くだけで動作します。最小限の Rust（Axum）サーバーは `web/` および `projects/` を静的に配信するためのオプションです。
+## コア方針 — QGIS プロジェクトの写像としての Canvas
+
+**QGIS プロジェクトを唯一の正本とし、Canvas はその写像（mapping）の再生系です。編集機能は再実装しません**（編集・生成 = QGIS / 表示・配布 = Canvas）。QGIS プラグイン `geo_webview` がレイヤーツリー・スタイル（.qml）・表示状態を `.kasc`+`canvas_data/` へエクスポート（または `/live/kasc` でオンデマンド生成）し、Canvas はそれを再生します。
+
+`.kasc` は**エンジン非依存の写像形式**であり、これが本システムの交換可能性の根拠です:
+
+- **マルチエンジン**: CesiumJS（メイン）・MapLibre・OpenLayers・Leaflet・GSI Maps※調整中・Navara の6エンジンで同じ `.kasc` を再生
+- **マルチ配布形態**: ローカルアプリ（Rust サーバー）・`canvas-server.exe` 同梱エクスポート（受け取り側はダブルクリックのみ）・静的ホスト・CDN ホスト版・Cloud Run
+
+連携思想の正本はワークスペース全体の整備指針（`C:\devin\AGENTS.md`「コア方針 — QGIS↔Web 連携思想」）にあり、完成度は **写像の忠実度（QML/プロジェクト再現率） × 制御の到達度（AI 検証カバレッジ）** で測ります。
+
+フロントエンドは `web/` ディレクトリを任意の HTTP サーバーに置くだけで動作します。最小限の Rust（Axum）サーバーは `web/` および `projects/` を静的に配信するためのオプションです。
 
 ## ドキュメント
 
