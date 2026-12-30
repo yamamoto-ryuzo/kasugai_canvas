@@ -3,6 +3,7 @@
 
 import argparse
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -30,6 +31,90 @@ WEB_DIR = ROOT / "web"
 INSTALLER_SCRIPT = ROOT / "installer" / "kasugai_canvas.nsi"
 # 公開ドキュメントは docs/ 配下（GitHub Pages ソース）。バージョン同期の対象
 DOCS_DIR = ROOT / "docs"
+
+DEVELOPER_WORKSPACE_STATE_REL = ".agents/kasugai-template-state.json"
+
+
+def _write_developer_workspace_zip(workspace_dir: Path, zip_path: Path) -> None:
+    """geo_webview の即時配置/後取得 fallback 用 AI ワークスペース ZIP を作る。
+
+    geo_webview 側は配置時ハッシュを state ファイルへ記録し、未編集の
+    テンプレート README とユーザー編集済みファイルを区別する。canvas-server
+    は ZIP を展開するだけなので、同じ state を ZIP 内へ生成して同梱する。
+    state ファイル自体はテンプレート正本へは置かない。
+    """
+    workspace_dir = workspace_dir.resolve()
+    state_files = {}
+    workspace_files = []
+    for workspace_file in sorted(workspace_dir.rglob("*")):
+        if not workspace_file.is_file():
+            continue
+        rel = workspace_file.relative_to(workspace_dir).as_posix()
+        if rel == DEVELOPER_WORKSPACE_STATE_REL:
+            continue
+        data = workspace_file.read_bytes()
+        workspace_files.append((workspace_file, rel))
+        state_files[rel] = hashlib.sha256(data).hexdigest()
+    zip_path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as archive:
+        for workspace_file, rel in workspace_files:
+            archive.write(workspace_file, arcname=rel)
+        state = {
+            "name": "kasugai-canvas-developer-workspace",
+            "version": 1,
+            "files": state_files,
+        }
+        archive.writestr(
+            DEVELOPER_WORKSPACE_STATE_REL,
+            json.dumps(state, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
+
+
+def _write_optional_export_assets(web_dir: Path) -> None:
+    """geo_webview export 側で後から取得できる任意アセットを生成する。
+
+    canvas-server.exe は小型の workspace ZIP / ui.config サンプルを
+    埋め込みフォールバックとして include_bytes! で参照するため、
+    cargo build より先に最新化する必要がある。
+    """
+    workspace_dir = web_dir / "developer-workspace"
+    if not (workspace_dir / "AGENTS.md").is_file():
+        raise FileNotFoundError(
+            f"developer-workspace テンプレートがみつかりません: {workspace_dir}")
+    for workspace_zip_path in (
+            WEB_DIR / "download" / "canvas-developer-workspace.zip",
+            DOWNLOAD_DIR / "canvas-developer-workspace.zip"):
+        _write_developer_workspace_zip(workspace_dir, workspace_zip_path)
+        print(
+            "canvas-developer-workspace.zip を作成しました: "
+            f"{workspace_zip_path.stat().st_size} bytes",
+            flush=True)
+    ui_config_source = web_dir / "cesium" / "ui.config.sample.json"
+    if not ui_config_source.is_file():
+        raise FileNotFoundError(
+            f"ui.config サンプル正本がみつかりません: {ui_config_source}")
+    ui_config_text = ui_config_source.read_text(encoding="utf-8")
+    ui_config_source_note = (
+        "  // このファイルを `ui.config.json` にリネームして index.html と\n"
+        "  // 同じフォルダに置くと有効になります(エンジンごとに配置)。")
+    ui_config_export_note = (
+        "  // このファイルを `ui.config.json` にリネームしてこのフォルダ\n"
+        "  // (.kasc と同じ場所)に置くと、内包エンジンでも CDN ホスト版でも\n"
+        "  // 全エンジンへまとめて適用されます(エンジンを起動するこのフォルダの\n"
+        "  // http 配信が前提。file:// 直開きでは読み込めません)。")
+    if ui_config_source_note not in ui_config_text:
+        raise RuntimeError(
+            "ui.config サンプル正本の説明文が想定と異なります: "
+            f"{ui_config_source}")
+    ui_config_text = ui_config_text.replace(
+        ui_config_source_note, ui_config_export_note, 1)
+    ui_config_sample = WEB_DIR / "download" / "ui.config.sample.json"
+    ui_config_sample.parent.mkdir(parents=True, exist_ok=True)
+    ui_config_sample.write_text(ui_config_text, encoding="utf-8")
+    shutil.copyfile(ui_config_sample, DOWNLOAD_DIR / "ui.config.sample.json")
+    print(
+        "ui.config.sample.json を生成しました: "
+        f"{ui_config_sample.stat().st_size} bytes",
+        flush=True)
 
 
 def _get_cargo_version() -> str:
@@ -449,6 +534,9 @@ def build_release() -> None:
     print("更新チャンネル: 公開(main)", flush=True)
     sync_versions(write_latest=False)
     check_versions(check_latest=False)
+    # canvas-server.exe が include_bytes! で参照する任意アセットを先に最新化する。
+    # 先に cargo build すると埋め込みフォールバックだけが一世代古くなる。
+    _write_optional_export_assets(ROOT / "web")
     subprocess.run(["cargo", "build", "--release"], cwd=SERVER_DIR, check=True)
     if not TARGET_EXE.exists():
         raise FileNotFoundError(f"ビルド済み実行ファイルがみつかりません: {TARGET_EXE}")
@@ -475,9 +563,10 @@ def build_release() -> None:
 
     # サーバレス export 利用者がローカルに独自エンジン環境を構築できるよう、
     # エンジン本体(web/ の実行に必要な部分だけ)を canvas-engine.zip として配布する。
-    # download/・projects/・verify/・admin/・テストページはエンジン再生に不要なため除外
+    # download/・projects/・verify/・admin/・テストページはエンジン再生に不要なため除外。
+    # developer-workspace/ は AI workspace 側の独立配布物であり、エンジン配布へ混入させない。
     web_dir = ROOT / "web"
-    engine_exclude_dirs = {"download", "projects", "verify", "admin", "vendor"}
+    engine_exclude_dirs = {"download", "projects", "verify", "admin", "vendor", "developer-workspace"}
     engine_exclude_files = {"portal-test.html", "test-import.html", "verify-test.kasc"}
     for engine_zip_path in (WEB_DIR / "download" / "canvas-engine.zip",
                             DOWNLOAD_DIR / "canvas-engine.zip"):

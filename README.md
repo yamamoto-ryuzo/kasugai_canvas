@@ -66,7 +66,7 @@ Cloud Run へのデプロイ（control: 5/6/7）は `agent/Dockerfile` と `agen
 
 ## ローカルサーバー API（オプション）
 
-Rust サーバーは静的配信に加えて、ローカル開発向けの高権限 API を提供します（公開環境の Pages/Workers では提供しません）。フロントエンドは `/api/capabilities` で能力を検出し、ツール・UI を出し分けます。
+配布形態は「静的/CDNのみ」「CDN＋ローカルアプリ」「Cloud Run/Workers 等のサーバー機能付き」に分かれます。Rust サーバーはローカルアプリ向けの高権限 API を提供し、ホスト版では各 Pages/Workers/Cloud Run の API 実装が公開可能な機能だけを提供します。フロントエンドは `/api/capabilities` の feature 一覧で実際の能力を検出し、ツール・UI を出し分けます。静的/CDNのみでは外部 OGC サービスへ直接接続するため、配信元の CORS 許可が必要です。
 
 | エンドポイント | 内容 |
 |---|---|
@@ -82,7 +82,7 @@ Rust サーバーは静的配信に加えて、ローカル開発向けの高権
 
 ## バージョン管理
 
-現在のバージョンは **7.4.6** です。バージョン番号の正本は `server\Cargo.toml` の `package.version` とし、変更履歴は [CHANGELOG.md](CHANGELOG.md) で管理します。
+現在のバージョンは **7.4.7** です。バージョン番号の正本は `server\Cargo.toml` の `package.version` とし、変更履歴は [CHANGELOG.md](CHANGELOG.md) で管理します。
 
 公開・リリース管理は次の場所で行います。
 

@@ -52,9 +52,27 @@
         <li><strong>プラグイン宣言</strong>: <code>plugin: id | name=表示名 | url=canvas_data/xxx.js | after=layers</code> でプロジェクトごとに有効化できます。クロスオリジン JS はコード確認ダイアログを挟みます</li>
         <li><strong>パネル/データ API</strong>: <code>registerPanel</code>・<code>bindLayerView</code>・<code>listLayers</code>・<code>setLayerOrder</code>・<code>setLayersVisible</code> に加え、<code>registerPluginLayer</code>・<code>setPluginLayerData</code>・<code>removePluginLayer</code>・<code>loadLayerGeoJson</code> を全エンジン共通で提供します</li>
         <li><strong>AI 開発ルート</strong>: AI 生成 → IndexedDB 草稿 → <code>.kasp</code> 出力 → レビュー → <code>PLUGIN/</code> またはプロジェクト同梱配布の昇格ルートがあります</li>
+        <li><strong>AI 開発ワークスペース</strong>: <code>web/developer-workspace/</code> を正本に、geo_webview のエクスポート物では <code>AGENTS.md</code> と <code>.agents/skills/</code> を Export 時点で即時配置し、取得失敗時やチェック OFF 時も canvas-server 経由で後ダウンロードできます。ZIP 展開ルートを AI エージェントのワークスペースとして開けば、プラグイン開発・検証・配布の手順をそのまま読めます</li>
         <li><strong>外部 AI 入口</strong>: ローカルアプリは <code>http://127.0.0.1:8510/mcp/&lt;project&gt;</code>、ブラウザ WebGIS は bridge-hub <code>:8511</code> 経由で MCP 接続できます。実行は常にブラウザ側です</li>
         <li><strong>参考実装</strong>: <code>web/projects/default/canvas_data/plugins/unified-layers.js</code> は全レイヤを1つの仮想統合レイヤとして表示し、<code>relational-mixed-layers.js</code> は A/B/C リレーションと混合ジオメトリ論理レイヤを表示します。どちらも全エンジンで検証しています</li>
       </ul>
+
+      <h3>🤖 AI 開発ワークスペースの即時配置と後取得 fallback（実装済み）</h3>
+      <p>Canvas 側の正本は <code>web/developer-workspace/</code> です。ここには、エクスポート済みプロジェクトを AI 開発ワークスペースとして使うための <code>AGENTS.md</code> と、Devin CLI 等が標準配置として認識できる <code>.agents/skills/&lt;name&gt;/SKILL.md</code> を置きます。現在のスキルは <code>canvas-plugin-development</code>（プラグイン作成）・<code>canvas-plugin-verification</code>（動作確認）・<code>canvas-project-distribution</code>（ZIP/静的配布）です。</p>
+      <pre class="text"><code>&lt;export-root&gt;/
+  AGENTS.md
+  .agents/
+    manifest.json
+    skills/
+      canvas-plugin-development/SKILL.md
+      canvas-plugin-verification/SKILL.md
+      canvas-project-distribution/SKILL.md
+  kasugai_canvas.kasc
+  canvas_data/
+    plugins/README.md</code></pre>
+      <p>geo_webview は、AI workspace チェックが有効な Export 時点でこのテンプレートを出力ルートへ即時配置します。インストール済み/開発用 Canvas の <code>web/developer-workspace/</code> を優先し、無ければ geo_webview プラグイン同梱の <code>bin/canvas-developer-workspace.zip</code> を使います（Canvas 配布の ZIP は追加 fallback）。コピーはテンプレート状態の sha256 でユーザー編集・削除を保護しながら未編集ファイルだけを更新へ追従させます。取得失敗時は Export を成功扱いのまま警告へ記録し、ランチャー <code>index.html</code> の AGENTS 取得ボタンから <code>POST /api/setup-developer-workspace</code> で後取得できます。CDN 未同期・オフライン・到達不能時は、小型アセットを canvas-server.exe に埋め込んだフォールバックを使うため、公開同期前でもボタンから配置できます。canvas-server 経由の手動リンクも <code>GET /api/setup-developer-workspace/download</code> / <code>GET /api/setup-ui-config/download</code> へ切り替わります。展開は <code>AGENTS.md</code>・<code>.agents/</code>・<code>canvas_data/plugins/README.md</code> のホワイトリスト限定で、既存ファイルは上書きしません。canvas-server は Markdown などのテキスト応答へ <code>charset=utf-8</code> を明示するため、<code>AGENTS.md</code> をブラウザ/WebView2で開いても文字化けしません。UI 設定サンプルは Export 時に未存在なら配置され、fallback として <code>POST /api/setup-ui-config</code> も利用できます。即時配置済みならエクスポート ZIP にも通常ファイルとして同梱されます。</p>
+      <p>エンジン本体も Export 時点の即時配置式です。geo_webview の Web タブにある <strong>Engine distribution (canvas-engine.zip)</strong> チェック（既定 ON）は、AI workspace とは独立して、Export 時に canvas-engine.zip 相当のエンジン実行ファイルを配置し新規エクスポート ZIP へ含めるかを制御します。取得元はローカル Canvas <code>web/</code>・ローカル <code>canvas-engine.zip</code>・ホスト版 ZIP の順です。取得失敗時は <code>index.html</code> と <code>&lt;engine&gt;.html</code> のエンジン取得ボタンが canvas-server の <code>POST /api/setup-engine</code> を呼ぶ fallback になります。チェック OFF 時も <code>index.html</code> にはエンジン個別ではなく canvas-engine.zip 一括の後取得ボタンが残ります（個別 <code>&lt;engine&gt;.html</code> の setup 節は省略）。OFF でも既存エンジンは削除されず、CDN ホスト版エンジンへのリンクは残ります。オフライン配布を作りたい場合は ON のまま ZIP を作り、データ中心の軽量配布では OFF にする運用ができます。<code>canvas-engine.zip</code> にはエンジン単独利用向けの root <code>index.html</code> も入りますが、Export 配置ではプロジェクトランチャーの root <code>index.html</code> を上書きせず、canvas-server の後取得 API でも既存 <code>index.html</code> を保持します。<code>web/developer-workspace/</code> は engine ZIP に含めず、AI workspace は独立したチェック/API で配布します。</p>
+      <p>このワークスペースでの開発対象は、QGIS プロジェクトの写像である <code>.kasc</code>/<code>canvas_data/</code> の直接編集ではなく、<code>canvas_data/plugins/</code> に置くプロジェクト同梱プラグインです。<code>AGENTS.md</code> にはこの境界と、<code>plugin: id | url=canvas_data/plugins/xxx.js</code> でプロジェクトへ接続する基本形を明示しています。</p>
 
       <h3>🧩 標準プラグイン例: 統合レイヤ</h3>
       <pre class="text"><code>plugin: unified-layers | name=統合レイヤ | url=canvas_data/plugins/unified-layers.js | after=layers</code></pre>
@@ -75,7 +93,7 @@
           <tr><td>プラグイン manifest</td><td><code>apiVersion</code>・対応エンジン・最低 Canvas バージョン・依存関係・要求権限・作者/ライセンス・ハッシュまたは署名を <code>.kasp</code>/<code>manifest.json</code> で明示する</td><td>未整備</td><td>最優先</td></tr>
           <tr><td>権限モデル</td><td>外部 fetch、ファイル保存、プラグイン公開、QGIS 書き込み、MCP 接続、ローカルストレージ等を個別権限として表示し、プロジェクト単位で許可/拒否する</td><td>確認ダイアログ中心</td><td>最優先</td></tr>
           <tr><td>AI 公開面の完全化</td><td>既存 API だが AI ツール化されていない <code>setLayerOrder</code>、theme/view/portal/dashboard 操作などを宣言へ揃える。MCP ツール schema と API バージョンを安定化する</td><td>一部未公開</td><td>最優先</td></tr>
-          <tr><td>プラグイン開発 UX</td><td>公式テンプレート、型定義、エラー境界、ログビューア、ホットリロード、最小単体テスト、Playwright 検証雛形を用意する</td><td>部分的</td><td>高</td></tr>
+          <tr><td>プラグイン開発 UX</td><td>公式テンプレートは geo_webview エクスポートへの同梱済み。型定義、エラー境界、ログビューア、ホットリロード、最小単体テスト、Playwright 検証雛形を用意する</td><td>一部実装</td><td>高</td></tr>
           <tr><td>パッケージ管理</td><td><code>.kasp</code> のインポート時差分レビュー、版更新、ロールバック、依存解決、同一 ID の更新判定を行う</td><td>出力/取込のみ</td><td>高</td></tr>
           <tr><td>公開前プリフライト</td><td>.kasc 行の URL 実在確認、CORS、認証要否、秘密情報混入、データ容量、ライセンス/出典、プラグイン互換性、描画件数と性能を検査する</td><td>未整備</td><td>高</td></tr>
           <tr><td>全エンジン検証</td><td>プラグインを Cesium / MapLibre / OpenLayers / Leaflet / GSI Maps / Navara で自動検証するマトリクスを CI 化する</td><td>手順あり・CI 未統合</td><td>高</td></tr>

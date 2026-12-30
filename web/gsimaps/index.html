@@ -436,6 +436,10 @@
       document.querySelectorAll(".tab-pane").forEach(p => { p.hidden = p.id !== `pane-${btn.dataset.tab}`; });
     });
   }
+  // 他エンジンと同じタブ切替 API(地物クリック/WMS属性到着時の自動切替用)
+  window.switchPanelTab = name => {
+    document.querySelector(`#tabs .tab[data-tab="${name}"]`)?.click();
+  };
   document.querySelector("#settings-open").addEventListener("click", () => {
     const w = document.querySelector("#settings-window");
     w.hidden = !w.hidden;

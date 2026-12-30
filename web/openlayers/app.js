@@ -19,20 +19,21 @@ import GeoJSON from "https://cdn.jsdelivr.net/npm/ol@10.11.0/format/GeoJSON.js";
 import MVTFormat from "https://cdn.jsdelivr.net/npm/ol@10.11.0/format/MVT.js";
 import Feature from "https://cdn.jsdelivr.net/npm/ol@10.11.0/Feature.js";
 import { fromLonLat, toLonLat, transformExtent, getPointResolution } from "https://cdn.jsdelivr.net/npm/ol@10.11.0/proj.js";
-import { loadKascProject, NON_LAYER_TYPES, parseKasc, resolveKascUrl, camToZoom, zoomToCamHeightView, heightToViewZoom, viewZoomToHeight, groundCenterFromCam, parseUrlView, hasUrlView, writeUrlView, geojsonExtent, splitKascTitle, appendGroupedTitleOptions, syncBasemapList, sanitizeAttributionFragment, layerAttribution, loadKascInfoContent, buildWmtsTileTemplate, rewriteKascVisibility, rewriteKascLineVisibility, rewriteKascLineOpt, themeShowSet, kascTitleInTheme, normKascTitle, fillThemeSelect, loadKascBookmarks, parseQgisBookmarksXml, qgisBookmarkToCam, downloadQgisBookmarksXml, downloadKascCamLines, projectsBaseUrl, applyPanelTitle, resolveDefaultPointStyle, resolveDefaultLineStyle, resolveDefaultPolygonStyle, defaultPointRadius, cssColorWithAlpha, markerSymbolSpec, togeojsonIconSpec, kascOptOn, parseImageOverlay, kascScaleResRange, applyKascGroupStates, setAllLayerGroupsExpanded, parseKascPluginLine } from "../shared/kasc.js";
+import { loadKascProject, NON_LAYER_TYPES, parseKasc, resolveKascUrl, camToZoom, zoomToCamHeightView, heightToViewZoom, viewZoomToHeight, groundCenterFromCam, parseUrlView, hasUrlView, writeUrlView, geojsonExtent, splitKascTitle, appendGroupedTitleOptions, syncBasemapList, sanitizeAttributionFragment, layerAttribution, loadKascInfoContent, wmsLegendEntries, buildWmtsTileTemplate, rewriteKascVisibility, rewriteKascLineVisibility, rewriteKascLineOpt, themeShowSet, kascTitleInTheme, normKascTitle, fillThemeSelect, loadKascBookmarks, parseQgisBookmarksXml, qgisBookmarkToCam, downloadQgisBookmarksXml, downloadKascCamLines, projectsBaseUrl, applyPanelTitle, resolveDefaultPointStyle, resolveDefaultLineStyle, resolveDefaultPolygonStyle, defaultPointRadius, cssColorWithAlpha, markerSymbolSpec, togeojsonIconSpec, kascOptOn, parseImageOverlay, kascScaleResRange, applyKascGroupStates, setAllLayerGroupsExpanded, parseKascPluginLine } from "../shared/kasc.js";
 import { createKascPortal } from "../shared/portal.js";
+import { syncLizmapBasemapButton } from "../shared/lizmap-link.js";
 import { compileWhereExpression } from "../shared/where-eval.js";
 import { initI18n, t, applyI18n } from "../shared/i18n.js";
 import { kascTimeSpec, collectTimeValues, featureInTime, buildKascTimeControl } from "../shared/kasc-time.js";
 import { createKascFlyPaths } from "../shared/fly-kasc.js";
-import { backendUrl } from "../shared/backend.js";
+import { backendUrl, fetchProxyGetUrl, fetchProxyTemplateUrl } from "../shared/backend.js";
 import { loadVectorItem, isViewportQueryItem, probeQmlSidecar, compileEmbeddedStyle } from "../shared/vector-load.js";
 import { stripPmtilesScheme, readPmtilesArchive, mvtStyle } from "../shared/mvt.js";
 import { diagnoseHubLayerError } from "../shared/hub-diag.js";
 import { createMinimap } from "../shared/minimap.js";
 import { scaleNiceCeil } from "../shared/scale-nice.js";
 import { initGeoTools2d } from "../shared/geo-tools-2d.js";
-import { createAttrWidget, renderAttrContent, attrEntriesFromProps } from "../shared/attr-widget.js";
+import { createAttrWidget, renderAttrContent, attrEntriesFromProps, qmlFieldMetaFor } from "../shared/attr-widget.js";
 import { queryWmsFeatureInfos, wmsDegWindow } from "../shared/wms-featureinfo.js";
 import { initAiChat, hasBackendFeature } from "../shared/ai-chat.js";
 import { createPlayerApi } from "../shared/player-api.js";
@@ -66,7 +67,7 @@ import MultiLineString from "https://cdn.jsdelivr.net/npm/ol@10.11.0/geom/MultiL
 import LineString from "https://cdn.jsdelivr.net/npm/ol@10.11.0/geom/LineString.js";
 import Polygon from "https://cdn.jsdelivr.net/npm/ol@10.11.0/geom/Polygon.js";
 import MultiPolygon from "https://cdn.jsdelivr.net/npm/ol@10.11.0/geom/MultiPolygon.js";
-import { loadCompiledQml, olQmlStyleFunction, compiledScaleToResRange, installLayerVisibilityResolver, installExprFeatureResolver, setMapScaleGetter, qmlExpandGeneratedFeatures } from "../shared/qml-2d.js";
+import { loadCompiledQml, olQmlStyleFunction, compiledScaleToResRange, installLayerVisibilityResolver, installExprFeatureResolver, setMapScaleGetter, setQgisProjectVariables, qmlExpandGeneratedFeatures } from "../shared/qml-2d.js";
 import { renderLayerLegendPicker } from "../shared/legend-tab.js";
 import { createPanelHost, attachPanelApi } from "../shared/plugin-panels.js";
 import { renderLayerView, bindLayerView } from "../shared/layer-view.js";
@@ -777,12 +778,32 @@ function buildOgcRasterLayer(item, baseUrl) {
       VERSION: opts.version || "1.1.1",
       TILED: true,
     };
-    layer = new TileLayer({
-      source: new TileWMS({ url, params, crossOrigin: "anonymous", attributions: layerAttribution(item) || undefined }),
-    });
+    // WMS 仕様の任意パラメータをパススルー(engine-wms 監査)
+    if (opts.bgcolor) params.BGCOLOR = String(opts.bgcolor);
+    if (opts.time) params.TIME = String(opts.time);
+    if (opts.elevation) params.ELEVATION = String(opts.elevation);
+    if (opts.exceptions) params.EXCEPTIONS = String(opts.exceptions);
+    if (opts.sld) params.SLD = String(opts.sld);
+    if (opts.sld_body || opts.sldbody) params.SLD_BODY = String(opts.sld_body || opts.sldbody);
+    for (const [k, v] of Object.entries(opts)) {
+      if (/^dim_[a-z0-9_]+$/i.test(k) && v !== undefined && v !== null && v !== "") params["DIM_" + k.slice(4).toUpperCase()] = String(v);
+    }
+    const source = new TileWMS({ url, params, crossOrigin: "anonymous", attributions: layerAttribution(item) || undefined });
+    if (kascOptOn(opts.proxy)) {
+      // TileWMS は BBOX/SRS を内部で確定してから URL を作るため、完成 URL を
+      // 1件ずつ /api/fetch へ包む(テンプレート段階で包むと WMS パラメータが
+      // プロキシ側クエリへ混ざる)。バックエンド不在時は元 URL のまま返る
+      const innerTileUrl = source.getTileUrlFunction();
+      source.setTileUrlFunction((tileCoord, pixelRatio, projection) => {
+        const tileUrl = innerTileUrl(tileCoord, pixelRatio, projection);
+        return tileUrl ? fetchProxyGetUrl(tileUrl, true) : tileUrl;
+      });
+    }
+    layer = new TileLayer({ source });
   } else {
+    const wmtsTemplate = fetchProxyTemplateUrl(buildWmtsTileTemplate(url, opts), kascOptOn(opts.proxy));
     layer = new TileLayer({
-      source: new XYZ({ url: buildWmtsTileTemplate(url, opts), crossOrigin: "anonymous", attributions: layerAttribution(item) || undefined }),
+      source: new XYZ({ url: wmtsTemplate, crossOrigin: "anonymous", attributions: layerAttribution(item) || undefined }),
     });
   }
   if (opts.opacity !== undefined) layer.setOpacity(Number(opts.opacity));
@@ -1733,6 +1754,7 @@ async function rerenderProjectKeepView() {
 async function renderProject(loadedId, baseUrl, doc, manifest) {
   const seq = ++renderSeq;
   lastDoc = doc;
+  setQgisProjectVariables(doc.projectVariables);
   injectGoogle3dTilesItem(doc);
   clearTimeout(progressHideTimer);
   if (progressEl) progressEl.hidden = true;
@@ -1951,6 +1973,8 @@ async function renderProject(loadedId, baseUrl, doc, manifest) {
     seenLegend.add(leg.url);
     legendTabImages.push({ title: leg.title || "", url: resolveKascUrl(leg.url, baseUrl) });
   }
+  // wms: レイヤの GetLegendGraphic 画像も凡例候補へ(engine-wms 監査)
+  for (const ly of doc.layers) legendTabImages.push(...wmsLegendEntries(ly, baseUrl));
   if (!legendTabImages.length && !legendPickerLayers().length) panel.legends.textContent = "（凡例なし）";
   // legend: 画像とレイヤ凡例(QML/既定スタイル)を1つのセレクタで表示
   renderLegendPicker();
@@ -2039,6 +2063,7 @@ async function renderProject(loadedId, baseUrl, doc, manifest) {
   // ポータル画面のカード/セクションを最新の宣言へ同期し、
   // portal: 行があり open=manual でなければプロジェクト読込ごとに1回自動表示する
   // (インスペクタ再適用では portalAutoOpened が維持されるため再表示しない)
+  syncLizmapBasemapButton(inspectorLinks);
   updatePortalUI();
   if (!portalAutoOpened && inspectorPortalSpec?.enabled && inspectorPortalSpec.open !== "manual") {
     portalAutoOpened = true;
@@ -2414,7 +2439,7 @@ map.on("singleclick", e => {
     const { geometry, ...props } = f.getProperties ? f.getProperties() : {};
     return {
       title: entry ? (entry.item.title || entry.item.url) : null,
-      entries: attrEntriesFromProps(props),
+      entries: attrEntriesFromProps(props, qmlFieldMetaFor(entry?.item), "wms"),
       layerId: entry ? String(layerEntries.indexOf(entry)) : null,
       feature: f,
       flyable: !!f?.getGeometry?.(),
@@ -2427,7 +2452,7 @@ map.on("singleclick", e => {
       const props = info?.object?.properties;
       if (props) {
         const def = deckDefs.get(info?.layer?.id);
-        records.push({ title: def?.item?.title, entries: attrEntriesFromProps(props) });
+        records.push({ title: def?.item?.title, entries: attrEntriesFromProps(props, qmlFieldMetaFor(def?.item), "wms") });
         // deck オブジェクトにジオメトリがあれば選択ハイライト対象にする
         if (info.object?.geometry) {
           try {
@@ -3368,6 +3393,8 @@ Object.assign(window.kasugaiApi, {
   openPortal() { openPortal(); return portalAvailable(); },
   closePortal() { closePortal(); return true; },
 });
+
+
 // ---- プラグインパネル（ユーザーパネル追加機構。shared/plugin-panels.js）----
 attachPanelApi(window.kasugaiApi, createPanelHost({
   nav: document.querySelector("#tabs"),

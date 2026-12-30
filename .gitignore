@@ -19,3 +19,7 @@ node_modules/
 
 # セッション引き継ぎファイル(コミットしない)
 .devin/RESULTS.md
+
+# ローカル検証・ビルド生成物
+/server/target-devin/
+/tools/verify/out/

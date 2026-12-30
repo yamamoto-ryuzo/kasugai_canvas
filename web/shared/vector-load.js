@@ -8,6 +8,7 @@
 import { wkbToGeoJsonGeometry, sanitizeVectorPropertyValue, transformGeoJsonGeometry } from "./vector-decode.js";
 import { resolveKascUrl } from "./kasc.js";
 import { fetchProxyUrl, parseLocalFileReference } from "./backend.js";
+import { getRemoteAuth } from "./remote-auth.js";
 import { buildFlatGeobufSidecarWhere } from "./fgb-sidecar.js";
 
 // generic モジュール(deserialize/readMetadata=ヘッダのみ Range 取得用)。
@@ -1352,13 +1353,23 @@ async function loadWfs(item, url) {
   const formats = opts.outputformat
     ? [opts.outputformat]
     : ["application/json", "application/json; subtype=geojson", "geojson", "json"];
+  // proxy=on はローカルアプリの /api/fetch 経由。Lizmap/QGIS Server は
+  // WFS GetFeature に CORS ヘッダを返さない構成が多いため、Lizmap 連携では
+  // この opt-in を使う。未検出時は fetchProxyUrl が元 URL を返し直接取得になる
+  const useProxy = /^(on|true|yes|1)$/i.test(String(opts.proxy || ""));
   let lastError = null;
   for (const fmt of formats) {
     // paging=auto + count= で startIndex を進めて全頁回収(最大100頁)
     const merged = [];
     let startIndex = firstIndex;
     for (let page = 0; page < 100; page++) {
-      const res = await fetch(build(fmt, startIndex));
+      const requestUrl = build(fmt, startIndex);
+      // 認証登録済みオリジンは remote-auth シム側が Authorization 付きで
+      // /api/fetch へ中継する。ここで先に proxy URL 化するとオリジン判定が
+      // バックエンドへ変わり Authorization が付かないため直接 URL を渡す
+      let authRegistered = false;
+      try { authRegistered = !!getRemoteAuth(new URL(requestUrl, location.href).origin); } catch (_) {}
+      const res = await fetch(fetchProxyUrl(requestUrl, useProxy && !authRegistered));
       if (!res.ok) { lastError = new Error(`WFS GetFeature 失敗: ${res.status}`); break; }
       const text = await res.text();
       try {

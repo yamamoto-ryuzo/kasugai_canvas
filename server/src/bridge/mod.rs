@@ -114,7 +114,11 @@ fn acp_command() -> Option<Vec<String>> {
         .split_whitespace()
         .map(|s| s.to_string())
         .collect();
-    if argv.is_empty() { None } else { Some(argv) }
+    if argv.is_empty() {
+        None
+    } else {
+        Some(argv)
+    }
 }
 
 fn provider_disabled(name: &str) -> Option<String> {
@@ -157,7 +161,6 @@ async fn health(State(state): State<Arc<BridgeState>>) -> impl IntoResponse {
         "sessions": state.copilot.session_count(),
     }))
 }
-
 
 // ハブ自身を停止する管理経路。ブラウザからのクロスサイト POST を踏み台に
 // されないよう Origin 付き要求は拒否し、ローカルツール/インストーラーからの
@@ -203,13 +206,17 @@ async fn models(
     if provider.is_empty() {
         return (
             StatusCode::BAD_REQUEST,
-            Json(json!({ "error": "provider を指定してください（copilot / devin / antigravity / acp）", "models": [] })),
+            Json(
+                json!({ "error": "provider を指定してください（copilot / devin / antigravity / acp）", "models": [] }),
+            ),
         );
     }
     if let Some(env) = provider_disabled(&provider) {
         return (
             StatusCode::BAD_GATEWAY,
-            Json(json!({ "error": format!("プロバイダ \"{provider}\" は {env} で無効化されています"), "models": [] })),
+            Json(
+                json!({ "error": format!("プロバイダ \"{provider}\" は {env} で無効化されています"), "models": [] }),
+            ),
         );
     }
     let _guard = state.serialize.lock().await;
@@ -219,12 +226,16 @@ async fn models(
         "antigravity" => state.antigravity.models().await,
         "acp" => match &state.acp {
             Some(b) => b.clone().models(&headers, &state.mcp).await,
-            None => json!({ "error": "acp プロバイダは未設定です（KASUGAI_ACP_COMMAND で起動コマンドを指定）", "models": [] }),
+            None => {
+                json!({ "error": "acp プロバイダは未設定です（KASUGAI_ACP_COMMAND で起動コマンドを指定）", "models": [] })
+            }
         },
         _ => {
             return (
                 StatusCode::BAD_GATEWAY,
-                Json(json!({ "error": format!("プロバイダ \"{provider}\" は利用できません"), "models": [] })),
+                Json(
+                    json!({ "error": format!("プロバイダ \"{provider}\" は利用できません"), "models": [] }),
+                ),
             )
         }
     };
@@ -260,13 +271,17 @@ async fn agent(
     if provider.is_empty() {
         return (
             StatusCode::BAD_REQUEST,
-            Json(json!({ "error": "provider を指定してください（copilot / devin / antigravity / acp）" })),
+            Json(
+                json!({ "error": "provider を指定してください（copilot / devin / antigravity / acp）" }),
+            ),
         );
     }
     if let Some(env) = provider_disabled(&provider) {
         return (
             StatusCode::BAD_GATEWAY,
-            Json(json!({ "error": format!("プロバイダ \"{provider}\" は {env} で無効化されています") })),
+            Json(
+                json!({ "error": format!("プロバイダ \"{provider}\" は {env} で無効化されています") }),
+            ),
         );
     }
     // プロバイダごとの Bearer トークン（未設定なら無認証=ローカル専用想定）
@@ -290,7 +305,10 @@ async fn agent(
         "antigravity" => state.antigravity.agent(&body, &state.mcp).await,
         "acp" => match &state.acp {
             Some(b) => b.agent(&body, &headers, &state.mcp).await,
-            None => Err("acp プロバイダは未設定です（KASUGAI_ACP_COMMAND で起動コマンドを指定）".to_string()),
+            None => Err(
+                "acp プロバイダは未設定です（KASUGAI_ACP_COMMAND で起動コマンドを指定）"
+                    .to_string(),
+            ),
         },
         _ => Err(format!("プロバイダ \"{provider}\" は利用できません")),
     };
@@ -303,7 +321,10 @@ async fn agent(
         }
         Err(e) => {
             eprintln!("[bridge] agent error ({provider}): {e}");
-            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e })))
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": e })),
+            )
         }
     }
 }
@@ -385,7 +406,10 @@ async fn setup_run(
                 );
             }
             match setup::spawn_login(provider) {
-                Ok(spawned) => (StatusCode::OK, Json(json!({ "ok": true, "already": !spawned }))),
+                Ok(spawned) => (
+                    StatusCode::OK,
+                    Json(json!({ "ok": true, "already": !spawned })),
+                ),
                 Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))),
             }
         }
@@ -416,10 +440,7 @@ async fn setup_run(
                     StatusCode::ACCEPTED,
                     Json(json!({ "job": id, "status": "running" })),
                 ),
-                Err(e) => (
-                    StatusCode::BAD_REQUEST,
-                    Json(json!({ "error": e })),
-                ),
+                Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))),
             }
         }
         _ => (
@@ -734,7 +755,10 @@ fn router(state: Arc<BridgeState>) -> Router {
     // を掛ける（SSE/agent 等の他経路には影響させない）
     let vector_routes = Router::<Arc<BridgeState>>::new()
         .route("/vector/status", get(vector::status))
-        .route("/vector/sources", get(vector::list_sources).post(vector::register_source))
+        .route(
+            "/vector/sources",
+            get(vector::list_sources).post(vector::register_source),
+        )
         .route(
             "/vector/sources/{name}",
             axum::routing::delete(vector::remove_source),

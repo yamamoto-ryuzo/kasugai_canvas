@@ -3,13 +3,15 @@
 // エンジン別の描画フック）を持つため、エンジン差分は hooks として注入し、
 // kasugaiApi 互換の API 面をここで構成する。AI チャット（shared/ai-chat.js）の
 // ツールはこの api メソッドの有無で公開可否が決まる。
-import { camToZoom, viewZoomToHeight, geojsonExtent, splitKascTitle, buildViewUrl, normKascTitle, rewriteKascLineOpt } from "./kasc.js";
+import { camToZoom, viewZoomToHeight, geojsonExtent, splitKascTitle, buildViewUrl, normKascTitle, rewriteKascLineOpt, resolveKascUrl } from "./kasc.js";
+import { fetchWmsCapabilities } from "./wms-capabilities.js";
 import { loadVectorItem, summarizeFlatGeobufHeader, summarizeGeoParquetHeader } from "./vector-load.js";
 import { backendUrl } from "./backend.js";
 import { extractUrlCredentials } from "./remote-auth.js";
 import { hasBackendFeature, isFetchProxyTarget, executeChatTool, showReportModal, listUiControls, controlUi } from "./ai-chat.js";
 import { getLanguage, t } from "./i18n.js";
 import { liveSendFeatures } from "./live.js";
+import { installLizmapSettingsTab } from "./lizmap-ui.js";
 
 // hooks:
 //   engine            : "maplibre" | "openlayers" | "leaflet"
@@ -445,6 +447,11 @@ export function createPlayerApi(hooks) {
     // プラグインがバックエンドAPI(/api/*)へ接続するためのURL解決。
     // 静的配信でローカルアプリを検出した環境ではそちらへ向く
     backendUrl,
+    // WMS GetCapabilities を機械可読メタデータとして返す(AI/プラグイン向け)
+    async getWmsCapabilities(url, opts = {}) {
+      const resolved = resolveKascUrl(String(url || ""), hooks.getBaseUrl?.() || "");
+      return fetchWmsCapabilities(resolved, opts);
+    },
 
     getProjectId: hooks.getProjectId,
 
@@ -781,8 +788,13 @@ export function createPlayerApi(hooks) {
     },
 
     async applyInspector(text) {
-      await hooks.applyInspectorText(String(text ?? ""));
+      const value = String(text ?? "");
+      hooks.setInspectorText?.(value);
+      await hooks.applyInspectorText(value);
       return true;
+    },
+    getInspectorText() {
+      return hooks.getInspectorText?.() ?? document.querySelector("#inspector-input")?.value ?? "";
     },
     // QGIS ライブ連携: /api/command の liveSync プッシュで即時反映(#62)
     async liveSync(args = {}) {
@@ -1226,5 +1238,9 @@ export function createPlayerApi(hooks) {
     api.aggregateWithin = opts => (gt()?.aggregateWithin ? gt().aggregateWithin(opts || {}) : { ok: false });
     api.createBuffer = async opts => (gt()?.createBuffer ? await gt().createBuffer(opts || {}) : { ok: false });
   }
+  // インスペクターは .kasc の共通入口なので、Lizmap 連携もここへ
+  // エンジン非依存で追加する。描画は各エンジンが既存の wms:/wfs:/xyz:
+  // 行処理を使うため、エンジンごとの複製実装は不要
+  installLizmapSettingsTab(api, { engine: hooks.engine });
   return api;
 }

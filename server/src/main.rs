@@ -28,7 +28,8 @@ const GROUP_MANIFEST_FILE_NAME: &str = "projects.json";
 // 自動更新の参照先。単一チャンネル(main ブランチ)を全バージョンが参照する。
 // 実行バージョンが最新リリースより古いとリリース版へ自動更新されるため、
 // 開発中は Cargo.toml を latest.json より先の番号に保つ運用
-const UPDATE_REPOSITORY_BASE: &str = "https://raw.githubusercontent.com/yamamoto-ryuzo/kasugai_canvas";
+const UPDATE_REPOSITORY_BASE: &str =
+    "https://raw.githubusercontent.com/yamamoto-ryuzo/kasugai_canvas";
 
 // 更新配信先の基準URL。KASUGAI_UPDATE_BASE で差し替え可能(検証用)
 fn update_repository_base() -> String {
@@ -44,7 +45,10 @@ fn latest_json_url() -> String {
 }
 
 fn repository_download_url() -> String {
-    format!("{}/main/download/kasugai_canvas.zip", update_repository_base())
+    format!(
+        "{}/main/download/kasugai_canvas.zip",
+        update_repository_base()
+    )
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -394,14 +398,7 @@ async fn browser_lna_remove() -> Json<Value> {
     for (_, key, _) in lna_browser_defs() {
         for (name, value) in reg_values(key).await {
             if value.eq_ignore_ascii_case(LNA_ALLOWED_ORIGIN) {
-                changed |= reg_run(&[
-                    "delete",
-                    &format!("HKCU\\{key}"),
-                    "/v",
-                    &name,
-                    "/f",
-                ])
-                .await;
+                changed |= reg_run(&["delete", &format!("HKCU\\{key}"), "/v", &name, "/f"]).await;
             }
         }
     }
@@ -739,6 +736,73 @@ async fn fetch_target_allowed(
 // GET の Range ヘッダーを転送し 206 をそのまま返すため、DuckDB-WASM の httpfs による
 // Parquet の範囲読み(metadata・row group スキップ)がこの経路でも機能する。
 // 応答はいったんバッファするため、Range 無しの全件 GET は FETCH_MAX_BYTES 上限のまま
+// Navara 等の XYZ トークン({z}/{x}/{y})だけを解決できるタイルエンジン向けに、
+// プロキシへ到達した WMS GetMap テンプレートの {bbox-epsg-3857} を展開する。
+// エンジン側は `_kasugai_tile={z}/{x}/{y}` をテンプレートへ添え、
+// 実タイル要求時に z/x/y だけを置換する。ここで XYZ タイル座標から
+// EPSG:3857 の BBOX を計算し、制御用クエリは上流へ転送しない。
+// /api/fetch 経由のときだけ有効な変換で、直接接続フォールバック時の
+// URL 仕様には影響しない。SSRF 判定・バイト上限は通常の fetch_proxy と同一。
+fn expand_kasugai_xyz_bbox_template(url: &reqwest::Url) -> reqwest::Url {
+    let pairs: Vec<(String, String)> = url
+        .query_pairs()
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
+    if !pairs
+        .iter()
+        .any(|(k, v)| k.eq_ignore_ascii_case("bbox") && v == "{bbox-epsg-3857}")
+    {
+        return url.clone();
+    }
+    let tile = pairs
+        .iter()
+        .find(|(k, _)| k == "_kasugai_tile")
+        .and_then(|(_, v)| {
+            let mut parts = v.split('/');
+            let z = parts.next()?.parse::<u32>().ok()?;
+            let x = parts.next()?.parse::<u32>().ok()?;
+            let y = parts.next()?.parse::<u32>().ok()?;
+            if parts.next().is_some()
+                || z > 30
+                || x >= 1u32.checked_shl(z).unwrap_or(0)
+                || y >= 1u32.checked_shl(z).unwrap_or(0)
+            {
+                return None;
+            }
+            Some((z, x, y))
+        });
+    let Some((z, x, y)) = tile else {
+        return url.clone();
+    };
+    // Web タイルの XYZ 系(上原点)は EPSG:3857 の球面メルカトル座標で
+    // 一辺 2πR / 2^z。WMS BBOX は west,south,east,north。
+    const HALF_WORLD: f64 = 20_037_508.342_789_244;
+    let scale = 2.0f64.powi(z as i32);
+    let tile_size = (2.0 * HALF_WORLD) / scale;
+    let west = -HALF_WORLD + x as f64 * tile_size;
+    let east = west + tile_size;
+    let north = HALF_WORLD - y as f64 * tile_size;
+    let south = north - tile_size;
+    let bbox = format!("{west:.8},{south:.8},{east:.8},{north:.8}");
+
+    let mut out = url.clone();
+    out.set_query(None);
+    {
+        let mut query = out.query_pairs_mut();
+        for (key, value) in pairs {
+            if key == "_kasugai_tile" {
+                continue;
+            }
+            if key.eq_ignore_ascii_case("bbox") && value == "{bbox-epsg-3857}" {
+                query.append_pair(&key, &bbox);
+            } else {
+                query.append_pair(&key, &value);
+            }
+        }
+    }
+    out
+}
+
 async fn fetch_proxy(
     State(state): State<AppState>,
     method: Method,
@@ -753,6 +817,7 @@ async fn fetch_proxy(
             "http/https のみ取得できます".to_string(),
         ));
     }
+    let url = expand_kasugai_xyz_bbox_template(&url);
     fetch_target_allowed(&state, &url).await?;
     let client = reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(FETCH_CONNECT_TIMEOUT_SECS))
@@ -893,10 +958,14 @@ async fn mcp_proxy(
 // （QGIS_LIVE_REGISTRY で変更可）へ {mcp_url, token, pid, plugin_id, started}
 // を書き出す。ここを走査して候補を新しい順に返す。
 fn qgis_live_sessions() -> Vec<Value> {
-    let reg_dir = std::env::var("QGIS_LIVE_REGISTRY").map(PathBuf::from).ok()
+    let reg_dir = std::env::var("QGIS_LIVE_REGISTRY")
+        .map(PathBuf::from)
+        .ok()
         .or_else(|| {
-            (std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).ok())
-                .map(|home| PathBuf::from(home).join(".qgis-live"))
+            (std::env::var("USERPROFILE")
+                .or_else(|_| std::env::var("HOME"))
+                .ok())
+            .map(|home| PathBuf::from(home).join(".qgis-live"))
         });
     let Some(reg_dir) = reg_dir.filter(|d| d.is_dir()) else {
         return vec![];
@@ -1186,7 +1255,11 @@ async fn save_plugin(
     if request.code.trim().is_empty() {
         return Err((StatusCode::BAD_REQUEST, "code が空です".to_string()));
     }
-    let plugin_dir = state.web_dir.join("cesium").join("PLUGIN").join(&request.id);
+    let plugin_dir = state
+        .web_dir
+        .join("cesium")
+        .join("PLUGIN")
+        .join(&request.id);
     tokio::fs::create_dir_all(&plugin_dir)
         .await
         .map_err(internal_error)?;
@@ -1293,7 +1366,9 @@ async fn delete_ui_config(
     }
     let path = state.web_dir.join(&engine).join("ui.config.json");
     if path.exists() {
-        tokio::fs::remove_file(&path).await.map_err(internal_error)?;
+        tokio::fs::remove_file(&path)
+            .await
+            .map_err(internal_error)?;
     }
     Ok(Json(json!({ "ok": true, "engine": engine })))
 }
@@ -1432,7 +1507,9 @@ async fn write_data_file(
         .file_name()
         .map(|name| name.to_string_lossy().to_string())
         .unwrap_or_else(|| "canvas_data".to_string());
-    Ok(Json(json!({ "ok": true, "name": rel, "dataDir": data_dir_name })))
+    Ok(Json(
+        json!({ "ok": true, "name": rel, "dataDir": data_dir_name }),
+    ))
 }
 
 async fn delete_data_file(
@@ -1517,14 +1594,88 @@ fn is_valid_local_root_path(path: &str) -> bool {
 // 読み取り専用かつ許可オリジン限定だが、任意ファイルの読み出し面を広げないための多層防御
 fn local_file_extension_allowed(path: &Path) -> bool {
     const ALLOWED: &[&str] = &[
-        "3tz", "arcgis", "avif", "b3dm", "bin", "cmpt", "cog", "cpg", "csv", "czml", "db", "dbf",
-        "duckdb", "esrijson", "fgb", "fgbz", "fgseq", "fgx", "flatgeobuf", "geojson",
-        "geojsonl", "geojsonseq", "geoparquet", "gif", "glb", "gltf", "gml", "gpkg", "gpx",
-        "gtif", "htm", "html", "i3dm", "igc", "jpeg", "jpg", "json", "jsonfg", "jsonl",
-        "jsonseq", "kml", "kmz", "ktx2", "md", "mvt", "ndjson", "otf", "parquet", "pbf", "pmtiles",
-        "png", "pnts", "polyline", "prj", "qml", "qpj", "sbn", "sbx", "shp", "shx", "sld",
-        "sqlite", "subtree", "svg", "terrain", "tif", "tiff", "topojson", "tsv", "ttf", "txt",
-        "vctr", "wasm", "webp", "wkb", "wkt", "woff", "woff2", "xml", "xyz", "zip", "zst",
+        "3tz",
+        "arcgis",
+        "avif",
+        "b3dm",
+        "bin",
+        "cmpt",
+        "cog",
+        "cpg",
+        "csv",
+        "czml",
+        "db",
+        "dbf",
+        "duckdb",
+        "esrijson",
+        "fgb",
+        "fgbz",
+        "fgseq",
+        "fgx",
+        "flatgeobuf",
+        "geojson",
+        "geojsonl",
+        "geojsonseq",
+        "geoparquet",
+        "gif",
+        "glb",
+        "gltf",
+        "gml",
+        "gpkg",
+        "gpx",
+        "gtif",
+        "htm",
+        "html",
+        "i3dm",
+        "igc",
+        "jpeg",
+        "jpg",
+        "json",
+        "jsonfg",
+        "jsonl",
+        "jsonseq",
+        "kml",
+        "kmz",
+        "ktx2",
+        "md",
+        "mvt",
+        "ndjson",
+        "otf",
+        "parquet",
+        "pbf",
+        "pmtiles",
+        "png",
+        "pnts",
+        "polyline",
+        "prj",
+        "qml",
+        "qpj",
+        "sbn",
+        "sbx",
+        "shp",
+        "shx",
+        "sld",
+        "sqlite",
+        "subtree",
+        "svg",
+        "terrain",
+        "tif",
+        "tiff",
+        "topojson",
+        "tsv",
+        "ttf",
+        "txt",
+        "vctr",
+        "wasm",
+        "webp",
+        "wkb",
+        "wkt",
+        "woff",
+        "woff2",
+        "xml",
+        "xyz",
+        "zip",
+        "zst",
     ];
     path.extension()
         .and_then(|ext| ext.to_str())
@@ -1537,7 +1688,12 @@ async fn resolve_local_file_target(
     rel: &str,
 ) -> Result<PathBuf, (StatusCode, String)> {
     let bad_request = || (StatusCode::BAD_REQUEST, "パスが不正です".to_string());
-    let not_found = || (StatusCode::NOT_FOUND, "ファイルが見つかりません".to_string());
+    let not_found = || {
+        (
+            StatusCode::NOT_FOUND,
+            "ファイルが見つかりません".to_string(),
+        )
+    };
     let root_bytes = base64_url_decode(root_token).ok_or_else(bad_request)?;
     if root_bytes.len() > LOCAL_FILE_ROOT_MAX_BYTES {
         return Err(bad_request());
@@ -1547,7 +1703,9 @@ async fn resolve_local_file_target(
         return Err(bad_request());
     }
     let root_path = PathBuf::from(root_text);
-    let root_meta = tokio::fs::metadata(&root_path).await.map_err(|_| not_found())?;
+    let root_meta = tokio::fs::metadata(&root_path)
+        .await
+        .map_err(|_| not_found())?;
     if !root_meta.is_dir() {
         return Err(not_found());
     }
@@ -1573,7 +1731,9 @@ async fn resolve_local_file_target(
             "この拡張子はローカルファイル直接参照では配信できません".to_string(),
         ));
     }
-    let meta = tokio::fs::metadata(&target).await.map_err(|_| not_found())?;
+    let meta = tokio::fs::metadata(&target)
+        .await
+        .map_err(|_| not_found())?;
     if !meta.is_file() {
         return Err(not_found());
     }
@@ -3498,7 +3658,12 @@ async fn cloud_localize(
     for name in ["canvas_data", "DATA"] {
         let project_data = project_dir.join(name);
         if project_data.is_dir() {
-            copy_dir_all(&project_data, &local_project_dir.join("canvas_data/local"), &[]).await?;
+            copy_dir_all(
+                &project_data,
+                &local_project_dir.join("canvas_data/local"),
+                &[],
+            )
+            .await?;
         }
     }
     // 共有スコープ(../canvas_data)が既存データを指している場合も _local 内で
@@ -3868,6 +4033,33 @@ mod localize_tests {
     }
 
     #[test]
+    fn expands_navara_xyz_bbox_template() {
+        let url = reqwest::Url::parse(
+            "https://example.test/wms?SERVICE=WMS&BBOX={bbox-epsg-3857}&WIDTH=256&_kasugai_tile=4/4/6&foo=a%20b",
+        )
+        .unwrap();
+        let out = expand_kasugai_xyz_bbox_template(&url);
+        let pairs: Vec<(String, String)> = out
+            .query_pairs()
+            .map(|(k, v)| (k.into_owned(), v.into_owned()))
+            .collect();
+        assert!(!pairs.iter().any(|(k, _)| k == "_kasugai_tile"));
+        assert!(pairs.iter().any(|(k, v)| k == "BBOX"
+            && v == "-10018754.17139462,2504688.54284866,-7514065.62854597,5009377.08569731"));
+        assert!(pairs.iter().any(|(k, v)| k == "foo" && v == "a b"));
+    }
+
+    #[test]
+    fn leaves_bbox_template_without_xyz_control_query() {
+        let url = reqwest::Url::parse(
+            "https://example.test/wms?SERVICE=WMS&BBOX={bbox-epsg-3857}&WIDTH=256",
+        )
+        .unwrap();
+        let out = expand_kasugai_xyz_bbox_template(&url);
+        assert_eq!(out.as_str(), url.as_str());
+    }
+
+    #[test]
     fn collects_only_downloadable_positions() {
         let text = "geojson: a | https://x/a.geojson\n\
                     duckdb: b | https://x/b.parquet | where=x=1\n\
@@ -3979,7 +4171,9 @@ mod localize_tests {
 
     #[test]
     fn local_file_cors_excludes_null_and_unknown_origins() {
-        assert!(local_file_cors_allowed_origin("https://yamamoto-ryuzo.github.io"));
+        assert!(local_file_cors_allowed_origin(
+            "https://yamamoto-ryuzo.github.io"
+        ));
         assert!(local_file_cors_allowed_origin("http://127.0.0.1:8510"));
         assert!(!local_file_cors_allowed_origin("null"));
         assert!(!local_file_cors_allowed_origin("https://example.com"));
@@ -3998,7 +4192,8 @@ mod localize_tests {
             "/api/local-file/{root}/{*path}",
             get(local_read_file).head(local_read_file),
         );
-        let response = app.clone()
+        let response = app
+            .clone()
             .oneshot(
                 axum::http::Request::builder()
                     .uri(format!("/api/local-file/{token}/data.geojson"))
@@ -4013,7 +4208,9 @@ mod localize_tests {
             response.headers().get("content-range").unwrap(),
             "bytes 2-5/10"
         );
-        let bytes = axum::body::to_bytes(response.into_body(), 1024).await.unwrap();
+        let bytes = axum::body::to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap();
         assert_eq!(&bytes[..], b"2345");
         let spaced = app
             .oneshot(
@@ -4025,7 +4222,9 @@ mod localize_tests {
             .await
             .unwrap();
         assert_eq!(spaced.status(), StatusCode::OK);
-        let bytes = axum::body::to_bytes(spaced.into_body(), 1024).await.unwrap();
+        let bytes = axum::body::to_bytes(spaced.into_body(), 1024)
+            .await
+            .unwrap();
         assert_eq!(&bytes[..], b"space");
     }
 
@@ -4222,11 +4421,18 @@ mod localize_tests {
         // 生成物(http/)と複製したローカルデータ(local/)は混在しない
         assert!(local_root.join("canvas_data/http/data.csv").is_file());
         assert!(!local_root.join("canvas_data/shared.geojson").exists());
-        assert!(local_root.join("canvas_data/local/shared.geojson").is_file());
+        assert!(local_root
+            .join("canvas_data/local/shared.geojson")
+            .is_file());
         assert!(!local_root.join("A/canvas_data/local.geojson").exists());
-        assert!(local_root.join("A/canvas_data/local/local.geojson").is_file());
-        assert!(local_root.join("A/canvas_data/local/http/old.geojson").is_file());
-        let sources = read_localize_sources(&local_root.join("canvas_data/http/_sources.json")).unwrap();
+        assert!(local_root
+            .join("A/canvas_data/local/local.geojson")
+            .is_file());
+        assert!(local_root
+            .join("A/canvas_data/local/http/old.geojson")
+            .is_file());
+        let sources =
+            read_localize_sources(&local_root.join("canvas_data/http/_sources.json")).unwrap();
         assert_eq!(sources.len(), 1);
         // 生成物はそのまま群として外部プロジェクト登録できる
         let (_primary, members) = register_external_project(&env.state, &copied).unwrap();
@@ -4344,9 +4550,10 @@ mod localize_tests {
     #[test]
     fn shared_references_do_not_embed_registration_id() {
         let text = "geojson: a | https://a/data.csv\nsql: b | SELECT * FROM read_csv('https://a/data.csv')\ngeojson: c | cloud:folder/c.geojson";
-        let out = rewrite_kasc_remote_refs(text, Some("../canvas_data/cloud/source"), &mut |_, _| {
-            Some("../canvas_data/http/data.csv".to_string())
-        });
+        let out =
+            rewrite_kasc_remote_refs(text, Some("../canvas_data/cloud/source"), &mut |_, _| {
+                Some("../canvas_data/http/data.csv".to_string())
+            });
         assert!(out.contains("read_csv('../canvas_data/http/data.csv')"));
         assert!(out.contains("geojson: a | ../canvas_data/http/data.csv"));
         assert!(out.contains("../canvas_data/cloud/source/folder/c.geojson"));
@@ -4506,7 +4713,8 @@ mod localize_tests {
         assert!(text.contains("| ../canvas_data/http/3dtiles/tiles/tileset.json |"));
         assert!(text.contains("tile.googleapis.com"));
         // タイルセットの対応も http/_sources.json に記録する
-        let sources = read_localize_sources(&local_root.join("canvas_data/http/_sources.json")).unwrap();
+        let sources =
+            read_localize_sources(&local_root.join("canvas_data/http/_sources.json")).unwrap();
         assert_eq!(
             sources["http/3dtiles/tiles"],
             json!(format!("{base}/tiles/tileset.json"))
@@ -4857,8 +5065,12 @@ async fn install_update(
 // 配布ZIPを dest 以下へ展開する。".." を含むパス(zip slip)は除外する
 fn extract_zip(zip_path: &Path, dest: &Path) -> Result<(), (StatusCode, String)> {
     let file = std::fs::File::open(zip_path).map_err(internal_error)?;
-    let mut archive = zip::ZipArchive::new(file)
-        .map_err(|e| (StatusCode::BAD_REQUEST, format!("ZIP展開に失敗しました: {e}")))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| {
+        (
+            StatusCode::BAD_REQUEST,
+            format!("ZIP展開に失敗しました: {e}"),
+        )
+    })?;
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).map_err(internal_error)?;
         let Some(rel) = entry.enclosed_name() else {
@@ -4924,7 +5136,10 @@ fn apply_update_files(update_pid: u32, web_dir: &Path, exe_dir: Option<&Path>) {
                             let dir = entry.path();
                             let src = dir.join("ui.config.json");
                             if dir.is_dir() && src.is_file() {
-                                let _ = std::fs::copy(&src, web_dir.join(entry.file_name()).join("ui.config.json"));
+                                let _ = std::fs::copy(
+                                    &src,
+                                    web_dir.join(entry.file_name()).join("ui.config.json"),
+                                );
                             }
                         }
                     }
@@ -5045,7 +5260,6 @@ async fn no_cache_middleware(
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     response
 }
-
 
 // ---- 外部プロジェクト(.kasc ファイル関連付け起動) ----
 // インストールフォルダ外にある .kasc をプロジェクトとして登録する。
@@ -5396,11 +5610,7 @@ async fn local_api_cors(
         .get(header::ORIGIN)
         .and_then(|v| v.to_str().ok())
         .map(str::to_owned);
-    let shared_allowed = is_shared
-        && origin
-            .as_deref()
-            .map(cors_allowed_origin)
-            .unwrap_or(false);
+    let shared_allowed = is_shared && origin.as_deref().map(cors_allowed_origin).unwrap_or(false);
     let local_file_allowed = is_local_file
         && origin
             .as_deref()
@@ -5427,9 +5637,7 @@ async fn local_api_cors(
                     axum::http::HeaderValue::from_static("*"),
                 );
                 h.insert(
-                    axum::http::HeaderName::from_static(
-                        "access-control-allow-private-network",
-                    ),
+                    axum::http::HeaderName::from_static("access-control-allow-private-network"),
                     axum::http::HeaderValue::from_static("true"),
                 );
                 h.insert(
@@ -5456,9 +5664,7 @@ async fn local_api_cors(
             // https 公開ページ(ホスト版エンジン)→ localhost の fetch に必要
             // (Private Network Access)
             h.insert(
-                axum::http::HeaderName::from_static(
-                    "access-control-allow-private-network",
-                ),
+                axum::http::HeaderName::from_static("access-control-allow-private-network"),
                 axum::http::HeaderValue::from_static("true"),
             );
             h.insert(
@@ -5481,9 +5687,7 @@ async fn local_api_cors(
             );
             // https 公開ページ → localhost の fetch に必要(Private Network Access)
             h.insert(
-                axum::http::HeaderName::from_static(
-                    "access-control-allow-private-network",
-                ),
+                axum::http::HeaderName::from_static("access-control-allow-private-network"),
                 axum::http::HeaderValue::from_static("true"),
             );
             h.insert(
@@ -5555,7 +5759,10 @@ async fn import_project(
         return Err(err(StatusCode::BAD_REQUEST, "kasc が空です"));
     }
     if kasc.len() > 16 * 1024 * 1024 {
-        return Err(err(StatusCode::PAYLOAD_TOO_LARGE, "kasc が大きすぎます (>16MB)"));
+        return Err(err(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "kasc が大きすぎます (>16MB)",
+        ));
     }
     let slug = sanitize_project_id(request.name.as_deref().unwrap_or("imported"));
     let dir = state.projects_dir.join("imported").join(&slug);
@@ -5944,8 +6151,7 @@ async fn kill_bridge_on_port(port: u16, ancestor_pid: Option<u32>, kill_hub: boo
         Some(
             body.get("ok").and_then(|v| v.as_bool()) == Some(true)
                 && (body.get("model").is_some() || body.get("sessions").is_some())
-                && (kill_hub
-                    || body.get("hub").and_then(|v| v.as_bool()) != Some(true)),
+                && (kill_hub || body.get("hub").and_then(|v| v.as_bool()) != Some(true)),
         )
     }
     .await
@@ -5999,7 +6205,11 @@ async fn hub_health(port: u16) -> Option<serde_json::Value> {
 // 持たず滞留すると /vector 等の新機能が恒久的に 404 になるため（#35）。
 // 更新できない環境（未インストール・同梱 exe なし・非Windows）では旧ハブの
 // まま継続し、更新案内はフロント側の検出（hubOld 表示）に委ねる
-async fn ensure_standalone_hub(hub_port: u16, ancestor_pid: Option<u32>, hub_bundle: &std::path::Path) {
+async fn ensure_standalone_hub(
+    hub_port: u16,
+    ancestor_pid: Option<u32>,
+    hub_bundle: &std::path::Path,
+) {
     let health = hub_health(hub_port).await;
     let hub_ok = health
         .as_ref()
@@ -6058,7 +6268,10 @@ fn launch_installed_hub(hub_port: u16) {
         .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
         .spawn();
     match spawned {
-        Ok(_) => eprintln!("bridge-hub: インストール済みハブを起動しました ({})", exe.display()),
+        Ok(_) => eprintln!(
+            "bridge-hub: インストール済みハブを起動しました ({})",
+            exe.display()
+        ),
         Err(e) => eprintln!("bridge-hub: 起動に失敗しました: {e}"),
     }
 }
@@ -6122,7 +6335,10 @@ mod hub_version_tests {
 #[cfg(windows)]
 async fn update_installed_hub(hub_port: u16, ancestor_pid: Option<u32>, bundle: &std::path::Path) {
     if !bundle.exists() {
-        eprintln!("bridge-hub: 旧版ハブですが同梱の更新用 exe がないため更新をスキップします ({})", bundle.display());
+        eprintln!(
+            "bridge-hub: 旧版ハブですが同梱の更新用 exe がないため更新をスキップします ({})",
+            bundle.display()
+        );
         return;
     }
     let Some(dir) = std::env::var_os("LOCALAPPDATA")
@@ -6162,7 +6378,9 @@ async fn update_installed_hub(hub_port: u16, ancestor_pid: Option<u32>, bundle: 
             return;
         }
     }
-    eprintln!("bridge-hub: 旧版ハブ (version {old_version}) を検出 — 同梱の bridge-hub.exe で更新します");
+    eprintln!(
+        "bridge-hub: 旧版ハブ (version {old_version}) を検出 — 同梱の bridge-hub.exe で更新します"
+    );
     // 新形式ハブは /shutdown で止める。旧 self-install 版には同経路が無いため、
     // graceful shutdown が通らなかった場合だけ従来の kill をフォールバックに使う
     if request_bridge_shutdown(hub_port).await {
@@ -6212,7 +6430,12 @@ async fn update_installed_hub(hub_port: u16, ancestor_pid: Option<u32>, bundle: 
 }
 
 #[cfg(not(windows))]
-async fn update_installed_hub(_hub_port: u16, _ancestor_pid: Option<u32>, _bundle: &std::path::Path) {}
+async fn update_installed_hub(
+    _hub_port: u16,
+    _ancestor_pid: Option<u32>,
+    _bundle: &std::path::Path,
+) {
+}
 
 // bridge-hub.exe のイメージ名に一致するプロセスの PID 一覧。
 // /health が hub:true を確認済みの文脈でのみ使うこと —
@@ -6229,7 +6452,11 @@ fn hub_process_pids_by_name() -> Vec<u32> {
     sys.processes()
         .values()
         .filter(|p| p.pid().as_u32() != self_pid)
-        .filter(|p| p.name().to_string_lossy().eq_ignore_ascii_case("bridge-hub.exe"))
+        .filter(|p| {
+            p.name()
+                .to_string_lossy()
+                .eq_ignore_ascii_case("bridge-hub.exe")
+        })
         .map(|p| p.pid().as_u32())
         .collect()
 }
@@ -6435,9 +6662,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/projects/{*path}", get(serve_project_files))
         // vendor/* の CDN 中継はブラウザ側 vendor-proxy-sw.js(SW)に一本化。
         // 非 SW 環境は gsimaps/navara 各ガードがホスト版へ転送する
-        .fallback_service(
-            ServeDir::new(&web_dir).append_index_html_on_directories(true),
-        )
+        .fallback_service(ServeDir::new(&web_dir).append_index_html_on_directories(true))
         .layer(axum::middleware::from_fn(no_cache_middleware))
         .layer(axum::middleware::from_fn(local_api_cors))
         .with_state(state.clone());

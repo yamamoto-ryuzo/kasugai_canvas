@@ -67,7 +67,8 @@ flowchart TB
       </script>
 
       <h3>📊 属性（Attr）表示</h3>
-      <p>地物をクリックすると属性を Attr パネルに一覧表示します。重なった地物（ポリゴン等の面重なり）は <code>scene.drillPick</code> で最大16件を手前から順に拾い、件数付きヘッダー一覧として表示し、行クリックで個別属性を展開します。3D Tiles（構造化メタデータ <code>Cesium3DTileFeature</code>）・ベクター（entity/primitive）の各描画経路を同じ形式に正規化して扱います。</p>
+      <p>地物をクリックすると属性を Attr パネルに一覧表示します。重なった地物（ポリゴン等の面重なり）は <code>scene.drillPick</code> で最大16件を手前から順に拾い、件数付きヘッダー一覧として表示し、行クリックで個別属性を展開します。3D Tiles（構造化メタデータ <code>Cesium3DTileFeature</code>）・ベクター（entity/primitive）の各描画経路を同じ形式に正規化して扱います。QML のフィールド別名・列順・非表示列を反映し、QGIS の <code>HideFromWms</code>（旧 <code>excludeAttributesWMS</code>）指定列はクリック識別から除外します。属性テーブル側はデータ公開面として <code>HideFromWfs</code>（旧 <code>excludeAttributesWFS</code>）指定列も除外します。</p>
+      <p><code>wms:</code> レイヤーはタイル画像のため画面ピックでは属性を得られません。そのため全エンジンでクリック点を中心とする小窓の OGC <strong>GetFeatureInfo</strong> を自動発行し、返った地物属性を <code>(WMS)</code> 付きで Attr パネルへ追記します。<code>infoformat=</code>（既定 application/json）・<code>featurecount=</code> を指定でき、<code>time=</code>/<code>elevation=</code>/<code>dim_名前=</code>/<code>sld=</code>/<code>sld_body=</code> は GetMap と同じ値を GetFeatureInfo へ引き継ぎます。WMS 1.3.0 では EPSG:4326 小窓の BBOX を仕様どおり lat,lon 軸順で組み立てます。<code>popup=off</code>（Lizmap の popup=False 等）のレイヤーは問い合わせません。</p>
       <figure>
       <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-start;">
       <img src="../images/attr-panel.png" alt="属性タブ：クリックした建築物（3D Tiles）の属性一覧" style="max-width:48%; flex:1 1 260px;" />

@@ -4,13 +4,14 @@
 // UI/共通機構は shared/ を他エンジンと共用する。
 import ThreeView, { Color, fetchFontFamilyFromCss, vector3ToGeodetic } from "@navaramap/three";
 import { DefaultPlugin } from "@navaramap/three-default-plugin";
-import { loadKascProject, NON_LAYER_TYPES, parseKasc, resolveKascUrl, camToZoom, zoomToCamHeight, camToZoomView, zoomToCamHeightView, heightToViewZoom, viewZoomToHeight, parseUrlView, hasUrlView, writeUrlView, geojsonExtent, splitKascTitle, appendGroupedTitleOptions, syncBasemapList, sanitizeAttributionFragment, layerAttribution, loadKascInfoContent, buildWmsTileTemplate, buildWmtsTileTemplate, rewriteKascVisibility, rewriteKascLineVisibility, rewriteKascLineOpt, themeShowSet, fillThemeSelect, kascTitleInTheme, normKascTitle, loadKascBookmarks, parseQgisBookmarksXml, qgisBookmarkToCam, downloadQgisBookmarksXml, downloadKascCamLines, applyPanelTitle, resolveDefaultPointStyle, resolveDefaultLineStyle, resolveDefaultPolygonStyle, cssColorAlpha, setAllLayerGroupsExpanded, markerSymbolSpec, togeojsonIconSpec, parseKascPluginLine } from "../shared/kasc.js";
+import { loadKascProject, NON_LAYER_TYPES, parseKasc, resolveKascUrl, camToZoom, zoomToCamHeight, camToZoomView, zoomToCamHeightView, heightToViewZoom, viewZoomToHeight, parseUrlView, hasUrlView, writeUrlView, geojsonExtent, splitKascTitle, appendGroupedTitleOptions, syncBasemapList, sanitizeAttributionFragment, layerAttribution, loadKascInfoContent, buildWmsTileTemplate, wmsLegendEntries, buildWmtsTileTemplate, rewriteKascVisibility, rewriteKascLineVisibility, rewriteKascLineOpt, themeShowSet, fillThemeSelect, kascTitleInTheme, normKascTitle, loadKascBookmarks, parseQgisBookmarksXml, qgisBookmarkToCam, downloadQgisBookmarksXml, downloadKascCamLines, applyPanelTitle, resolveDefaultPointStyle, resolveDefaultLineStyle, resolveDefaultPolygonStyle, cssColorAlpha, setAllLayerGroupsExpanded, markerSymbolSpec, togeojsonIconSpec, parseKascPluginLine, kascOptOn } from "../shared/kasc.js";
 import { createKascPortal } from "../shared/portal.js";
+import { syncLizmapBasemapButton } from "../shared/lizmap-link.js";
 import { compileWhereExpression } from "../shared/where-eval.js";
 import { createKascFlyPaths } from "../shared/fly-kasc.js";
-import { backendUrl } from "../shared/backend.js";
+import { backendUrl, fetchProxyTemplateUrl } from "../shared/backend.js";
 import { loadVectorItem, probeQmlSidecar, compileEmbeddedStyle } from "../shared/vector-load.js";
-import { createAttrWidget, renderAttrContent, attrEntriesFromProps } from "../shared/attr-widget.js";
+import { createAttrWidget, renderAttrContent, attrEntriesFromProps, qmlFieldMetaFor } from "../shared/attr-widget.js";
 import { queryWmsFeatureInfos, wmsDegWindow } from "../shared/wms-featureinfo.js";
 import { initAiChat, hasBackendFeature } from "../shared/ai-chat.js";
 import { createPlayerApi } from "../shared/player-api.js";
@@ -26,7 +27,7 @@ import { diagnoseHubLayerError } from "../shared/hub-diag.js";
 import { createMinimap } from "../shared/minimap.js";
 import { initGeoTools2d } from "../shared/geo-tools-2d.js";
 import { initPrint } from "../shared/print.js";
-import { loadCompiledQml, specToStyle, qmlLegendSwatchDataUrl, defaultVectorLegendSpec, setMapScaleGetter, applyInvertedMaskGeojson, installLayerVisibilityResolver, installExprFeatureResolver, linRefSamplesGeojson, splitInterpolatedGeojson, interpolatedSegmentStyle, QML_POS_CODE_TO_ANCHOR, qmlExpandGeneratedFeatures } from "../shared/qml-2d.js";
+import { loadCompiledQml, specToStyle, qmlLegendSwatchDataUrl, defaultVectorLegendSpec, setMapScaleGetter, setQgisProjectVariables, applyInvertedMaskGeojson, installLayerVisibilityResolver, installExprFeatureResolver, linRefSamplesGeojson, splitInterpolatedGeojson, interpolatedSegmentStyle, QML_POS_CODE_TO_ANCHOR, qmlExpandGeneratedFeatures } from "../shared/qml-2d.js";
 import { rgbaToCss, markerLayersToCanvas, linRefFormatText } from "../shared/qml-style.js";
 import { renderLayerLegendPicker } from "../shared/legend-tab.js";
 import { createPanelHost, attachPanelApi } from "../shared/plugin-panels.js";
@@ -838,9 +839,12 @@ const legendPickerState = {};
 // legend: 行で指定された凡例画像(URL 重複はまとめる)
 function legendTabImages() {
   const seen = new Set();
-  return (currentLegends || [])
+  const imgs = (currentLegends || [])
     .filter(leg => leg.url && !seen.has(leg.url) && seen.add(leg.url))
     .map(leg => ({ title: leg.title || "", url: resolveKascUrl(leg.url, lastBaseUrl) }));
+  // wms: レイヤの GetLegendGraphic 画像も凡例候補へ(engine-wms 監査)
+  for (const entry of layerEntries || []) imgs.push(...wmsLegendEntries(entry.item, lastBaseUrl));
+  return imgs;
 }
 function legendPickerLayers() {
   return (layerEntries || []).map(entry => {
@@ -944,7 +948,7 @@ panel.searchInput?.addEventListener("input", () => {
       b.textContent = `${splitKascTitle(entry.item.title).title}: ${Object.values(f.properties || {}).find(v => String(v).toLowerCase().includes(q)) ?? ""}`;
       b.addEventListener("click", () => {
         window.switchPanelTab("attr");
-        renderAttrContent(panel.attrContent, attrEntriesFromProps(f.properties));
+        renderAttrContent(panel.attrContent, attrEntriesFromProps(f.properties, qmlFieldMetaFor(entry?.item), "wms"));
         focusExtent(geojsonExtent({ type: "FeatureCollection", features: [f] }));
       });
       panel.searchResults.append(b);
@@ -1323,8 +1327,21 @@ async function addKascLayer(item, baseUrl) {
   }
   if (RASTER_TYPES.has(item.type) || item.type === "wms" || item.type === "wmts") {
     // wms:/wmts: はタイル URL テンプレートへ正規化してラスタタイルとして載せる
-    const turl = item.type === "wms" ? buildWmsTileTemplate(url, item.opts || {})
+    let rawTurl = item.type === "wms" ? buildWmsTileTemplate(url, item.opts || {})
       : item.type === "wmts" ? buildWmtsTileTemplate(url, item.opts || {}) : url;
+    // Navara の raster-tile は {z}/{x}/{y} だけを解決し、{bbox-epsg-3857} を
+    // 置換できない。WMS は XYZ 座標を制御クエリとして添え、/api/fetch 側で
+    // EPSG:3857 BBOX へ展開する。直接接続ではタイル行列→BBOX の変換経路が
+    // 存在しないため、proxy=off 明示以外はローカルプロキシ経由を既定にする
+    // (CDN/サーバーレス等でプロキシ不在なら直接テンプレートへフォールバックし、
+    // その場合は WMS タイルを描画できない既知制限)
+    const wmsProxy = item.type === "wms" && !/^(off|false|0|direct)$/i.test(String(item.opts?.proxy ?? ""));
+    if (item.type === "wms" && wmsProxy && !/[?&]_kasugai_tile=/i.test(rawTurl)) {
+      rawTurl += (rawTurl.includes("?") ? "&" : "?") + "_kasugai_tile={z}/{x}/{y}";
+    }
+    const turl = (item.type === "wms" || item.type === "wmts")
+      ? fetchProxyTemplateUrl(rawTurl, item.type === "wms" ? wmsProxy : kascOptOn(item.opts?.proxy))
+      : rawTurl;
     const src = view.addSource({ type: "raster-tile", url: turl, maxZoom: Number(item.opts?.maxzoom) || 18, ...(item.opts?.minzoom ? { minZoom: Number(item.opts.minzoom) } : {}) });
     const desc = { type: "raster", source: src };
     const layer = view.addLayer(item.visible === false ? descWithShow(desc, false) : desc);
@@ -1979,6 +1996,7 @@ if (panel.camsImportCamFile) panel.camsImportCamFile.onchange = async e => {
 // インスペクター(テキスト適用)の共通経路。
 // presetBase はエンジン遷移時の session ベースマップ（無い起動は undefined）
 async function renderDoc(doc, baseUrl, presetBase) {
+  setQgisProjectVariables(doc.projectVariables);
   applyPanelTitle(doc.title);
 
   // ポータル宣言(doc.views/htmlSections/links/portal、parseKasc 済み)を
@@ -2127,6 +2145,7 @@ async function renderDoc(doc, baseUrl, presetBase) {
   syncLivePanel();
 
   // ポータル画面の内容を最新の宣言へ反映する(🏠ボタン表示もここで更新)
+  syncLizmapBasemapButton(inspectorLinks);
   updatePortalUI();
   // portal: 行があり open=manual でなければプロジェクト読込後の初回のみ
   // ポータルを自動表示する(インスペクタ再適用では再表示しない)
@@ -2995,7 +3014,9 @@ configureFollow({
     },
   });
 
-  // ---- プラグインパネル（ユーザーパネル追加機構。shared/plugin-panels.js）----
+
+
+// ---- プラグインパネル（ユーザーパネル追加機構。shared/plugin-panels.js）----
   attachPanelApi(window.kasugaiApi, createPanelHost({
     nav: document.querySelector("#tabs"),
     panels: document.querySelector("#panel"),
@@ -3152,6 +3173,8 @@ function fireWmsFeatureInfo(ll) {
   const seq = ++wmsClickSeq;
   void queryWmsFeatureInfos(wmsItems, ll.lng, ll.lat, navaraDegWin()).then(wmsRecs => {
     if (seq !== wmsClickSeq || !wmsRecs.length) return;
+    // ベクターヒット無しのクリックでも結果を見せるため属性タブを開く
+    window.switchPanelTab?.("attr");
     renderClickAttr(panel.attrContent, [...lastClickAttrRecords, ...wmsRecs]);
   });
 }
@@ -3177,7 +3200,7 @@ try {
         })));
         const recs = hits.map(h => ({
           title: h.entry.item.title || h.entry.item.url,
-          entries: attrEntriesFromProps(h.f.properties || {}),
+          entries: attrEntriesFromProps(h.f.properties || {}, qmlFieldMetaFor(h.entry?.item), "wms"),
           layerId: String(layerEntries.indexOf(h.entry)),
           feature: null, flyable: false,
         }));
@@ -3221,7 +3244,7 @@ try {
     }
     const records = [{
       title: entry ? (entry.item.title || entry.item.url) : null,
-      entries: attrEntriesFromProps(info.properties || {}),
+      entries: attrEntriesFromProps(info.properties || {}, qmlFieldMetaFor(entry?.item), "wms"),
       layerId: entry ? String(layerEntries.indexOf(entry)) : null,
       feature: null, flyable: false,
     }];

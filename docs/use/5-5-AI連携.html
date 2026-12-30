@@ -43,7 +43,7 @@
       <p><strong>Devin の APIキー</strong>（v5.23〜）：Devin プロバイダの設定画面に「Devin APIキー」欄があります。app.devin.ai → Settings → Devin API → <strong>Service users</strong> タブで発行した <code>cog_</code> キーを入れると <code>devin acp</code> の認証を APIキーで完了でき、ブラウザの PKCE ログイン画面を省略できます（<strong>PAT は acp 認証で拒否される</strong>ためサービスユーザーキーが必要。サービスユーザーはチームプラン向けの機能で、<strong>個人プランでは発行できません</strong>）。空欄なら従来どおりブラウザログイン。v6.5.17〜 はキー認証が失敗しても<strong>ブラウザ PKCE へ自動フォールバック</strong>するため、無効・期限切れ・個人プランのキーが残っていてもログインに進めます。キーはブラウザの localStorage に保存され、ローカルのブリッジへ <code>X-Devin-Api-Key</code> ヘッダでのみ送信されます（外部・平文HTTPには送信しません）。</p>
       <p><strong>接続方式と利用規約</strong>：本人が正規認証し、契約の利用枠内でモデルを利用する GitHub Copilot SDK / Devin ACP 接続は、公式資料が想定する外部接続機構を用いており、この方式を禁止する規定は確認されていません。<a href="5-2-外部エージェント.html#ai-connection-policy">接続方式ごとの判断・条件・公式出典</a>を参照してください。</p>
       <p><strong>M365 / Microsoft Copilot を見送った理由</strong>：消費者向け Copilot はボット等によるアクセスを明示禁止しているため、Web UI 自動化を提供しません。この消費者向け規約は職場・学校アカウントには適用されず、M365 全体の禁止を意味しません。M365 の公式 Chat API は存在しますが、ライセンス・アプリ登録・必要権限への管理者同意等を要するため、本人のログインだけで使う標準連携としては見送り・未実装です。M365 の Web UI 自動化も、正規のプログラム接続としての許諾を確認できていないため採用しません。<a href="5-2-外部エージェント.html#m365-connection-policy">規約上の禁止と導入条件の違い・再検討条件</a>を参照してください。</p>
-      <p>AI の実行経路は function calling によるツール呼び出しで、<strong>92個のツール宣言</strong>（<code>activeChatTools</code> が環境・エンジン・キー設定で絞り込み）がアプリの全主要機能を網羅します。全仕様は <a href="5-3-AIツール.html">AI ツール仕様</a> を参照：</p>
+      <p>AI の実行経路は function calling によるツール呼び出しで、<strong>102個のツール宣言</strong>（<code>activeChatTools</code> が環境・エンジン・キー設定で絞り込み）がアプリの全主要機能を網羅します。全仕様は <a href="5-3-AIツール.html">AI ツール仕様</a> を参照：</p>
       <table>
         <thead><tr><th>カテゴリ</th><th>ツール</th></tr></thead>
         <tbody>
@@ -54,6 +54,7 @@
           <tr><td>検索</td><td><code>searchLocation</code>・<code>vectorSearch</code>・<code>searchPlaces</code>*・<code>openStreetView</code>*（* Maps キー設定時のみ）</td></tr>
           <tr><td>共有・資料生成</td><td><code>getShareUrl</code>・<code>buildShareUrl</code>（視点パーマリンク）・<code>showReport</code>（Markdown 資料をモーダル表示）</td></tr>
           <tr><td>プロジェクト</td><td><code>listProjects</code>・<code>switchProject</code></td></tr>
+          <tr><td>Lizmap 連携</td><td><code>lizmapConvert</code>・<code>lizmapApply</code>・<code>lizmapOpen</code>・<code>lizmapStatus</code>（Lizmap プロジェクトの .kasc 変換・取込・正本画面表示・連携診断）</td></tr>
           <tr><td>データ取得・加工</td><td><code>fetchData</code>（CORS 範囲の URL 取得）・<code>getLayerGeoJson</code>・<code>addDataLayer</code>・<code>removeDataLayer</code></td></tr>
           <tr><td>データファイル</td><td><code>listDataFiles</code>*・<code>saveDataFile</code>*・<code>deleteDataFile</code>*（* ローカル版のみ）</td></tr>
           <tr><td>コード実行・プラグイン</td><td><code>runCode</code>（サンドボックス）・<code>savePlugin</code>・<code>listPlugins</code>・<code>getPluginCode</code>・<code>removePlugin</code>・<code>setPluginEnabled</code>・<code>publishPlugin</code>*（* ローカル版のみ）</td></tr>
@@ -147,8 +148,10 @@
 
       <h3>🔌 kasugaiApi</h3>
       <p><code>window.kasugaiApi</code> は viewer・カメラ・レイヤー・イベントへ外部からアクセスする操作 API です。AI チャットの function calling、runCode サンドボックス内コード、プラグイン、外部エージェントの actions 実行がすべてこの API を通る共通経路になっています。イベント購読（<code>camera-changed</code> 等）もここから行えます。</p>
+      <p>WMS のメタデータは <code>await kasugaiApi.getWmsCapabilities(endpoint, { version: "1.3.0", proxy: true })</code>で取得できます。GetCapabilities XML を解析し、レイヤ名/タイトル/階層・queryable・CRS・スタイル・time/elevation 等の Dimension、GetMap/GetFeatureInfo/GetLegendGraphic の対応 format を機械可読オブジェクトで返します（レイヤ選択 UI ではなく AI/プラグイン/外部エージェント向けの API。<code>proxy</code> は <code>/api/fetch</code> 通知環境でのみ有効）。</p>
+      <p>Lizmap 連携は UI 操作をなぞるだけでなく、<code>kasugaiApi.lizmapConvert()</code>・<code>lizmapApply()</code>・<code>lizmapOpen()</code>・<code>lizmapStatus()</code> として直接公開しています。これらは <strong>Canvas 側のブラウザー API</strong>であり、サーバーサイド Lizmap API そのものではありません。変換時には Lizmap の <code>getProjectConfig</code> や WMS <code>GetCapabilities</code> を読みますが、<code>configJson</code>（.qgs.cfg）と <code>qgsXml</code>（.qgs）を渡す直接変換もでき、Lizmap のログイン・ユーザー管理・サーバー設定を変更する管理 API は呼びません。AI は変換プレビューの確認、WMS/WFS モード指定、取込後の link/ボタン/プロキシ状態診断を機械的に往復できます。資格情報入り URL の userinfo は公開結果へ返さず、既存の remote-auth ストア側で扱います。</p>
 
-      <p>この V3（AI 連携）の強化がハッカソン提出の中核です — Cloud Run へのデプロイ構成・<code>/api/gemini</code> キー隠蔽プロキシ・提出物については <a href="../hackathon.html">ハッカソン</a> を参照してください。98ツール宣言の引数・提供条件の詳細仕様は <a href="5-3-AIツール.html">AI ツール仕様</a> を参照してください。</p>
+      <p>この V3（AI 連携）の強化がハッカソン提出の中核です — Cloud Run へのデプロイ構成・<code>/api/gemini</code> キー隠蔽プロキシ・提出物については <a href="../hackathon.html">ハッカソン</a> を参照してください。102ツール宣言の引数・提供条件の詳細仕様は <a href="5-3-AIツール.html">AI ツール仕様</a> を参照してください。</p>
 
     </main>
   </div>

@@ -1,7 +1,7 @@
 // .kasc 行パーサー + プロジェクトローダー（エンジン非依存コア）
 // 行形式: 種類:タイトル|URL|出典|オプション名=値|on/off   （docs/use/6-2-インスペクター.html 参照）
 // 対象: /projects/<id>/ の標準プロジェクト（外部登録プロジェクトの @parent 解決は未対応）
-import { backendBaseUrl, detectBackend, localFileApiUrl, markBackendUnreachable } from "./backend.js";
+import { backendBaseUrl, detectBackend, fetchProxyGetUrl, localFileApiUrl, markBackendUnreachable } from "./backend.js";
 import { fetchRemoteAuth, extractUrlCredentials, registerRemoteAuth } from "./remote-auth.js";
 
 const BOOL_RE = /^(on|off|true|false)$/i;
@@ -89,7 +89,7 @@ export function kascRoleAllowed(required, userRoles) {
 
 // .kasc テキストを構造化する。lines は生の解釈結果、rest は型別の便利マップ
 export function parseKasc(text) {
-  const doc = { layers: [], bases: [], cams: [], bookmarks: [], unsupported: [], background: null, info: null, legends: [], themes: [], groups: [], terrain: null, scene3d: null, lights: [], title: null, live: null, views: [], htmlSections: [], links: [], portal: null, dash: [], forms: [], projects: [], news: [], searches: [], defaultStyles: { point: null, line: null, polygon: null } };
+  const doc = { layers: [], bases: [], cams: [], bookmarks: [], unsupported: [], background: null, info: null, legends: [], themes: [], groups: [], terrain: null, scene3d: null, lights: [], title: null, live: null, views: [], htmlSections: [], links: [], portal: null, dash: [], forms: [], projects: [], news: [], searches: [], projectVariables: {}, defaultStyles: { point: null, line: null, polygon: null } };
   let order = 0;
   const userRoles = kascUserRoles();
   for (const rawLine of String(text || "").split(/\r?\n/)) {
@@ -263,6 +263,16 @@ export function parseKasc(text) {
       doc.title = line.slice(sep + 1).trim() || null;
       continue;
     }
+    if (type === "var" || type === "projectvar") {
+      // var: 変数名 | 値 — QGIS のプロジェクトカスタム変数(@<name>)。
+      // 値に | を含められるため parts へ丸めず生行の最初の区切りだけで分解する
+      const rest = line.slice(sep + 1);
+      const vsep = rest.indexOf("|");
+      const name = (vsep < 0 ? rest : rest.slice(0, vsep)).trim();
+      const value = vsep < 0 ? "" : rest.slice(vsep + 1).trim();
+      if (name) doc.projectVariables[name] = value;
+      continue;
+    }
 
     const isQueryLine = type === "sql" || type === "ogrsql";
     const item = classifyParts(isQueryLine ? parts.slice(1) : parts.slice(2), {
@@ -347,7 +357,7 @@ export function parseKascPluginLine(line) {
 // これ以外の既知・未知の行タイプはすべて「表示を持つレイヤ行」として扱う
 export const NON_LAYER_TYPES = new Set([
   "cam", "background", "info", "legend", "theme", "base", "legendnode",
-  "bookmark", "cloud", "plugin", "yahooappid", "title",
+  "bookmark", "cloud", "plugin", "yahooappid", "title", "var", "projectvar",
   "group", "terrain", "scene3d", "light", "fly_geojson", "live",
   "view", "html", "portal", "link", "dash", "form", "news", "search",
 ]);
@@ -1446,7 +1456,78 @@ export function buildWmsTileTemplate(url, opts = {}, bboxToken = "{bbox-epsg-385
     "WIDTH=" + size,
     "HEIGHT=" + size,
   ];
+  // WMS 仕様の任意パラメータをパススルーする(engine-wms 監査)。
+  //   bgcolor=   → BGCOLOR(0xRRGGBB 形式。transparent=FALSE 時の背景)
+  //   time=      → TIME(ISO8601。wms: 行はラスタのためベクター行の
+  //                time=(属性フィールド指定)と衝突しない)
+  //   elevation= → ELEVATION
+  if (opts.bgcolor) params.push("BGCOLOR=" + encodeURIComponent(String(opts.bgcolor)));
+  if (opts.time) params.push("TIME=" + encodeURIComponent(String(opts.time)));
+  if (opts.elevation) params.push("ELEVATION=" + encodeURIComponent(String(opts.elevation)));
+  if (opts.exceptions) params.push("EXCEPTIONS=" + encodeURIComponent(String(opts.exceptions)));
+  const sld = opts.sld ? String(opts.sld) : "";
+  const sldBody = opts.sld_body || opts.sldbody || "";
+  if (sld) params.push("SLD=" + encodeURIComponent(sld));
+  if (sldBody) params.push("SLD_BODY=" + encodeURIComponent(String(sldBody)));
+  // WMS 拡張次元 dim_<name>= → DIM_<NAME>(time/elevation 以外のサーバ固有次元)
+  for (const [k, v] of Object.entries(opts)) {
+    if (!/^dim_[a-z0-9_]+$/i.test(k) || v === undefined || v === null || v === "") continue;
+    params.push("DIM_" + k.slice(4).toUpperCase() + "=" + encodeURIComponent(String(v)));
+  }
+  const sep = /[?&]$/.test(url) ? "" : (url.includes("?") ? "&" : "?");
+  return url + sep + params.join("&");
+}
+
+// wms: 行 → GetLegendGraphic URL を組み立てる(SLD 仕様 1.1.0/06-121r9)。
+// layer/style は単一レイヤ名。FORMAT は多くのサーバで必須のため常に付ける。
+export function buildWmsLegendGraphicUrl(url, opts = {}, layer, style) {
+  if (!url || !layer) return null;
+  const version = String(opts.version || "1.1.1").trim();
+  const params = [
+    "SERVICE=WMS",
+    "VERSION=" + encodeURIComponent(version),
+    "REQUEST=GetLegendGraphic",
+    "LAYER=" + encodeURIComponent(layer),
+    "FORMAT=" + encodeURIComponent(opts.legendformat || "image/png"),
+    "TRANSPARENT=TRUE",
+  ];
+  if (style) params.push("STYLE=" + encodeURIComponent(style));
+  if (opts.sld) params.push("SLD=" + encodeURIComponent(String(opts.sld)));
+  const sldBody = opts.sld_body || opts.sldbody || "";
+  if (sldBody) params.push("SLD_BODY=" + encodeURIComponent(String(sldBody)));
+  if (opts.exceptions) params.push("EXCEPTIONS=" + encodeURIComponent(String(opts.exceptions)));
   return url + (url.includes("?") ? "&" : "?") + params.join("&");
+}
+
+// wms: 行レイヤから凡例タブ用の画像エントリ [{title, url}] を作る。
+// LAYERS がカンマ区切り複数の場合はレイヤ毎に1件ずつ出す
+// (GetLegendGraphic の LAYER は単一指定のため)。
+// styles= もカンマ区切りで LAYERS と index 対応する(WMS 仕様の対称ルール)。
+// baseUrl を渡すと相対 URL を解決する。
+export function wmsLegendEntries(item, baseUrl) {
+  // 標準形(item.type==="wms"+opts)のほか、cesium 形(type:"tile"/ogcType:"wms"
+  // +wmsInfo 保持)も受け付ける
+  const wi = item?.wmsInfo || null;
+  if (!item || (item.type !== "wms" && item.ogcType !== "wms" && !wi)) return [];
+  const opts = item.opts || {};
+  const layersRaw = wi ? wi.layers : (opts.layers ?? "");
+  const layerNames = String(layersRaw).split(",").map(s => s.trim()).filter(Boolean);
+  if (!layerNames.length) return [];
+  const effOpts = wi ? { ...opts, version: wi.version || opts.version } : opts;
+  const styleNames = String(wi ? (wi.styles || "") : (opts.styles ?? "")).split(",").map(s => s.trim());
+  // wmsInfo 保持形は url が既にタイルテンプレートへ正規化済みのため
+  // 元エンドポイント(wmsInfo.url)を使う
+  const rawUrl = wi ? wi.url : item.url;
+  const url = baseUrl ? resolveKascUrl(rawUrl, baseUrl) : rawUrl;
+  const single = layerNames.length === 1;
+  const useProxy = kascOptOn(item.proxy ?? opts.proxy);
+  const out = [];
+  layerNames.forEach((ln, i) => {
+    const lg = buildWmsLegendGraphicUrl(url, effOpts, ln, styleNames[i] || "");
+    if (!lg) return;
+    out.push({ title: single ? (item.title || ln) : `${item.title || ln} (${ln})`, url: fetchProxyGetUrl(lg, useProxy) });
+  });
+  return out;
 }
 
 // wmts: 行 → {z}/{x}/{y} タイル URL テンプレートへ正規化する。
@@ -1462,13 +1543,22 @@ export function buildWmtsTileTemplate(url, opts = {}) {
     const tms = opts.tilematrixset || opts.matrixset || "EPSG:3857";
     const style = opts.style || "default";
     const fmt = String(opts.format || "png").split("/").pop();
-    return url
+    // matrixprefix= は RESTful でも {TileMatrix} の直前へ埋め込む
+    // (行列名が "EPSG:3857:0" 形式の TMS 向け。{z} には数値のみ入る)
+    const prefix = opts.matrixprefix || "";
+    let out = url
       .replace(/\{TileMatrixSet\}/g, encodeURIComponent(tms))
       .replace(/\{Style\}/g, encodeURIComponent(style))
       .replace(/\{Format\}/g, fmt)
-      .replace(/\{TileMatrix\}/g, "{z}")
+      .replace(/\{TileMatrix\}/g, encodeURIComponent(prefix) + "{z}")
       .replace(/\{TileRow\}/g, "{y}")
       .replace(/\{TileCol\}/g, "{x}");
+    // dim_<name>= で追加次元(Dimension)を RESTful テンプレートの
+    // {name} プレースホルダへ埋め込む(大小文字不問)
+    for (const [name, value] of wmtsDimensionEntries(opts)) {
+      out = out.replace(new RegExp("\\{" + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\}", "gi"), encodeURIComponent(value));
+    }
+    return out;
   }
   const layer = opts.layer ?? "";
   const style = opts.style || "default";
@@ -1487,7 +1577,26 @@ export function buildWmtsTileTemplate(url, opts = {}) {
     "TILEROW={y}",
     "TILECOL={x}",
   ];
+  // dim_<name>= で追加次元(Dimension パラメータ。KVP では大文字キー)を
+  // クエリへ追加する。例: dim_time=2024-01-01 → TIME=2024-01-01
+  for (const [name, value] of wmtsDimensionEntries(opts)) {
+    params.push(encodeURIComponent(name.toUpperCase()) + "=" + encodeURIComponent(value));
+  }
   return url + (url.includes("?") ? "&" : "?") + params.join("&");
+}
+
+// opts から dim_<name>=value の追加次元(WMTS Dimension)を抽出する。
+// 戻り値は [[name, value], …]（name は dim_ 以降・大小文字不問で扱う）
+export function wmtsDimensionEntries(opts = {}) {
+  const out = [];
+  for (const key of Object.keys(opts || {})) {
+    const m = /^dim_(.+)$/i.exec(key);
+    if (!m) continue;
+    const value = opts[key];
+    if (value == null || value === "") continue;
+    out.push([m[1], String(value)]);
+  }
+  return out;
 }
 
 // GeoJSON の範囲 {west,south,east,north} を返す（空なら null）

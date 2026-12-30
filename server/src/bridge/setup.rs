@@ -167,7 +167,10 @@ pub fn detect(provider: &str) -> Option<String> {
         "antigravity" => {
             #[cfg(windows)]
             if let Ok(local) = std::env::var("LOCALAPPDATA") {
-                let p = PathBuf::from(&local).join("agy").join("bin").join("agy.exe");
+                let p = PathBuf::from(&local)
+                    .join("agy")
+                    .join("bin")
+                    .join("agy.exe");
                 if p.is_file() {
                     return Some(p.to_string_lossy().to_string());
                 }
@@ -299,12 +302,7 @@ async fn run_capture(
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
-    let out = match tokio::time::timeout(
-        Duration::from_secs(timeout_secs),
-        cmd.output(),
-    )
-    .await
-    {
+    let out = match tokio::time::timeout(Duration::from_secs(timeout_secs), cmd.output()).await {
         Ok(Ok(o)) => o,
         Ok(Err(e)) => {
             let m = format!("{program} の起動に失敗: {e}");
@@ -390,10 +388,16 @@ async fn install_copilot(log: &StdMutex<Vec<String>>) -> Result<Value, String> {
                     if let Some(p) = detect("copilot") {
                         return Ok(done_result("copilot", &p, "winget"));
                     }
-                    push_log(log, "winget は成功しましたが CLI を検出できません。npm 経路を試します");
+                    push_log(
+                        log,
+                        "winget は成功しましたが CLI を検出できません。npm 経路を試します",
+                    );
                 }
                 Ok(c) => {
-                    push_log(log, format!("winget がコード {c} で終了。npm 経路を試します"));
+                    push_log(
+                        log,
+                        format!("winget がコード {c} で終了。npm 経路を試します"),
+                    );
                 }
                 Err(e) => {
                     push_log(log, format!("winget 実行失敗({e})。npm 経路を試します"));
@@ -417,20 +421,32 @@ async fn install_copilot(log: &StdMutex<Vec<String>>) -> Result<Value, String> {
                     if let Some(p) = detect("copilot") {
                         return Ok(done_result("copilot", &p, "npm"));
                     }
-                    push_log(log, "npm は成功しましたが CLI を検出できません。直接ダウンロードを試します");
+                    push_log(
+                        log,
+                        "npm は成功しましたが CLI を検出できません。直接ダウンロードを試します",
+                    );
                 }
                 Ok(c) => {
-                    push_log(log, format!("npm がコード {c} で終了。直接ダウンロードを試します"));
+                    push_log(
+                        log,
+                        format!("npm がコード {c} で終了。直接ダウンロードを試します"),
+                    );
                 }
                 Err(e) => {
-                    push_log(log, format!("npm 実行失敗({e})。直接ダウンロードを試します"));
+                    push_log(
+                        log,
+                        format!("npm 実行失敗({e})。直接ダウンロードを試します"),
+                    );
                 }
             }
         } else {
             push_log(log, "npm が見つかりません。直接ダウンロードを試します");
         }
         // 3) GitHub Releases から直接DL(外部ツール不要の最終経路)
-        push_log(log, "GitHub Releases から copilot CLI をダウンロードします…");
+        push_log(
+            log,
+            "GitHub Releases から copilot CLI をダウンロードします…",
+        );
         return download_copilot(log).await;
     }
     #[cfg(not(windows))]
@@ -449,7 +465,9 @@ async fn install_copilot(log: &StdMutex<Vec<String>>) -> Result<Value, String> {
             }
             return Err("インストールは完了しましたが copilot CLI を検出できません".to_string());
         }
-        Err(format!("インストールスクリプトがコード {code} で失敗しました"))
+        Err(format!(
+            "インストールスクリプトがコード {code} で失敗しました"
+        ))
     }
 }
 
@@ -475,9 +493,8 @@ async fn download_copilot(log: &StdMutex<Vec<String>>) -> Result<Value, String> 
         .get("assets")
         .and_then(|a| a.as_array())
         .and_then(|arr| {
-            arr.iter().find(|a| {
-                a.get("name").and_then(|n| n.as_str()) == Some(asset)
-            })
+            arr.iter()
+                .find(|a| a.get("name").and_then(|n| n.as_str()) == Some(asset))
         })
         .and_then(|a| a.get("browser_download_url"))
         .and_then(|u| u.as_str())
@@ -511,10 +528,8 @@ async fn download_copilot(log: &StdMutex<Vec<String>>) -> Result<Value, String> 
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("配置ディレクトリを作れません: {e}"))?;
     }
-    let zf = std::fs::File::open(&tmp)
-        .map_err(|e| format!("ZIP を開けません: {e}"))?;
-    let mut archive =
-        zip::ZipArchive::new(zf).map_err(|e| format!("ZIP 解析に失敗: {e}"))?;
+    let zf = std::fs::File::open(&tmp).map_err(|e| format!("ZIP を開けません: {e}"))?;
+    let mut archive = zip::ZipArchive::new(zf).map_err(|e| format!("ZIP 解析に失敗: {e}"))?;
     let mut extracted = false;
     for i in 0..archive.len() {
         let mut entry = archive
@@ -528,10 +543,8 @@ async fn download_copilot(log: &StdMutex<Vec<String>>) -> Result<Value, String> 
         if !is_cli {
             continue;
         }
-        let mut out = std::fs::File::create(&dest)
-            .map_err(|e| format!("配置に失敗: {e}"))?;
-        std::io::copy(&mut entry, &mut out)
-            .map_err(|e| format!("配置に失敗: {e}"))?;
+        let mut out = std::fs::File::create(&dest).map_err(|e| format!("配置に失敗: {e}"))?;
+        std::io::copy(&mut entry, &mut out).map_err(|e| format!("配置に失敗: {e}"))?;
         extracted = true;
         break;
     }
@@ -602,7 +615,11 @@ async fn install_duckdb(log: &StdMutex<Vec<String>>) -> Result<Value, String> {
         ("macos", _) => "duckdb-cli-osx-universal.tar.gz",
         (os, arch) => return Err(format!("未対応のプラットフォーム: {os}/{arch}")),
     };
-    let exe_name = if cfg!(windows) { "duckdb.exe" } else { "duckdb" };
+    let exe_name = if cfg!(windows) {
+        "duckdb.exe"
+    } else {
+        "duckdb"
+    };
     let client = reqwest::Client::new();
     let rel: Value = client
         .get("https://api.github.com/repos/duckdb/duckdb/releases/latest")
@@ -618,9 +635,8 @@ async fn install_duckdb(log: &StdMutex<Vec<String>>) -> Result<Value, String> {
         .get("assets")
         .and_then(|a| a.as_array())
         .and_then(|arr| {
-            arr.iter().find(|a| {
-                a.get("name").and_then(|n| n.as_str()) == Some(asset)
-            })
+            arr.iter()
+                .find(|a| a.get("name").and_then(|n| n.as_str()) == Some(asset))
         })
         .and_then(|a| a.get("browser_download_url"))
         .and_then(|u| u.as_str())
@@ -788,10 +804,7 @@ impl SetupJobs {
 fn print_status() {
     for p in SETUP_PROVIDERS {
         let s = provider_status(p);
-        let path = s
-            .get("cli_path")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
+        let path = s.get("cli_path").and_then(|v| v.as_str()).unwrap_or("");
         let found = s
             .get("cli_found")
             .and_then(|v| v.as_bool())
@@ -970,8 +983,10 @@ pub fn spawn_login(provider: &str) -> Result<bool, String> {
 
 #[cfg(not(windows))]
 pub fn spawn_login(_provider: &str) -> Result<bool, String> {
-    Err("この OS ではログインコンソールの自動起動に未対応です。ターミナルで手動実行してください"
-        .to_string())
+    Err(
+        "この OS ではログインコンソールの自動起動に未対応です。ターミナルで手動実行してください"
+            .to_string(),
+    )
 }
 
 #[cfg(test)]

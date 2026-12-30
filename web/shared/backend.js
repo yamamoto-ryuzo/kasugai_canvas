@@ -132,6 +132,16 @@ export function isFetchProxyTarget(url) {
   }
 }
 
+// Range 転送を必要としない通常 GET 用の /api/fetch 書き換え。
+// 画像タイル・GetFeatureInfo・凡例画像は fetchProxy 能力だけで使える。
+// useProxy 指定が無い・バックエンド無し・プロキシ対象外の URL はそのまま返す
+export function fetchProxyGetUrl(url, useProxy = false) {
+  if (!useProxy || !/^https?:\/\//i.test(String(url || ""))) return url;
+  if (!hasBackendFeature("fetchProxy")) return url;
+  if (!isFetchProxyTarget(url)) return url;
+  return `${backendUrl("/api/fetch")}?url=${encodeURIComponent(url)}`;
+}
+
 // リモート URL を検出済みバックエンドの /api/fetch 経由へ書き換える。
 // fetchRange 能力(Range/HEAD 転送)があるバックエンドでのみ有効。
 // useProxy 指定が無い・バックエンド無し・プロキシ対象外の URL はそのまま返す。
@@ -140,8 +150,27 @@ export function isFetchProxyTarget(url) {
 export function fetchProxyUrl(url, useProxy = false) {
   if (!useProxy || !/^https?:\/\//i.test(String(url || ""))) return url;
   if (!hasBackendFeature("fetchRange")) return url;
+  return fetchProxyGetUrl(url, true);
+}
+
+// タイル URL テンプレートを /api/fetch の url= 値へエンコードする。
+// `{z}` `{x}` `{y}` `{bbox-epsg-3857}`・Cesium の `{westProjected}` 等の
+// プレースホルダはエンコードせず残し、エンジン側が値を置換した後も
+// 正しいプロキシ URL になるようにする。それ以外の部分は通常どおり percent-encode。
+export function encodeFetchProxyTemplate(url) {
+  return String(url || "").split(/(\{[A-Za-z0-9_-]+\})/g)
+    .map(part => /^\{[A-Za-z0-9_-]+\}$/.test(part) ? part : encodeURIComponent(part))
+    .join("");
+}
+
+// タイル URL テンプレート版の /api/fetch 書き換え。WMS/WMTS の
+// `proxy=on` で使い、バックエンドを持たない CDN/サーバーレス配信では
+// 元のテンプレートを返して従来どおり直接接続へフォールバックする
+export function fetchProxyTemplateUrl(url, useProxy = false) {
+  if (!useProxy || !/^https?:\/\//i.test(String(url || ""))) return url;
+  if (!hasBackendFeature("fetchProxy")) return url;
   if (!isFetchProxyTarget(url)) return url;
-  return `${backendUrl("/api/fetch")}?url=${encodeURIComponent(url)}`;
+  return `${backendUrl("/api/fetch")}?url=${encodeFetchProxyTemplate(url)}`;
 }
 
 export function setBackendCapabilities(caps, done = true, baseUrl = base) {
@@ -255,7 +284,7 @@ export function detectBackend() {
     for (let attempt = 0; ; attempt++) {
       try {
         const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 1000);
+        const timeout = setTimeout(() => controller.abort(), 3500);
         const response = await fetch("/health", { signal: controller.signal, cache: "no-store" });
         clearTimeout(timeout);
         if (response.ok) {

@@ -1,21 +1,22 @@
 // KASUGAI Canvas — MapLibre フロント
 // .kasc プレイヤーモード: projects/<id>/ の .kasc+canvas_data/ を MapLibre GL で再生する
 import * as maplibregl from "https://cdn.jsdelivr.net/npm/maplibre-gl@6.23.0/dist/maplibre-gl.mjs";
-import { loadKascProject, NON_LAYER_TYPES, parseKasc, resolveKascUrl, camToZoom, zoomToCamHeightView, heightToViewZoom, viewZoomToHeight, groundCenterFromCam, camFromGroundCenter, parseUrlView, hasUrlView, writeUrlView, geojsonExtent, splitKascTitle, appendGroupedTitleOptions, syncBasemapList, sanitizeAttributionFragment, layerAttribution, loadKascInfoContent, buildWmsTileTemplate, buildWmtsTileTemplate, rewriteKascVisibility, rewriteKascLineVisibility, rewriteKascLineOpt, themeShowSet, kascTitleInTheme, normKascTitle, fillThemeSelect, loadKascBookmarks, parseQgisBookmarksXml, qgisBookmarkToCam, downloadQgisBookmarksXml, downloadKascCamLines, projectsBaseUrl, applyPanelTitle, defaultPointRadius, cssColorAlpha, markerSymbolSpec, togeojsonIconSpec, kascOptOn, parseImageOverlay, kascScaleZoomRange, applyKascGroupStates, setAllLayerGroupsExpanded, parseKascPluginLine } from "../shared/kasc.js";
+import { loadKascProject, NON_LAYER_TYPES, parseKasc, resolveKascUrl, camToZoom, zoomToCamHeightView, heightToViewZoom, viewZoomToHeight, groundCenterFromCam, camFromGroundCenter, parseUrlView, hasUrlView, writeUrlView, geojsonExtent, splitKascTitle, appendGroupedTitleOptions, syncBasemapList, sanitizeAttributionFragment, layerAttribution, loadKascInfoContent, buildWmsTileTemplate, wmsLegendEntries, buildWmtsTileTemplate, rewriteKascVisibility, rewriteKascLineVisibility, rewriteKascLineOpt, themeShowSet, kascTitleInTheme, normKascTitle, fillThemeSelect, loadKascBookmarks, parseQgisBookmarksXml, qgisBookmarkToCam, downloadQgisBookmarksXml, downloadKascCamLines, projectsBaseUrl, applyPanelTitle, defaultPointRadius, cssColorAlpha, markerSymbolSpec, togeojsonIconSpec, kascOptOn, parseImageOverlay, kascScaleZoomRange, applyKascGroupStates, setAllLayerGroupsExpanded, parseKascPluginLine } from "../shared/kasc.js";
 import { queryWmsFeatureInfos, wmsDegWindow } from "../shared/wms-featureinfo.js";
 import { initI18n, t, applyI18n } from "../shared/i18n.js";
 import { createKascPortal } from "../shared/portal.js";
+import { syncLizmapBasemapButton } from "../shared/lizmap-link.js";
 import { compileWhereExpression } from "../shared/where-eval.js";
 import { kascTimeSpec, collectTimeValues, featureInTime, timeKey, buildKascTimeControl } from "../shared/kasc-time.js";
 import { createKascFlyPaths } from "../shared/fly-kasc.js";
-import { backendUrl } from "../shared/backend.js";
+import { backendUrl, fetchProxyTemplateUrl } from "../shared/backend.js";
 import { loadVectorItem, isViewportQueryItem, probeQmlSidecar, compileEmbeddedStyle, gpkgStyleRegistry } from "../shared/vector-load.js";
 import { diagnoseHubLayerError } from "../shared/hub-diag.js";
 import { createMinimap } from "../shared/minimap.js";
 import { initGeoTools2d } from "../shared/geo-tools-2d.js";
 import { mountSunControls } from "../shared/sun-time.js";
 import { scaleNiceFloor } from "../shared/scale-nice.js";
-import { createAttrWidget, renderAttrContent, attrEntriesFromProps } from "../shared/attr-widget.js";
+import { createAttrWidget, renderAttrContent, attrEntriesFromProps, qmlFieldMetaFor } from "../shared/attr-widget.js";
 import { initAiChat, hasBackendFeature } from "../shared/ai-chat.js";
 import { createPlayerApi } from "../shared/player-api.js";
 import { configureLive, configureFollow, liveUpdate, liveNotifyCamera, liveNotifySelection, liveWritebackEntries, liveQueryFeatures } from "../shared/live.js";
@@ -32,7 +33,7 @@ import { initUiConfig } from "../shared/ui-config.js";
 import { stripPmtilesScheme, pmtilesProtocolUrl, readPmtilesArchive, mvtStyle } from "../shared/mvt.js";
 import { groundDeckTileset } from "../shared/deck-ground.js";
 import { buildDeckDrapeLayers, invalidateDeckTerrainCovers, isGoogle3dTilesUrl, withGoogleTileKey, ensureGoogleTileKeyFetch, parseDeckTile3dOpts, applyI3sMeshSubLayerType, ensureI3sLoader, deckWantsI3s, ensureCesiumIonLoader, deckWantsCesiumIon } from "../shared/deck-drape.js";
-import { qmlLegendSwatchDataUrl, defaultVectorLegendSpec, installLayerVisibilityResolver, installExprFeatureResolver, bakeQmlLabels, maplibreApplyQml, setMapScaleGetter } from "../shared/qml-2d.js";
+import { qmlLegendSwatchDataUrl, defaultVectorLegendSpec, installLayerVisibilityResolver, installExprFeatureResolver, bakeQmlLabels, maplibreApplyQml, setMapScaleGetter, setQgisProjectVariables } from "../shared/qml-2d.js";
 import { shapeburstDistanceCanvas, projectPolysWebMercator } from "../shared/qml-style.js";
 import { renderLayerLegendPicker } from "../shared/legend-tab.js";
 import { createPanelHost, attachPanelApi } from "../shared/plugin-panels.js";
@@ -768,7 +769,7 @@ function syncDeckLayers() {
           const props = info?.object?.properties;
           if (!props) return;
           window.switchPanelTab?.("attr");
-          renderAttrContent(panel.attrContent, [{ title: def.item?.title, entries: attrEntriesFromProps(props) }]);
+          renderAttrContent(panel.attrContent, [{ title: def.item?.title, entries: attrEntriesFromProps(props, qmlFieldMetaFor(def.item), "wms") }]);
         } catch (_) {}
       },
       onTilesetLoad: tileset => {
@@ -847,8 +848,11 @@ function rasterSource(item, baseUrl) {
   const opts = item.opts || {};
   const url = resolveKascUrl(item.url, baseUrl);
   // wms: は GetMap タイルテンプレート、wmts: は {z}/{x}/{y} テンプレートへ正規化する
-  const tileUrl = item.type === "wms" ? buildWmsTileTemplate(url, opts, "{bbox-epsg-3857}")
+  const rawTileUrl = item.type === "wms" ? buildWmsTileTemplate(url, opts, "{bbox-epsg-3857}")
     : item.type === "wmts" ? buildWmtsTileTemplate(url, opts) : url;
+  // proxy=on: CORS 非対応の Lizmap/QGIS Server 等のタイルをローカル /api/fetch 経由へ。
+  // プロキシ不在時は shared 側が元テンプレートを返し direct fallback になる
+  const tileUrl = fetchProxyTemplateUrl(rawTileUrl, kascOptOn(opts.proxy));
   const source = { type: "raster", tiles: [tileUrl], tileSize: Number(opts.tilesize) || 256, attribution: layerAttribution(item) || undefined };
   if (opts.maxzoom ?? opts.maximumlevel) source.maxzoom = Number(opts.maxzoom ?? opts.maximumlevel);
   if (opts.minzoom ?? opts.minimumlevel) source.minzoom = Number(opts.minzoom ?? opts.minimumlevel);
@@ -2433,6 +2437,7 @@ async function rerenderProjectKeepView() {
 async function renderProject(loadedId, baseUrl, doc, manifest) {
   const seq = ++renderSeq;
   lastDoc = doc;
+  setQgisProjectVariables(doc.projectVariables);
   injectGoogle3dTilesItem(doc);
   clearTimeout(progressHideTimer);
   if (progressEl) progressEl.hidden = true;
@@ -2804,6 +2809,8 @@ async function renderProject(loadedId, baseUrl, doc, manifest) {
     seenLegend.add(leg.url);
     legendTabImages.push({ title: leg.title || "", url: resolveKascUrl(leg.url, baseUrl) });
   }
+  // wms: レイヤの GetLegendGraphic 画像も凡例候補へ(engine-wms 監査)
+  for (const ly of doc.layers) legendTabImages.push(...wmsLegendEntries(ly, baseUrl));
   if (!legendTabImages.length && !legendPickerLayers().length) panel.legends.textContent = "（凡例なし）";
   // legend: 画像とレイヤ凡例(QML/既定スタイル)を1つのセレクタで表示
   renderLegendPicker();
@@ -2814,6 +2821,7 @@ async function renderProject(loadedId, baseUrl, doc, manifest) {
   // ポータルのカード/ボタンを最新の宣言へ同期する。
   // portal: 行があり open=manual でなければ起動時(プロジェクト読込後の初回)に
   // ポータルを自動表示する。インスペクタ再適用では再表示しない
+  syncLizmapBasemapButton(inspectorLinks);
   updatePortalUI();
   if (!portalAutoOpened && inspectorPortalSpec?.enabled && inspectorPortalSpec.open !== "manual") {
     portalAutoOpened = true;
@@ -3173,7 +3181,7 @@ map.on("click", e => {
     seen.add(key);
     records.push({
       title: entry ? (entry.item.title || entry.item.url) : null,
-      entries: attrEntriesFromProps(f.properties),
+      entries: attrEntriesFromProps(f.properties, qmlFieldMetaFor(entry?.item), "wms"),
       layerId: entry ? String(layerEntries.indexOf(entry)) : null,
       // 反転マスク地物は論理ジオメトリへ戻す(flyTo 範囲が世界矩形にならないよう)
       feature: entry?.item?._qml?.inverted && f.geometry
@@ -4228,6 +4236,8 @@ Object.assign(window.kasugaiApi, {
   openPortal() { openPortal(); return portalAvailable(); },
   closePortal() { closePortal(); return true; },
 });
+
+
 // ---- プラグインパネル（ユーザーパネル追加機構。shared/plugin-panels.js）----
 attachPanelApi(window.kasugaiApi, createPanelHost({
   nav: document.querySelector("#tabs"),

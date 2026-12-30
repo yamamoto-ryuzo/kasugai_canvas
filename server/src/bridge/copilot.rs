@@ -11,12 +11,12 @@ use super::common::{
     self, authorized, build_prompt, env_u64, normalize_tool_decls, request_model, request_project,
     ToolDecl,
 };
+use copilot_sdk::session::Session;
 use copilot_sdk::tool::{try_tool_parameters, ToolHandler};
 use copilot_sdk::types::{
     CustomAgentConfig, MessageOptions, SessionEvent, SystemMessageConfig, Tool, ToolInvocation,
     ToolResult,
 };
-use copilot_sdk::session::Session;
 use copilot_sdk::{Client, ClientMode, CreateSessionOptions, Error as SdkError};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -150,7 +150,11 @@ fn cli_candidates() -> Vec<(String, Vec<String>)> {
     {
         list.push((
             "sh".to_string(),
-            vec!["-c".to_string(), "copilot \"$@\"".to_string(), "copilot".to_string()],
+            vec![
+                "-c".to_string(),
+                "copilot \"$@\"".to_string(),
+                "copilot".to_string(),
+            ],
         ));
     }
     list
@@ -168,7 +172,11 @@ fn gh_auth_token() -> Option<String> {
         .filter(|o| o.status.success())
         .and_then(|o| {
             let t = String::from_utf8_lossy(&o.stdout).trim().to_string();
-            if t.is_empty() { None } else { Some(t) }
+            if t.is_empty() {
+                None
+            } else {
+                Some(t)
+            }
         })
 }
 
@@ -186,7 +194,9 @@ async fn login_with_token(program: &str, prefix: &[String], token: &str) -> bool
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    let Ok(mut child) = cmd.spawn() else { return false };
+    let Ok(mut child) = cmd.spawn() else {
+        return false;
+    };
     if let Some(mut stdin) = child.stdin.take() {
         let mut line = token.to_string();
         line.push('\n');
@@ -224,9 +234,7 @@ impl CopilotBridge {
 
     // copilot CLI を spawn して外部ストリーム接続を確立する。
     // 候補を順に試し、spawn 失敗とハンドシェイク失敗の両方で次へ進む
-    async fn ensure_client(
-        inner: &mut CopilotInner,
-    ) -> Result<Client, String> {
+    async fn ensure_client(inner: &mut CopilotInner) -> Result<Client, String> {
         if let Some(c) = &inner.client {
             return Ok(c.clone());
         }
@@ -244,14 +252,18 @@ impl CopilotBridge {
             gh_auth_token()
         };
         let mut login_done = gh_tok.is_none();
-        let mut last_err = String::from("copilot CLI が見つかりません（COPILOT_CLI_PATH でインストール先を指定してください）");
+        let mut last_err = String::from(
+            "copilot CLI が見つかりません（COPILOT_CLI_PATH でインストール先を指定してください）",
+        );
         for (program, prefix) in cli_candidates() {
             // 起動する候補と同じバイナリでログインを試みる（成功するまで各候補で試行）
             if !login_done {
                 if let Some(tok) = &gh_tok {
                     login_done = login_with_token(&program, &prefix, tok).await;
                     if login_done {
-                        eprintln!("bridge: copilot login --with-token で資格を登録しました ({program})");
+                        eprintln!(
+                            "bridge: copilot login --with-token で資格を登録しました ({program})"
+                        );
                     }
                 }
             }
@@ -267,8 +279,12 @@ impl CopilotBridge {
                 Ok(c) => c,
                 Err(_) => continue,
             };
-            let Some(stdout) = child.stdout.take() else { continue };
-            let Some(stdin) = child.stdin.take() else { continue };
+            let Some(stdout) = child.stdout.take() else {
+                continue;
+            };
+            let Some(stdin) = child.stdin.take() else {
+                continue;
+            };
             // stderr は捨てずにログへ流す（診断用）
             if let Some(stderr) = child.stderr.take() {
                 tokio::spawn(async move {
@@ -281,19 +297,16 @@ impl CopilotBridge {
                     }
                 });
             }
-            let client = match Client::from_streams(
-                ClientMode::CodingAgent,
-                stdout,
-                stdin,
-                workdir.clone(),
-            ) {
-                Ok(c) => c,
-                Err(e) => {
-                    let _ = child.kill().await;
-                    last_err = format!("copilot client 構築に失敗: {e}");
-                    continue;
-                }
-            };
+            let client =
+                match Client::from_streams(ClientMode::CodingAgent, stdout, stdin, workdir.clone())
+                {
+                    Ok(c) => c,
+                    Err(e) => {
+                        let _ = child.kill().await;
+                        last_err = format!("copilot client 構築に失敗: {e}");
+                        continue;
+                    }
+                };
             match tokio::time::timeout(Duration::from_secs(30), client.verify_protocol_version())
                 .await
             {
@@ -388,8 +401,12 @@ impl CopilotBridge {
         let model = request_model(body, &model_default());
         let mut inner = self.inner.lock().await;
         Self::ensure_client(&mut inner).await?;
-        self.get_session(&mut inner, &project, &decls, &model).await?;
-        let entry = inner.sessions.get_mut(&project).ok_or("session not found")?;
+        self.get_session(&mut inner, &project, &decls, &model)
+            .await?;
+        let entry = inner
+            .sessions
+            .get_mut(&project)
+            .ok_or("session not found")?;
         if let Ok(mut ctx) = entry.ctx.lock() {
             ctx.pending = Vec::new();
             ctx.state = json!({
@@ -414,10 +431,7 @@ impl CopilotBridge {
         };
         let entry = inner.sessions.get_mut(&project).ok_or("session lost")?;
         entry.seeded = true;
-        let reply = event
-            .as_ref()
-            .map(reply_text)
-            .unwrap_or_default();
+        let reply = event.as_ref().map(reply_text).unwrap_or_default();
         let actions = entry
             .ctx
             .lock()
@@ -468,8 +482,13 @@ impl CopilotBridge {
         {
             if let Some(arr) = cat.get("models").and_then(|m| m.as_array()) {
                 for e in arr {
-                    let Some(id) = e.get("id").and_then(|i| i.as_str()) else { continue };
-                    if models.iter().any(|m| m.get("id").and_then(|i| i.as_str()) == Some(id)) {
+                    let Some(id) = e.get("id").and_then(|i| i.as_str()) else {
+                        continue;
+                    };
+                    if models
+                        .iter()
+                        .any(|m| m.get("id").and_then(|i| i.as_str()) == Some(id))
+                    {
                         continue;
                     }
                     models.push(json!({ "id": id, "name": id }));
@@ -486,10 +505,7 @@ impl CopilotBridge {
 
     pub fn session_count(&self) -> usize {
         // ロックの邪魔をしないよう try_lock ベース（/health 表示用）
-        self.inner
-            .try_lock()
-            .map(|i| i.sessions.len())
-            .unwrap_or(0)
+        self.inner.try_lock().map(|i| i.sessions.len()).unwrap_or(0)
     }
 
     pub async fn shutdown(&self) {
@@ -523,8 +539,7 @@ fn build_tool_defs(decls: &[ToolDecl], ctx: Arc<StdMutex<QueueCtx>>) -> Vec<Tool
             let mut tool = Tool::default();
             tool.name = d.name.clone();
             tool.description = d.description.clone();
-            tool.parameters =
-                try_tool_parameters(d.parameters.clone()).unwrap_or_default();
+            tool.parameters = try_tool_parameters(d.parameters.clone()).unwrap_or_default();
             // ハンドラはキューに積むだけ（実実行はブラウザ）。副作用がないため権限確認も不要
             tool.skip_permission = true;
             tool.with_handler(Arc::new(QueueTool { ctx: ctx.clone() }))
@@ -569,7 +584,9 @@ async fn create_session_with_fallback(
     match client.create_session(cfg).await {
         Ok(s) => Ok(s),
         Err(e) => {
-            eprintln!("bridge: copilot customAgents 未対応のため通常セッションへフォールバック: {e}");
+            eprintln!(
+                "bridge: copilot customAgents 未対応のため通常セッションへフォールバック: {e}"
+            );
             client.create_session(base()).await
         }
     }

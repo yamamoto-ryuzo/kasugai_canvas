@@ -2,12 +2,12 @@
 // shared/qml-style.js の compileQmlStyle が返す spec:
 //   evaluate(props) → { markers, line:{color,widthPx,dash}, fillParts:[{solid|rgba|hatch}],
 //                       outline:{color,widthPx,dash}, centroid, scale, label }
-import { loadQmlStyle, warnQmlStyleToConsole, rgbaToCss, markerLayersToCanvas, fillPartsToTile, shapeburstDistanceCanvas, qmlLabelCanvas, setLayerVisibilityResolver, setExprFeatureResolver, setMapScaleGetter, setEvalScale, evalScaleDenom, linRefFormatText, clampMapUnitsPerPixel, MUP_PER_SCALE_DENOM, interpolatedColorAt, sizeToPx, blankCheckForPart, evalGeomExpr, geomExpressionParts, fillPartsForGeometryPart, qmlSpecHasVisual } from "./qml-style.js";
+import { loadQmlStyle, warnQmlStyleToConsole, rgbaToCss, markerLayersToCanvas, fillPartsToTile, shapeburstDistanceCanvas, qmlLabelCanvas, setLayerVisibilityResolver, setExprFeatureResolver, setMapScaleGetter, setEvalScale, evalScaleDenom, linRefFormatText, clampMapUnitsPerPixel, MUP_PER_SCALE_DENOM, interpolatedColorAt, sizeToPx, blankCheckForPart, evalGeomExpr, geomExpressionParts, fillPartsForGeometryPart, qmlSpecHasVisual, setQgisProjectVariables } from "./qml-style.js";
 import { resolveKascUrl } from "./kasc.js";
 import { pointInPolygonGeom, geomBbox, isWorldMaskRing } from "./spatial-ops.js";
 
-// qml-style.js の縮尺注入 API を 2D アダプタ経由で各エンジンへ再公開
-export { setMapScaleGetter, setEvalScale, qmlSpecHasVisual };
+// qml-style.js の縮尺/プロジェクト変数注入 API を 2D アダプタ経由で各エンジンへ再公開
+export { setMapScaleGetter, setEvalScale, qmlSpecHasVisual, setQgisProjectVariables };
 
 // QML 式の is_layer_visible('名前') を各エンジンのレイヤー表示状態へ解決する。
 // getItems は現在のレイヤー item 配列を返す関数({title,id,visible})。

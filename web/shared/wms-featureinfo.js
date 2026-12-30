@@ -1,4 +1,5 @@
 // WMS GetFeatureInfo(地図クリックの属性問い合わせ)のエンジン非依存版。
+import { fetchProxyGetUrl } from "./backend.js";
 // wms: 行レイヤはタイル画像として描画されるため、クリック点の緯度経度を
 // 中心とする小窓(8x8px, 中心 I/J=4 or X/Y=4)の GetMap パラメータで
 // GetFeatureInfo を発行し、応答地物の属性を返す。
@@ -19,8 +20,12 @@
 // kv キーはパース時に小写化済み(layers/querylayers/styles/version/infoformat)
 export function wmsInfoOf(item) {
   if (!item || item.type !== "wms") return null;
-  if (item.wmsInfo) return item.wmsInfo; // cesium 版で既に保持されている場合はそれを使う
   const opts = item.opts || item.ogc || {};
+  // Lizmap の popup=False 等から来る popup=off/identify=off は
+  // 属性問い合わせ不可レイヤとして扱う
+  const popupOpt = item.wmsInfo?.popup ?? opts.popup ?? opts.identify ?? "";
+  if (/^(off|false|0|no)$/i.test(String(popupOpt))) return null;
+  if (item.wmsInfo) return item.wmsInfo; // cesium 版で既に保持されている場合はそれを使う
   const layers = opts.layers ?? "";
   if (!layers) return null;
   return {
@@ -30,6 +35,13 @@ export function wmsInfoOf(item) {
     styles: opts.styles || "",
     version: opts.version || "1.1.1",
     infoFormat: opts.infoformat || "application/json",
+    featureCount: opts.featurecount || opts.feature_count || "10",
+    time: opts.time || "",
+    elevation: opts.elevation || "",
+    exceptions: opts.exceptions || "",
+    sld: opts.sld || "",
+    sldBody: opts.sld_body || opts.sldbody || "",
+    dims: Object.fromEntries(Object.entries(opts).filter(([k]) => /^dim_[a-z0-9_]+$/i.test(k))),
   };
 }
 
@@ -52,7 +64,17 @@ export function buildWmsGetFeatureInfoUrl(info, lon, lat, degWin = 0.002) {
   p.set("HEIGHT", "8");
   p.set("FORMAT", "image/png");
   p.set("TRANSPARENT", "TRUE");
-  p.set("FEATURE_COUNT", "10");
+  p.set("FEATURE_COUNT", String(info.featureCount || "10"));
+  // GetFeatureInfo は対象 GetMap と同じ次元・スタイル定義を引き継ぐ
+  // (WMS 1.3.0 Table 10: TIME/ELEVATION/その他次元は GetMap と同じ解釈)
+  if (info.time) p.set("TIME", String(info.time));
+  if (info.elevation) p.set("ELEVATION", String(info.elevation));
+  if (info.exceptions) p.set("EXCEPTIONS", String(info.exceptions));
+  if (info.sld) p.set("SLD", String(info.sld));
+  if (info.sldBody) p.set("SLD_BODY", String(info.sldBody));
+  for (const [k, v] of Object.entries(info.dims || {})) {
+    if (v !== undefined && v !== null && v !== "") p.set("DIM_" + k.slice(4).toUpperCase(), String(v));
+  }
   if (is13) {
     p.set("CRS", "EPSG:4326");
     p.set("BBOX", `${south},${west},${north},${east}`); // EPSG:4326 は lat,lon 軸順
@@ -80,7 +102,9 @@ export function parseWmsFeatureInfoEntries(text) {
       const entries = props && typeof props === "object" ? Object.entries(props) : [];
       if (entries.length) out.push(entries);
     }
-    if (out.length) return out;
+    // 有効な JSON(FeatureCollection 空含む)はテキスト扱いしない。
+    // 空 FeatureCollection を生 JSON として表示するのはノイズなので捨てる
+    return out;
   } catch (_) { /* 非 JSON は下へ */ }
   const cleaned = String(text || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
   if (cleaned && cleaned.length > 2 && !/^no features|empty result/i.test(cleaned)) {
@@ -101,7 +125,12 @@ export async function queryWmsFeatureInfos(items, lon, lat, degWin, fetchUrl) {
     const info = wmsInfoOf(item);
     if (!info) return;
     try {
-      const res = await doFetch(buildWmsGetFeatureInfoUrl(info, lon, lat, degWin));
+      const rawUrl = buildWmsGetFeatureInfoUrl(info, lon, lat, degWin);
+      // wms: 行の proxy=on は GetMap タイルだけでなく GetFeatureInfo も
+      // 同じ /api/fetch 経路へ通す。バックエンド不在時は元 URL のまま direct fallback
+      const proxyRaw = item.proxy ?? item.opts?.proxy;
+      const useProxy = proxyRaw === true || /^(on|true|1|yes|auto)$/i.test(String(proxyRaw ?? "").trim());
+      const res = await doFetch(fetchProxyGetUrl(rawUrl, useProxy));
       if (!res?.ok) return;
       for (const entries of parseWmsFeatureInfoEntries(await res.text())) {
         records.push({ title: `${item.title || info.layers} (WMS)`, entries, wms: true });

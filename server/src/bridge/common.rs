@@ -66,10 +66,12 @@ pub fn normalize_tool_decls(tools: &Value) -> Vec<ToolDecl> {
         return Vec::new();
     };
     arr.iter()
-        .flat_map(|t| match t.get("functionDeclarations").and_then(|v| v.as_array()) {
-            Some(inner) => inner.iter().collect::<Vec<_>>(),
-            None => vec![t],
-        })
+        .flat_map(
+            |t| match t.get("functionDeclarations").and_then(|v| v.as_array()) {
+                Some(inner) => inner.iter().collect::<Vec<_>>(),
+                None => vec![t],
+            },
+        )
         .map(|t| {
             if t.get("function").is_some_and(|f| f.is_object()) {
                 t.get("function").cloned().unwrap_or(Value::Null)
@@ -103,11 +105,13 @@ pub fn normalize_tool_decls(tools: &Value) -> Vec<ToolDecl> {
 // これらがプレースホルダだと、エージェントがレイヤ名を確認してから操作する流れが破綻する
 pub fn local_state_tool(name: &str, state: &Value) -> Option<Value> {
     match name {
-        "listLayers" => Some(json!({ "layers": state.get("layers").cloned().unwrap_or(json!([])) })),
+        "listLayers" => {
+            Some(json!({ "layers": state.get("layers").cloned().unwrap_or(json!([])) }))
+        }
         "getCamera" => Some(state.get("camera").cloned().unwrap_or(Value::Null)),
-        "listBasemaps" => Some(
-            json!({ "basemaps": state.get("basemaps").cloned().unwrap_or(json!([])) }),
-        ),
+        "listBasemaps" => {
+            Some(json!({ "basemaps": state.get("basemaps").cloned().unwrap_or(json!([])) }))
+        }
         _ => None,
     }
 }
@@ -527,7 +531,8 @@ fn mcp_tool_public_name(name: &str) -> String {
 // tools/call の指定名をブラウザ宣言の原名へ解決する。
 // 原名完全一致を優先し、なければ正規名（canvas_<snake>）一致で解決する
 fn resolve_mcp_tool_name<'a>(decls: &'a [ToolDecl], name: &str) -> Option<&'a str> {
-    decls.iter()
+    decls
+        .iter()
         .find(|d| d.name == name)
         .or_else(|| decls.iter().find(|d| mcp_tool_public_name(&d.name) == name))
         .map(|d| d.name.as_str())
@@ -689,7 +694,11 @@ async fn handle_mcp_rpc_inner(
             // tools/list は正規名（canvas_<snake>）のみ公開するが、
             // 呼び出しは旧名（原名）でも正規名でも受け付ける
             let Some(name) = resolve_mcp_tool_name(&decls, name) else {
-                return mcp_tool_result(id, json!({ "error": format!("unknown tool: {name}") }), true);
+                return mcp_tool_result(
+                    id,
+                    json!({ "error": format!("unknown tool: {name}") }),
+                    true,
+                );
             };
             if browser_is_active {
                 return match call_browser_tool(shared, project, name, args).await {
@@ -734,7 +743,11 @@ async fn handle_mcp_rpc_inner(
         _ => McpReply {
             status: axum::http::StatusCode::OK,
             session_id: None,
-            body: Some(mcp_error(id, -32601, &format!("method not found: {method}"))),
+            body: Some(mcp_error(
+                id,
+                -32601,
+                &format!("method not found: {method}"),
+            )),
         },
     }
 }
@@ -859,7 +872,10 @@ mod mcp_tests {
             mcp_tool_public_name("setLayerVisible"),
             "canvas_set_layer_visible"
         );
-        assert_eq!(mcp_tool_public_name("addDataLayer"), "canvas_add_data_layer");
+        assert_eq!(
+            mcp_tool_public_name("addDataLayer"),
+            "canvas_add_data_layer"
+        );
         // 連続大文字はまとめる
         assert_eq!(mcp_tool_public_name("loadCZML"), "canvas_load_czml");
         // snake_case の原名には接頭を付けるだけ
@@ -1098,9 +1114,7 @@ pub fn setup_store_dir() -> PathBuf {
     #[cfg(windows)]
     {
         if let Ok(local) = std::env::var("LOCALAPPDATA") {
-            return PathBuf::from(local)
-                .join("kasugai")
-                .join("bridge-cli");
+            return PathBuf::from(local).join("kasugai").join("bridge-cli");
         }
     }
     let home = std::env::var("HOME")
@@ -1146,7 +1160,9 @@ pub fn path_dirs() -> Vec<PathBuf> {
     #[cfg(windows)]
     dirs.extend(registry_path_dirs());
     let mut seen = std::collections::HashSet::new();
-    dirs.into_iter().filter(|d| seen.insert(d.clone())).collect()
+    dirs.into_iter()
+        .filter(|d| seen.insert(d.clone()))
+        .collect()
 }
 
 fn exe_variants(base: &PathBuf) -> Vec<PathBuf> {
@@ -1186,7 +1202,9 @@ fn registry_path_dirs() -> Vec<PathBuf> {
         for line in text.lines() {
             let line = line.trim();
             // "    Path    REG_EXPAND_SZ    %USERPROFILE%\...;C:\..." 形式
-            let Some(pos) = line.find("REG_") else { continue };
+            let Some(pos) = line.find("REG_") else {
+                continue;
+            };
             let type_len = line[pos..]
                 .split_whitespace()
                 .next()

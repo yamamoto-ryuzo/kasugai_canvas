@@ -1,0 +1,7 @@
+# WMTS 仕様検証プロジェクト(mock 8519 + 実サーバー EOX/Lizmap)
+# cam: 名古屋付近 z8 相当
+cam: 初期視点|35.17|136.9|h=1200000|p=-90
+wmts: Mock KVP prefix+dim | http://127.0.0.1:8519/wmts | layer=test | style=default | tilematrixset=EPSG:3857 | matrixprefix=mock: | dim_time=2024-01-01 | format=image/png | proxy=off
+wmts: Mock REST prefix | http://127.0.0.1:8519/rest/{TileMatrix}/{TileRow}/{TileCol}.png | matrixprefix=mock: | proxy=off
+wmts: EOX osm REST real | https://tiles.maps.eox.at/wmts/1.0.0/osm_3857/default/{TileMatrixSet}/{TileMatrix}/{TileRow}/{TileCol}.jpg | tilematrixset=g | style=default | format=image/jpeg | proxy=off
+wmts: Lizmap KVP real | https://demo.lizmap.com/lizmap/index.php/lizmap/service/?repository=features&project=cats | layer=v_cat | style=default | tilematrixset=EPSG:3857 | format=image/png | proxy=off

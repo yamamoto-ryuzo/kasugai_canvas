@@ -26,6 +26,21 @@ use tower_http::services::ServeDir;
 /// エンジン(web/ の中身)の配布 ZIP。CDN stable の公開 URL を正とする
 const ENGINE_ZIP_URL: &str =
     "https://yamamoto-ryuzo.github.io/kasugai-canvas-web/stable/download/canvas-engine.zip";
+/// AI 開発ワークスペース(AGENTS.md/.agents/skills)の配布 ZIP。
+const DEVELOPER_WORKSPACE_ZIP_URL: &str =
+    "https://yamamoto-ryuzo.github.io/kasugai-canvas-web/stable/download/canvas-developer-workspace.zip";
+/// プロジェクトルート用 ui.config サンプル。
+const UI_CONFIG_SAMPLE_URL: &str =
+    "https://yamamoto-ryuzo.github.io/kasugai-canvas-web/stable/download/ui.config.sample.json";
+
+/// 公開 CDN が未同期・オフライン・社内プロキシ遮断でも setup API が
+/// 必ず初期配置できるよう、小型の任意アセットは exe に埋め込む。
+/// 正本 ZIP/サンプルは run.py が web/download/ へ生成する配布物で、
+/// ネットワーク取得に成功した場合はそちらを優先する。
+const EMBEDDED_DEVELOPER_WORKSPACE_ZIP: &[u8] =
+    include_bytes!("../../../web/download/canvas-developer-workspace.zip");
+const EMBEDDED_UI_CONFIG_SAMPLE: &[u8] =
+    include_bytes!("../../../web/download/ui.config.sample.json");
 
 const DEFAULT_PORT: u16 = 8090;
 
@@ -50,6 +65,32 @@ fn add_cors_headers(res: &mut Response) {
     );
 }
 
+/// ServeDir/mime_guess は `.md` を `text/markdown` として返すが charset を
+/// 付けない。日本語WindowsのWebView2/ブラウザではローカル既定エンコードへ誤推測
+/// されて UTF-8 Markdown が文字化けするため、テキスト系には UTF-8 を明示する。
+fn add_utf8_charset_for_text(res: &mut Response) {
+    let Some(value) = res.headers().get(header::CONTENT_TYPE).cloned() else {
+        return;
+    };
+    let Ok(content_type) = value.to_str() else {
+        return;
+    };
+    if content_type.contains("charset=") {
+        return;
+    }
+    let is_textual = content_type.starts_with("text/")
+        || content_type.starts_with("application/json")
+        || content_type.starts_with("application/javascript")
+        || content_type.starts_with("application/xml")
+        || content_type.starts_with("image/svg+xml");
+    if !is_textual {
+        return;
+    }
+    if let Ok(v) = HeaderValue::from_str(&format!("{content_type}; charset=utf-8")) {
+        res.headers_mut().insert(header::CONTENT_TYPE, v);
+    }
+}
+
 async fn cors_middleware(req: Request<Body>, next: Next) -> Response {
     if req.method() == Method::OPTIONS {
         let mut res = Response::new(Body::empty());
@@ -58,6 +99,7 @@ async fn cors_middleware(req: Request<Body>, next: Next) -> Response {
         return res;
     }
     let mut res = next.run(req).await;
+    add_utf8_charset_for_text(&mut res);
     add_cors_headers(&mut res);
     res
 }
@@ -75,7 +117,10 @@ fn show_error_box(msg: &str) {
     use std::os::windows::ffi::OsStrExt;
     use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
     let wide: Vec<u16> = OsStr::new(msg).encode_wide().chain(Some(0)).collect();
-    let title: Vec<u16> = OsStr::new("canvas-server").encode_wide().chain(Some(0)).collect();
+    let title: Vec<u16> = OsStr::new("canvas-server")
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
     unsafe {
         MessageBoxW(
             None,
@@ -115,46 +160,152 @@ async fn bind_listener(start: u16) -> (TcpListener, u16) {
 #[derive(Clone)]
 struct SetupState {
     root: Arc<PathBuf>,
-    status: Arc<Mutex<String>>,
+    engine_status: Arc<Mutex<String>>,
+    workspace_status: Arc<Mutex<String>>,
+    ui_config_status: Arc<Mutex<String>>,
+}
+
+fn begin_setup(status: &Arc<Mutex<String>>) -> bool {
+    if let Ok(mut g) = status.lock() {
+        if *g == "running" {
+            return false;
+        }
+        *g = "running".into();
+        return true;
+    }
+    false
+}
+
+fn finish_setup<T>(
+    status: &Arc<Mutex<String>>,
+    result: &Result<T, String>,
+    done: impl Fn(&T) -> String,
+) {
+    if let Ok(mut g) = status.lock() {
+        *g = match result {
+            Ok(v) => format!("done:{}", done(v)),
+            Err(e) => format!("error:{e}"),
+        };
+    }
+}
+
+fn setup_status_response(status: &Arc<Mutex<String>>) -> Response {
+    let cur = status
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| "idle".into());
+    Json(serde_json::json!({ "status": cur })).into_response()
 }
 
 /// POST /api/setup-engine — エンジン ZIP をダウンロードして document root に展開する。
 /// ローカル限定サーバーなので認証は持たない。進行状態は GET /api/setup-engine/status。
 async fn setup_engine_handler(State(st): State<SetupState>) -> Response {
-    {
-        let cur = st.status.lock().map(|g| g.clone()).unwrap_or_default();
-        if cur == "running" {
-            return (StatusCode::CONFLICT, "already running").into_response();
-        }
-    }
-    if let Ok(mut g) = st.status.lock() {
-        *g = "running".into();
+    if !begin_setup(&st.engine_status) {
+        return (StatusCode::CONFLICT, "already running").into_response();
     }
     let st2 = st.clone();
     tokio::spawn(async move {
         let result = fetch_and_extract_engine(&st2.root).await;
-        if let Ok(mut g) = st2.status.lock() {
-            *g = match &result {
-                Ok(n) => format!("done:{n}"),
-                Err(e) => format!("error:{e}"),
-            };
-        }
+        finish_setup(&st2.engine_status, &result, |n| n.to_string());
     });
     (StatusCode::ACCEPTED, "started").into_response()
 }
 
 async fn setup_engine_status(State(st): State<SetupState>) -> Response {
-    let cur = st.status.lock().map(|g| g.clone()).unwrap_or_else(|_| "idle".into());
-    Json(serde_json::json!({ "status": cur })).into_response()
+    setup_status_response(&st.engine_status)
 }
 
-async fn fetch_and_extract_engine(root: &std::path::Path) -> Result<u64, String> {
+/// POST /api/setup-developer-workspace — AI 開発ワークスペースを取得する。
+/// 既存ファイルはユーザー編集保護のため上書きしない。
+async fn setup_workspace_handler(State(st): State<SetupState>) -> Response {
+    if !begin_setup(&st.workspace_status) {
+        return (StatusCode::CONFLICT, "already running").into_response();
+    }
+    let st2 = st.clone();
+    tokio::spawn(async move {
+        let result = fetch_and_extract_workspace(&st2.root).await;
+        finish_setup(&st2.workspace_status, &result, |n| n.to_string());
+    });
+    (StatusCode::ACCEPTED, "started").into_response()
+}
+
+async fn setup_workspace_status(State(st): State<SetupState>) -> Response {
+    setup_status_response(&st.workspace_status)
+}
+
+/// POST /api/setup-ui-config — プロジェクトルート用 ui.config.sample.json を取得する。
+/// 既存ファイルがある場合は上書きしない。
+async fn setup_ui_config_handler(State(st): State<SetupState>) -> Response {
+    if !begin_setup(&st.ui_config_status) {
+        return (StatusCode::CONFLICT, "already running").into_response();
+    }
+    let st2 = st.clone();
+    tokio::spawn(async move {
+        let result = fetch_and_write_ui_config(&st2.root).await;
+        finish_setup(&st2.ui_config_status, &result, |n| n.to_string());
+    });
+    (StatusCode::ACCEPTED, "started").into_response()
+}
+
+async fn setup_ui_config_status(State(st): State<SetupState>) -> Response {
+    setup_status_response(&st.ui_config_status)
+}
+
+fn asset_download_response(bytes: Vec<u8>, content_type: &'static str, filename: &str) -> Response {
+    let mut res = (StatusCode::OK, bytes).into_response();
+    let headers = res.headers_mut();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename={filename}")) {
+        headers.insert(header::CONTENT_DISPOSITION, v);
+    }
+    res
+}
+
+/// GET /api/setup-developer-workspace/download — 手動保存用 ZIP。
+/// POST と同じく CDN 優先・exe 埋め込みフォールバックで取得する。
+async fn download_workspace_asset_handler() -> Response {
+    match download_bytes_or_embedded(
+        &asset_url(
+            "KASUGAI_DEVELOPER_WORKSPACE_ZIP_URL",
+            DEVELOPER_WORKSPACE_ZIP_URL,
+        ),
+        EMBEDDED_DEVELOPER_WORKSPACE_ZIP,
+    )
+    .await
+    {
+        Ok(bytes) => {
+            asset_download_response(bytes, "application/zip", "canvas-developer-workspace.zip")
+        }
+        Err(e) => (StatusCode::BAD_GATEWAY, e).into_response(),
+    }
+}
+
+/// GET /api/setup-ui-config/download — 手動保存用 ui.config サンプル。
+async fn download_ui_config_asset_handler() -> Response {
+    match download_bytes_or_embedded(
+        &asset_url("KASUGAI_UI_CONFIG_SAMPLE_URL", UI_CONFIG_SAMPLE_URL),
+        EMBEDDED_UI_CONFIG_SAMPLE,
+    )
+    .await
+    {
+        Ok(bytes) => asset_download_response(bytes, "application/json", "ui.config.sample.json"),
+        Err(e) => (StatusCode::BAD_GATEWAY, e).into_response(),
+    }
+}
+
+fn asset_url(env_name: &str, default: &str) -> String {
+    // 既定は公開 CDN。検証・ enterprise 配布では同一レイアウトの
+    // ミラーを環境変数で指し替えられるようにする。
+    std::env::var(env_name).unwrap_or_else(|_| default.to_string())
+}
+
+async fn download_bytes(url: &str) -> Result<Vec<u8>, String> {
     let client = reqwest::Client::builder()
         .user_agent("canvas-server")
         .build()
         .map_err(|e| e.to_string())?;
     let bytes = client
-        .get(ENGINE_ZIP_URL)
+        .get(url)
         .send()
         .await
         .map_err(|e| format!("download failed: {e}"))?
@@ -163,24 +314,106 @@ async fn fetch_and_extract_engine(root: &std::path::Path) -> Result<u64, String>
         .bytes()
         .await
         .map_err(|e| format!("download read: {e}"))?;
+    Ok(bytes.to_vec())
+}
+
+/// 任意アセットの取得は公開 CDN を優先し、未取得時は exe 埋め込み版へ
+/// フォールバックする。これにより CDN 同期前の export やオフライン環境でも、
+/// ボタンが見えているのに常に失敗する状態を避ける。
+async fn download_bytes_or_embedded(url: &str, embedded: &'static [u8]) -> Result<Vec<u8>, String> {
+    match download_bytes(url).await {
+        Ok(bytes) => Ok(bytes),
+        Err(e) if embedded.is_empty() => Err(e),
+        Err(_) => Ok(embedded.to_vec()),
+    }
+}
+
+async fn fetch_and_extract_engine(root: &std::path::Path) -> Result<u64, String> {
+    let bytes = download_bytes(&asset_url("KASUGAI_ENGINE_ZIP_URL", ENGINE_ZIP_URL)).await?;
     let len = bytes.len() as u64;
     let root = root.to_path_buf();
-    tokio::task::spawn_blocking(move || extract_engine_zip(&bytes, &root))
-        .await
-        .map_err(|e| e.to_string())??;
+    // canvas-engine.zip にはエンジン単独利用向けの root index.html も入る。
+    // export フォルダへ展開する際は、プロジェクト案内・AI workspace 案内を持つ
+    // export 側 index.html を上書きしない。空フォルダでは従来どおり配置する。
+    let preserve_root_index = root.join("index.html").exists();
+    tokio::task::spawn_blocking(move || {
+        extract_zip_entries(&bytes, &root, true, |name| {
+            engine_zip_entry_allowed(preserve_root_index, name)
+        })
+        .map(|_| ())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     Ok(len)
 }
 
-fn extract_engine_zip(bytes: &[u8], root: &std::path::Path) -> Result<(), String> {
+fn engine_zip_entry_allowed(preserve_root_index: bool, name: &str) -> bool {
+    !(preserve_root_index && name == "index.html")
+}
+
+async fn fetch_and_extract_workspace(root: &std::path::Path) -> Result<usize, String> {
+    let bytes = download_bytes_or_embedded(
+        &asset_url(
+            "KASUGAI_DEVELOPER_WORKSPACE_ZIP_URL",
+            DEVELOPER_WORKSPACE_ZIP_URL,
+        ),
+        EMBEDDED_DEVELOPER_WORKSPACE_ZIP,
+    )
+    .await?;
+    let root = root.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        extract_zip_entries(&bytes, &root, false, workspace_path_allowed)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+async fn fetch_and_write_ui_config(root: &std::path::Path) -> Result<u64, String> {
+    let out = root.join("ui.config.sample.json");
+    if out.exists() {
+        return Ok(0);
+    }
+    let bytes = download_bytes_or_embedded(
+        &asset_url("KASUGAI_UI_CONFIG_SAMPLE_URL", UI_CONFIG_SAMPLE_URL),
+        EMBEDDED_UI_CONFIG_SAMPLE,
+    )
+    .await?;
+    let len = bytes.len() as u64;
+    tokio::task::spawn_blocking(move || {
+        if out.exists() {
+            return Ok(());
+        }
+        std::fs::write(&out, &bytes).map_err(|e| format!("write {}: {e}", out.display()))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    Ok(len)
+}
+
+fn workspace_path_allowed(name: &str) -> bool {
+    let n = name.trim_end_matches('/');
+    n == "AGENTS.md" || n.starts_with(".agents/") || n == "canvas_data/plugins/README.md"
+}
+
+fn extract_zip_entries(
+    bytes: &[u8],
+    root: &std::path::Path,
+    overwrite: bool,
+    mut allow: impl FnMut(&str) -> bool,
+) -> Result<usize, String> {
     use std::io::Read;
     let reader = std::io::Cursor::new(bytes);
     let mut zip = zip::ZipArchive::new(reader).map_err(|e| format!("zip open: {e}"))?;
+    let mut written = 0usize;
     for i in 0..zip.len() {
         let mut file = zip.by_index(i).map_err(|e| format!("zip entry: {e}"))?;
         let name = match file.name() {
             Ok(n) => n.to_string(),
             Err(_) => continue,
         };
+        if !allow(&name) {
+            continue;
+        }
         // zip slip 対策: 正規化して root 外を排除
         let mut out = root.to_path_buf();
         let mut safe = true;
@@ -201,20 +434,26 @@ fn extract_engine_zip(bytes: &[u8], root: &std::path::Path) -> Result<(), String
             std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
             continue;
         }
+        if out.exists() && !overwrite {
+            continue;
+        }
         if let Some(parent) = out.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         let mut buf = Vec::with_capacity(file.size() as usize);
         file.read_to_end(&mut buf).map_err(|e| e.to_string())?;
         std::fs::write(&out, &buf).map_err(|e| format!("write {}: {e}", out.display()))?;
+        written += 1;
     }
-    Ok(())
+    Ok(written)
 }
 
 fn build_app(root: PathBuf) -> Router {
     let st = SetupState {
         root: Arc::new(root.clone()),
-        status: Arc::new(Mutex::new("idle".to_string())),
+        engine_status: Arc::new(Mutex::new("idle".to_string())),
+        workspace_status: Arc::new(Mutex::new("idle".to_string())),
+        ui_config_status: Arc::new(Mutex::new("idle".to_string())),
     };
     Router::new()
         .route(
@@ -224,6 +463,30 @@ fn build_app(root: PathBuf) -> Router {
         .route(
             "/api/setup-engine/status",
             axum::routing::get(setup_engine_status),
+        )
+        .route(
+            "/api/setup-developer-workspace",
+            axum::routing::post(setup_workspace_handler),
+        )
+        .route(
+            "/api/setup-developer-workspace/status",
+            axum::routing::get(setup_workspace_status),
+        )
+        .route(
+            "/api/setup-developer-workspace/download",
+            axum::routing::get(download_workspace_asset_handler),
+        )
+        .route(
+            "/api/setup-ui-config",
+            axum::routing::post(setup_ui_config_handler),
+        )
+        .route(
+            "/api/setup-ui-config/status",
+            axum::routing::get(setup_ui_config_status),
+        )
+        .route(
+            "/api/setup-ui-config/download",
+            axum::routing::get(download_ui_config_asset_handler),
         )
         .fallback_service(ServeDir::new(&root).append_index_html_on_directories(true))
         .layer(axum::middleware::from_fn(cors_middleware))
@@ -377,7 +640,11 @@ fn open_webview_window(port: u16, title: &str) {
 
     // WebView2 のユーザーデータは %LOCALAPPDATA% 配下に置く
     let data_dir = std::env::var("LOCALAPPDATA")
-        .map(|d| PathBuf::from(d).join("kasugai_canvas_server").join("webview2"))
+        .map(|d| {
+            PathBuf::from(d)
+                .join("kasugai_canvas_server")
+                .join("webview2")
+        })
         .unwrap_or_else(|_| std::env::temp_dir().join("kasugai_canvas_server_webview2"));
     let mut web_context = WebContext::new(Some(data_dir));
 
@@ -484,6 +751,174 @@ fn open_webview_window(port: u16, title: &str) {
             _ => {}
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn make_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let cursor = std::io::Cursor::new(Vec::new());
+        let mut writer = zip::ZipWriter::new(cursor);
+        let options = zip::write::SimpleFileOptions::default();
+        for (name, data) in entries {
+            writer.start_file(*name, options).unwrap();
+            writer.write_all(data).unwrap();
+        }
+        writer.finish().unwrap().into_inner()
+    }
+
+    fn temp_test_dir(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("canvas-server-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn textual_content_types_get_utf8_charset() {
+        let mut res = Response::new(Body::empty());
+        res.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("text/markdown"),
+        );
+        add_utf8_charset_for_text(&mut res);
+        assert_eq!(
+            res.headers()[header::CONTENT_TYPE],
+            "text/markdown; charset=utf-8"
+        );
+    }
+
+    #[test]
+    fn utf8_charset_is_not_duplicated_or_added_to_binary() {
+        let mut text = Response::new(Body::empty());
+        text.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("text/plain; charset=shift_jis"),
+        );
+        add_utf8_charset_for_text(&mut text);
+        assert_eq!(
+            text.headers()[header::CONTENT_TYPE],
+            "text/plain; charset=shift_jis"
+        );
+
+        let mut binary = Response::new(Body::empty());
+        binary.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/zip"),
+        );
+        add_utf8_charset_for_text(&mut binary);
+        assert_eq!(binary.headers()[header::CONTENT_TYPE], "application/zip");
+    }
+
+    #[test]
+    fn workspace_extract_is_whitelisted_and_does_not_overwrite() {
+        let root = temp_test_dir("workspace");
+        std::fs::write(root.join("AGENTS.md"), b"user edited").unwrap();
+        let bytes = make_zip(&[
+            ("AGENTS.md", b"template"),
+            ("index.html", b"must not be written"),
+            ("canvas_data/plugins/README.md", b"plugins"),
+        ]);
+        let written = extract_zip_entries(&bytes, &root, false, workspace_path_allowed).unwrap();
+        assert_eq!(written, 1);
+        assert_eq!(
+            std::fs::read(root.join("AGENTS.md")).unwrap(),
+            b"user edited"
+        );
+        assert!(!root.join("index.html").exists());
+        assert_eq!(
+            std::fs::read(root.join("canvas_data/plugins/README.md")).unwrap(),
+            b"plugins"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn engine_extract_preserves_existing_export_root_index() {
+        let root = temp_test_dir("engine-preserve-index");
+        std::fs::write(root.join("index.html"), b"export launcher").unwrap();
+        let bytes = make_zip(&[
+            ("index.html", b"engine portal"),
+            ("cesium/index.html", b"engine"),
+        ]);
+        let written = extract_zip_entries(&bytes, &root, true, |name| {
+            engine_zip_entry_allowed(true, name)
+        })
+        .unwrap();
+        assert_eq!(written, 1);
+        assert_eq!(
+            std::fs::read(root.join("index.html")).unwrap(),
+            b"export launcher"
+        );
+        assert_eq!(
+            std::fs::read(root.join("cesium/index.html")).unwrap(),
+            b"engine"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn engine_extract_installs_root_index_in_empty_folder() {
+        let root = temp_test_dir("engine-empty-index");
+        let bytes = make_zip(&[
+            ("index.html", b"engine portal"),
+            ("cesium/index.html", b"engine"),
+        ]);
+        let written = extract_zip_entries(&bytes, &root, true, |name| {
+            engine_zip_entry_allowed(false, name)
+        })
+        .unwrap();
+        assert_eq!(written, 2);
+        assert_eq!(
+            std::fs::read(root.join("index.html")).unwrap(),
+            b"engine portal"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn zip_extract_rejects_traversal() {
+        let root = temp_test_dir("traversal");
+        let bytes = make_zip(&[("../evil.txt", b"evil"), ("AGENTS.md", b"ok")]);
+        let written = extract_zip_entries(&bytes, &root, false, workspace_path_allowed).unwrap();
+        assert_eq!(written, 1);
+        assert!(root.join("AGENTS.md").exists());
+        assert!(!root.parent().unwrap().join("evil.txt").exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn embedded_workspace_zip_is_complete_and_extractable() {
+        let root = temp_test_dir("embedded-workspace");
+        let written = extract_zip_entries(
+            EMBEDDED_DEVELOPER_WORKSPACE_ZIP,
+            &root,
+            false,
+            workspace_path_allowed,
+        )
+        .unwrap();
+        assert_eq!(written, 7);
+        assert!(root.join("AGENTS.md").is_file());
+        assert!(root.join(".agents/manifest.json").is_file());
+        assert!(root.join(".agents/kasugai-template-state.json").is_file());
+        assert!(root.join("canvas_data/plugins/README.md").is_file());
+        let state_text =
+            std::fs::read_to_string(root.join(".agents/kasugai-template-state.json")).unwrap();
+        let state: serde_json::Value = serde_json::from_str(&state_text).unwrap();
+        assert_eq!(state["name"], "kasugai-canvas-developer-workspace");
+        assert!(state["files"]["canvas_data/plugins/README.md"].is_string());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn embedded_ui_config_sample_is_export_specific() {
+        let text = std::str::from_utf8(EMBEDDED_UI_CONFIG_SAMPLE).unwrap();
+        assert!(text.contains(".kasc と同じ場所"));
+        assert!(text.contains("file:// 直開きでは読み込めません"));
+    }
 }
 
 fn main() {

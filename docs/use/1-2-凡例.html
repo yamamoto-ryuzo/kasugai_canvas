@@ -20,6 +20,7 @@
       <pre class="text"><code>legend: 凡例 | https://example.com/legend.png
 legend: 凡例2 | canvas_data/legend2.png</code></pre>
       <p>QGIS スタイル（<code>style=</code> の .qml や GPKG 埋め込みスタイル）が適用されたベクターレイヤーは、QML 由来の凡例スウォッチと条件別の表示切替も凡例タブに表示されます。</p>
+      <p><code>wms:</code> レイヤーは OGC <strong>GetLegendGraphic</strong> の凡例画像が凡例タブへ自動登録されます（<code>layers=</code> がカンマ区切り複数の場合はレイヤ毎に1件。<code>styles=</code> は index 対応で STYLE パラメータへ引き継ぎ、<code>legendformat=</code> で画像形式を指定可・既定 image/png）。サーバーが GetLegendGraphic に対応しない場合は画像が表示されないだけで地図表示には影響しません。<code>sld=</code>/<code>sld_body=</code> 指定は凡例画像リクエストにも引き継がれます。</p>
       <p>凡例画像の下には「凡例を表示するレイヤ」セレクタも表示されます。凡例を持つベクターレイヤー（QML スタイル適用レイヤー・既定スタイルのベクターレイヤー）をドロップダウンで切り替えると、そのレイヤーの凡例スウォッチ一覧を確認できます。選択中レイヤは表示のたびに保持され、レイヤ一覧でのシンボル表示/非表示の切替もここに反映されます。</p>
 
       <h2>🔗 QGIS 連携（geo_webview）— 高度な設定は QGIS に任せる</h2>

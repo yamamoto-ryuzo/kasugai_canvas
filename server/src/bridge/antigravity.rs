@@ -99,7 +99,13 @@ fn agy_bin_candidates() -> Vec<String> {
         }
     } else if let Ok(home) = std::env::var("HOME") {
         let home = PathBuf::from(home);
-        list.push(home.join(".local").join("bin").join("agy").to_string_lossy().to_string());
+        list.push(
+            home.join(".local")
+                .join("bin")
+                .join("agy")
+                .to_string_lossy()
+                .to_string(),
+        );
         list.push("/usr/local/bin/agy".to_string());
         list.push("/opt/homebrew/bin/agy".to_string());
     }
@@ -156,10 +162,7 @@ impl AntiBridge {
 
     pub fn running(&self) -> bool {
         // /health 表示用: 解決済みバイナリのキャッシュのみ見る（探索はしない）
-        self.agy_bin
-            .lock()
-            .map(|g| g.is_some())
-            .unwrap_or(false)
+        self.agy_bin.lock().map(|g| g.is_some()).unwrap_or(false)
     }
 
     // キャッシュがあればそれを返す。なければ --version で疎通する候補を探す
@@ -193,9 +196,10 @@ impl AntiBridge {
 
     // agy コマンドを実行して stdout/stderr を取る（mcp add / models 用）
     async fn run_agy(&self, args: &[&str], timeout_ms: u64) -> Result<AgyRun, String> {
-        let bin = self.resolve_agy_bin().await.ok_or_else(|| {
-            "agy CLI が見つかりません（AGY_CLI_PATH を確認）".to_string()
-        })?;
+        let bin = self
+            .resolve_agy_bin()
+            .await
+            .ok_or_else(|| "agy CLI が見つかりません（AGY_CLI_PATH を確認）".to_string())?;
         let mut cmd = common::new_command(&bin);
         cmd.args(args)
             .current_dir(workdir("antigravity"))
@@ -252,7 +256,10 @@ impl AntiBridge {
             .and_then(|v| v.as_array())
             .cloned()
             .unwrap_or_default();
-        if allow.iter().any(|v| v.as_str() == Some(&rule) || v.as_str() == Some("mcp(*)")) {
+        if allow
+            .iter()
+            .any(|v| v.as_str() == Some(&rule) || v.as_str() == Some("mcp(*)"))
+        {
             return;
         }
         allow.push(Value::String(rule.clone()));
@@ -261,7 +268,12 @@ impl AntiBridge {
         if let Some(parent) = file.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        if std::fs::write(&file, serde_json::to_string_pretty(&data).unwrap_or_default()).is_ok() {
+        if std::fs::write(
+            &file,
+            serde_json::to_string_pretty(&data).unwrap_or_default(),
+        )
+        .is_ok()
+        {
             eprintln!("[bridge] settings.json の permissions.allow に {rule} を追加しました");
         }
     }
@@ -298,7 +310,10 @@ impl AntiBridge {
             .await
         {
             Ok(r) if r.code == Some(0) => {
-                eprintln!("[bridge] agy MCP サーバー \"{}\" を登録: {url}", mcp_server_name());
+                eprintln!(
+                    "[bridge] agy MCP サーバー \"{}\" を登録: {url}",
+                    mcp_server_name()
+                );
             }
             Ok(r) => {
                 eprintln!(
@@ -367,11 +382,7 @@ impl AntiBridge {
         }
         let r = self.run_agy(&["models"], 20000).await?;
         if r.code != Some(0) {
-            return Err(r
-                .stderr
-                .trim()
-                .to_string()
-                .into());
+            return Err(r.stderr.trim().to_string().into());
         }
         let models: Vec<Value> = r
             .stdout
@@ -549,7 +560,13 @@ impl AntiBridge {
                     _ => {}
                 }
             }
-            (result, has_result, new_conversation_id, chunks.join(""), tool_steps)
+            (
+                result,
+                has_result,
+                new_conversation_id,
+                chunks.join(""),
+                tool_steps,
+            )
         });
 
         let timeout = Duration::from_millis(timeout_ms);
@@ -583,8 +600,13 @@ impl AntiBridge {
 
     async fn agy_turn(&self, body: &Value, conversation_id: &str) -> Result<AgyTurn, String> {
         let prompt = build_prompt(body, !conversation_id.is_empty(), true);
-        self.run_agy_turn(&prompt, conversation_id, &request_model(body, ""), send_timeout_ms())
-            .await
+        self.run_agy_turn(
+            &prompt,
+            conversation_id,
+            &request_model(body, ""),
+            send_timeout_ms(),
+        )
+        .await
     }
 
     async fn handle_agent(&self, body: &Value, shared: &Arc<McpShared>) -> Result<Value, String> {
@@ -638,10 +660,11 @@ impl AntiBridge {
             if r.tool_steps.iter().any(|t| is_kasugai_step(t)) {
                 return true;
             }
-            if r.tool_steps
-                .iter()
-                .any(|t| t.1.to_lowercase().contains("fail") || t.1.to_lowercase().contains("error") || t.1.to_lowercase().contains("denied"))
-            {
+            if r.tool_steps.iter().any(|t| {
+                t.1.to_lowercase().contains("fail")
+                    || t.1.to_lowercase().contains("error")
+                    || t.1.to_lowercase().contains("denied")
+            }) {
                 return true;
             }
             let blob = format!(

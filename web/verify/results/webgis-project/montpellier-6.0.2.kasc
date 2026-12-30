@@ -1,0 +1,37 @@
+# Exported from QGIS geo_webview -> KASUGAI Canvas
+title: Montpellier-Transports
+base: ベースマップなし | none
+base: 地理院タイル 標準地図 | https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png | 出典：国土地理院 | maxZoom=18
+base: 地理院タイル 淡色地図 | https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png | 出典：国土地理院 | maxZoom=18 | minZoom=2 | bbox=122,19,155,47
+base: 地理院タイル 全国最新写真 | https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg | 出典：国土地理院 | maxZoom=18 | minZoom=2 | bbox=122,19,155,47
+base: OpenStreetMap | https://tile.openstreetmap.org/{z}/{x}/{y}.png | (c) OpenStreetMap contributors | maxZoom=19
+cam:QGIS|43.607345|3.881462|h=23157|p=-90
+var: lizmap_repository | features
+var: lizmap_user | 
+var: lizmap_user_groups | 
+group: Edition | expanded | checked=unchecked
+group: datalayers | expanded | checked=partial
+group: datalayers / Bus | expanded | checked=unchecked
+group: datalayers / Tramway | expanded | checked=unchecked
+group: datalayers / Buildings | expanded | checked=partial
+group: Overview | expanded | checked=unchecked
+group: Hidden | expanded | checked=unchecked
+group: DEM | expanded
+group: DEM / 地理院 5m+10mメッシュ (DEM5系+10B／標高TP基準) | expanded
+flatgeobuf: Edition/points_of_interest | canvas_data/points_of_interest.fgb | off | style=canvas_data/points_of_interest.qml | site=Edition
+flatgeobuf: Edition/edition_line | canvas_data/edition_line.fgb | off | style=canvas_data/edition_line.qml | site=Edition
+flatgeobuf: Edition/areas_of_interest | canvas_data/areas_of_interest.fgb | off | style=canvas_data/areas_of_interest.qml | site=Edition
+shp: datalayers/Bus/bus_stops | canvas_data/bus_stops.shp | off | style=canvas_data/bus_stops.qml | minScale=15000 | site=datalayers/Bus
+shp: datalayers/Bus/bus | canvas_data/bus.shp | off | style=canvas_data/bus.qml | minScale=40001 | site=datalayers/Bus
+flatgeobuf: datalayers/Tramway/tramstop | canvas_data/tramstop.fgb | off | style=canvas_data/tramstop.qml | site=datalayers/Tramway
+flatgeobuf: datalayers/Tramway/tramway | canvas_data/tramway.fgb | off | style=canvas_data/tramway.qml | site=datalayers/Tramway
+flatgeobuf: datalayers/Buildings/publicbuildings | canvas_data/publicbuildings.fgb | on | style=canvas_data/publicbuildings.qml | site=datalayers/Buildings
+flatgeobuf: SousQuartiers | canvas_data/SousQuartiers.fgb | on | style=canvas_data/SousQuartiers.qml
+shp: Quartiers | canvas_data/Quartiers.shp | on | style=canvas_data/Quartiers.qml
+shp: Overview/VilleMTP_MTP_Quartiers_2011_4326 | canvas_data/Quartiers.shp | off | style=canvas_data/VilleMTP_MTP_Quartiers_2011_4326.qml | minScale=1e+08 | site=Overview
+xyz: Hidden//osm-mapnik | http://tile.openstreetmap.org/{z}/{x}/{y}.png | off | site=Hidden
+plugin: custom-layer | name=レイヤ | url=canvas_data/custom-layer.js | before=layers-panel
+theme: Administrative | datalayers/Buildings/publicbuildings;style=canvas_data/publicbuildings__Administrative.qml | SousQuartiers;style=canvas_data/SousQuartiers__Administrative.qml | Quartiers;style=canvas_data/Quartiers__Administrative.qml
+theme: Editable layers | Edition/points_of_interest;style=canvas_data/points_of_interest__Editable_layers.qml | Edition/edition_line;style=canvas_data/edition_line__Editable_layers.qml | Edition/areas_of_interest;style=canvas_data/areas_of_interest__Editable_layers.qml | datalayers/Buildings/publicbuildings;style=canvas_data/publicbuildings__Editable_layers.qml | SousQuartiers;style=canvas_data/SousQuartiers__Editable_layers.qml
+theme: Transport | datalayers/Bus/bus_stops;style=canvas_data/bus_stops__Transport.qml | datalayers/Bus/bus;style=canvas_data/bus__Transport.qml | datalayers/Tramway/tramstop;style=canvas_data/tramstop__Transport.qml | datalayers/Tramway/tramway;style=canvas_data/tramway__Transport.qml
+fly_geojson: Atlas: District card | canvas_data/atlas_District_card.geojson | speed=83.3 | pitch=-85 | height=0 | view=camera | step=3489

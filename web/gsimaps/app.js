@@ -21,22 +21,24 @@ import {
   applyPanelTitle, loadKascBookmarks, downloadKascCamLines, downloadQgisBookmarksXml,
   layerAttribution, loadKascInfoContent,
   resolveDefaultPointStyle, resolveDefaultLineStyle, resolveDefaultPolygonStyle, cssColorAlpha,
-  defaultPointRadius, markerSymbolSpec, markerSymbolDivHtml, togeojsonIconSpec, buildWmsTileTemplate, buildWmtsTileTemplate,
-  kascScaleZoomRange, setAllLayerGroupsExpanded,
+  defaultPointRadius, markerSymbolSpec, markerSymbolDivHtml, togeojsonIconSpec, buildWmsTileTemplate, wmsLegendEntries, buildWmtsTileTemplate,
+  kascScaleZoomRange, setAllLayerGroupsExpanded, kascOptOn,
   appendGroupedTitleOptions, syncBasemapList, parseKascPluginLine,
 } from "../shared/kasc.js";
+import { fetchProxyGetUrl, fetchProxyTemplateUrl } from "../shared/backend.js";
 import { createKascPortal } from "../shared/portal.js";
+import { syncLizmapBasemapButton } from "../shared/lizmap-link.js";
 import { compileWhereExpression } from "../shared/where-eval.js";
 import { loadVectorItem, isViewportQueryItem } from "../shared/vector-load.js";
 import { diagnoseHubLayerError } from "../shared/hub-diag.js";
 import { createMinimap } from "../shared/minimap.js";
 import { initGeoTools2d, makeLeafletOverlay } from "../shared/geo-tools-2d.js";
-import { qmlLegendSwatchDataUrl, defaultVectorLegendSpec, specToStyle, loadCompiledQml, installExprFeatureResolver, installLayerVisibilityResolver, setMapScaleGetter, qmlLabelElement, resToZoom, qmlExpandGeneratedFeatures, applyInvertedMaskGeojson, qmlSpecHasVisual } from "../shared/qml-2d.js";
+import { qmlLegendSwatchDataUrl, defaultVectorLegendSpec, specToStyle, loadCompiledQml, installExprFeatureResolver, installLayerVisibilityResolver, setMapScaleGetter, setQgisProjectVariables, qmlLabelElement, resToZoom, qmlExpandGeneratedFeatures, applyInvertedMaskGeojson, qmlSpecHasVisual } from "../shared/qml-2d.js";
 import { renderLayerLegendPicker } from "../shared/legend-tab.js";
 import { createPanelHost, attachPanelApi } from "../shared/plugin-panels.js";
 import { renderLayerView, bindLayerView } from "../shared/layer-view.js";
 import { installStoragePluginSupport } from "../shared/plugin-storage.js";
-import { createAttrWidget, attrEntriesFromProps, renderAttrContent } from "../shared/attr-widget.js";
+import { createAttrWidget, attrEntriesFromProps, renderAttrContent, qmlFieldMetaFor } from "../shared/attr-widget.js";
 import { queryWmsFeatureInfos, wmsDegWindow } from "../shared/wms-featureinfo.js";
 import { createPlayerApi } from "../shared/player-api.js";
 import { mountEngineSwitcher } from "../shared/engine-switch.js";
@@ -677,18 +679,39 @@ function addGlobeImagery(item) {
   if (!viewer || !C) return null;
   const opts = item.opts || {};
   if (item.type === "wms") {
+    if (kascOptOn(opts.proxy)) {
+      // proxy=on の WMS は Cesium UrlTemplate 形式へ分解し、テンプレート全体を
+      // /api/fetch へ包む。WebMapServiceImageryProvider は完成 URL を内部生成
+      // するため外側から安全にプロキシ化できない
+      const rawTemplate = buildWmsTileTemplate(resolveKascUrl(item.url, lastBaseUrl), opts, "{westProjected},{southProjected},{eastProjected},{northProjected}");
+      return viewer.imageryLayers.addImageryProvider(new C.UrlTemplateImageryProvider({
+        url: fetchProxyTemplateUrl(rawTemplate, true),
+      }));
+    }
+    const parameters = {
+      transparent: String(opts.transparent ?? "true"),
+      format: opts.format || "image/png",
+      version: opts.version || "1.1.1",
+      styles: opts.styles || "",
+    };
+    if (opts.bgcolor) parameters.BGCOLOR = String(opts.bgcolor);
+    if (opts.time) parameters.TIME = String(opts.time);
+    if (opts.elevation) parameters.ELEVATION = String(opts.elevation);
+    if (opts.exceptions) parameters.EXCEPTIONS = String(opts.exceptions);
+    if (opts.sld) parameters.SLD = String(opts.sld);
+    if (opts.sld_body || opts.sldbody) parameters.SLD_BODY = String(opts.sld_body || opts.sldbody);
+    for (const [k, v] of Object.entries(opts)) {
+      if (/^dim_[a-z0-9_]+$/i.test(k) && v !== undefined && v !== null && v !== "") parameters["DIM_" + k.slice(4).toUpperCase()] = String(v);
+    }
     return viewer.imageryLayers.addImageryProvider(new C.WebMapServiceImageryProvider({
       url: resolveKascUrl(item.url, lastBaseUrl),
       layers: opts.layers ?? "",
-      parameters: {
-        transparent: String(opts.transparent ?? "true"),
-        format: opts.format || "image/png",
-        version: opts.version || "1.1.1",
-        styles: opts.styles || "",
-      },
+      parameters,
     }));
   }
-  const url = tileUrlOf(item); // wmts も {z}/{x}/{y} へ正規化済み
+  const url = item.type === "wmts"
+    ? fetchProxyTemplateUrl(tileUrlOf(item), kascOptOn(opts.proxy))
+    : tileUrlOf(item); // wmts も {z}/{x}/{y} へ正規化済み
   if (!/\{[zxy]\}/.test(url)) return null;
   return viewer.imageryLayers.addImageryProvider(new C.UrlTemplateImageryProvider({ url }));
 }
@@ -784,7 +807,8 @@ function wireMapEvents() {
         renderClickAttr(attrContentEl(), hits.map(h => ({
           title: h.title,
           entries: attrEntriesFromProps(Object.fromEntries(
-            Object.entries(h.f.properties || {}).filter(([k]) => !k.startsWith("_")))),
+            Object.entries(h.f.properties || {}).filter(([k]) => !k.startsWith("_"))),
+            qmlFieldMetaFor(h.entry?.item), "wms"),
         })));
         return;
       }
@@ -1068,8 +1092,23 @@ function injectSakuzuLayer(item, geojson) {
   try {
     const inner = layer.layer || layer;
     if (typeof inner.eachLayer === "function") {
-      inner.eachLayer(l => l.on?.("click", ev =>
-        showFeatureAttrs(l.feature?.properties || {}, splitKascTitle(item.title).title || item.title, ev)));
+      inner.eachLayer(l => {
+        // GSI.GeoJSON は properties から自動で Leaflet popup を作る。
+        // そのままだと QML の hidden/excludeAttributes/alias をバイパスするため、
+        // 自動 popup 自体は残しつつ内容だけ Canvas 共通の属性エントリへ置き換える
+        try {
+          const esc = v => String(v ?? "").replace(/[&<>"']/g, ch =>
+            ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+          const cleanProps = Object.fromEntries(Object.entries(l.feature?.properties || {})
+            .filter(([k]) => !k.startsWith("_")));
+          const entries = attrEntriesFromProps(cleanProps, qmlFieldMetaFor(item), "wms");
+          const html = "<table><tbody>" + entries.map(([k, v]) =>
+            `<tr><td>${esc(k)}</td><td>${esc(typeof v === "object" ? JSON.stringify(v) : v)}</td></tr>`).join("") + "</tbody></table>";
+          l.getPopup?.()?.setContent?.(html);
+        } catch (_) { /* popup 未生成時は属性タブのみ */ }
+        l.on?.("click", ev =>
+          showFeatureAttrs(l.feature?.properties || {}, splitKascTitle(item.title).title || item.title, ev, item));
+      });
     }
   } catch (_) { /* クリック付与失敗は表示自体を妨げない */ }
   // QML <labeling>: iframe 内 Leaflet の permanent tooltip でラベル描画
@@ -1158,7 +1197,44 @@ function createTileLayer(item) {
   // undefined だと Leaflet 既定値('abc')を undefined で上書きし _getSubdomain が
   // 落ちるため、値がある時だけ渡す
   if (opts.subdomains) layerOpts.subdomains = String(opts.subdomains);
-  return w.L.tileLayer(tileUrlOf(item), layerOpts);
+  // wms: は Leaflet ネイティブの WMS タイルレイヤを使う(engine-wms 監査)。
+  // 通常の tileLayer では {bbox-epsg-3857} トークンを解決できず
+  // getTileUrl が例外となりタイルが一切描画されないため。
+  // URL が既に bbox=/{bbox} を含む完全テンプレートの場合のみ素の tileLayer へ回す
+  if (item.type === "wms" && w.L.tileLayer.wms) {
+    const rawUrl = resolveKascUrl(item.url, lastBaseUrl);
+    if (!/[?&]bbox=/i.test(rawUrl) && !/\{bbox/i.test(rawUrl)) {
+      const wmsOpts = {
+        layers: opts.layers ?? "",
+        styles: opts.styles ?? "",
+        format: opts.format || "image/png",
+        transparent: !/^(false|0|off)$/i.test(String(opts.transparent ?? "true")),
+        version: opts.version || "1.1.1",
+        tileSize: Number(opts.tilesize) || 256,
+        ...layerOpts,
+      };
+      // WMS 仕様の任意パラメータをパススルー
+      if (opts.bgcolor) wmsOpts.BGCOLOR = String(opts.bgcolor);
+      if (opts.time) wmsOpts.TIME = String(opts.time);
+      if (opts.elevation) wmsOpts.ELEVATION = String(opts.elevation);
+      if (opts.exceptions) wmsOpts.EXCEPTIONS = String(opts.exceptions);
+      if (opts.sld) wmsOpts.SLD = String(opts.sld);
+      if (opts.sld_body || opts.sldbody) wmsOpts.SLD_BODY = String(opts.sld_body || opts.sldbody);
+      for (const [k, v] of Object.entries(opts)) {
+        if (/^dim_[a-z0-9_]+$/i.test(k) && v !== undefined && v !== null && v !== "") wmsOpts["DIM_" + k.slice(4).toUpperCase()] = String(v);
+      }
+      const wmsLayer = w.L.tileLayer.wms(rawUrl, wmsOpts);
+      if (kascOptOn(opts.proxy)) {
+        const directTileUrl = wmsLayer.getTileUrl.bind(wmsLayer);
+        wmsLayer.getTileUrl = coords => fetchProxyGetUrl(directTileUrl(coords), true);
+      }
+      return wmsLayer;
+    }
+  }
+  const tileTemplate = item.type === "wmts"
+    ? fetchProxyTemplateUrl(tileUrlOf(item), kascOptOn(opts.proxy))
+    : tileUrlOf(item);
+  return w.L.tileLayer(tileTemplate, layerOpts);
 }
 
 // ---- レイヤー行 ----
@@ -1427,12 +1503,14 @@ function fireWmsFeatureInfo(latlng) {
   const degWin = wmsDegWindow(b.getEast() - b.getWest(), gmap.getSize()?.x || 1);
   void queryWmsFeatureInfos(wmsItems, latlng.lng, latlng.lat, degWin).then(wmsRecs => {
     if (seq !== wmsClickSeq || !wmsRecs.length) return;
+    // ベクターヒット無しのクリックでも結果を見せるため属性タブを開く
+    window.switchPanelTab?.("attr");
     renderClickAttr(attrContentEl(), [...lastClickAttrRecords, ...wmsRecs]);
   });
 }
 
 // iframe 内地物クリック → 属性タブへ表示。`_`-props(中間層の内部スタイル値)は除く
-function showFeatureAttrs(props, title, ev) {
+function showFeatureAttrs(props, title, ev, item = null) {
   if (geoTools.isActive()) return; // ツールモード中は頂点拾い優先
   const el = attrContentEl();
   if (!el) return;
@@ -1451,7 +1529,8 @@ function showFeatureAttrs(props, title, ev) {
       // マスク領域のみのクリックは空白クリックと同等(地物無し=空表示)
       renderClickAttr(el, hits.map(h => ({ title: h.title,
         entries: attrEntriesFromProps(Object.fromEntries(
-          Object.entries(h.f.properties || {}).filter(([k]) => !k.startsWith("_")))) })));
+          Object.entries(h.f.properties || {}).filter(([k]) => !k.startsWith("_"))),
+          qmlFieldMetaFor(h.entry?.item), "wms") })));
       return;
     }
     updateLocalSelection(gjson?.geometry
@@ -1470,7 +1549,7 @@ function showFeatureAttrs(props, title, ev) {
       ...(Number.isFinite(Number(fid)) ? { ids: [Number(fid)] } : {}),
     });
   } catch (_) { /* 逆通知失敗は無視 */ }
-  renderClickAttr(el, [{ title: title || null, entries: attrEntriesFromProps(clean) }]);
+  renderClickAttr(el, [{ title: title || null, entries: attrEntriesFromProps(clean, qmlFieldMetaFor(item), "wms") }]);
 }
 
 // QGIS 側選択 → 地物ハイライト(#62 双方向)。iframe内 Leaflet へ黄色オーバーレイ
@@ -2363,6 +2442,7 @@ async function applyProject(proj) {
 }
 
 async function buildFromDoc({ doc, baseUrl, noFit = false, sw = null, baseKey = null }) {
+  setQgisProjectVariables(doc.projectVariables);
   lastDocCtx = { doc, baseUrl };
   resetAll();
   currentDefaultStyles = doc.defaultStyles || {};
@@ -2514,6 +2594,8 @@ async function buildFromDoc({ doc, baseUrl, noFit = false, sw = null, baseKey = 
     seenLegend.add(lg.url);
     legendTabImages.push({ title: lg.title || "", url: resolveKascUrl(lg.url, baseUrl) });
   }
+  // wms: レイヤの GetLegendGraphic 画像も凡例候補へ(engine-wms 監査)
+  for (const ly of doc.layers || []) legendTabImages.push(...wmsLegendEntries(ly, baseUrl));
   if (!legendTabImages.length && !legendPickerLayers().length && legendsBox) legendsBox.textContent = "（凡例なし）";
   // legend: 画像とレイヤ凡例(既定スタイル)を1つのセレクタで表示
   renderLegendPicker();
@@ -2528,6 +2610,7 @@ async function buildFromDoc({ doc, baseUrl, noFit = false, sw = null, baseKey = 
   }
 
   // ポータル画面・🏠ボタンの内容を現在の inspector 状態へ同期する
+  syncLizmapBasemapButton(inspectorLinks);
   kascPortal().update();
   // portal: 行があり open=manual でなければ起動時(プロジェクト読込後の初回)に
   // ポータルを自動表示する。インスペクタ再適用・iframe 再ブートでは再表示しない
@@ -3312,6 +3395,8 @@ Object.assign(window.kasugaiApi, {
     return Number.isFinite(r?.elevation) ? r.elevation : 0;
   },
 });
+
+
 // ---- プラグインパネル（ユーザーパネル追加機構。shared/plugin-panels.js）----
 attachPanelApi(window.kasugaiApi, createPanelHost({
   nav: document.querySelector("#tabs"),

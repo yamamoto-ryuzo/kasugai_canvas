@@ -1,0 +1,5 @@
+# Lizmap WMS/WMTS proxy verification project (demo.lizmap.com features/cats)
+base: 地理院タイル 標準 | https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png | 出典：国土地理院
+cam: Cats|41.0|-73.2|h=60000|p=-90
+wms: Lizmap v_cat WMS proxy | https://demo.lizmap.com/lizmap/index.php/lizmap/service/?repository=features&project=cats | layers=v_cat | version=1.3.0 | format=image/png | transparent=true | proxy=on
+wmts: Lizmap v_cat WMTS proxy | https://demo.lizmap.com/lizmap/index.php/lizmap/service/?repository=features&project=cats | layer=v_cat | style=default | tilematrixset=EPSG:3857 | format=image/png | proxy=on

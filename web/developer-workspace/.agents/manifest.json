@@ -1,0 +1,13 @@
+{
+  "name": "kasugai-canvas-developer-workspace",
+  "version": 1,
+  "description": "AI development workspace template copied into geo_webview static exports",
+  "files": [
+    "AGENTS.md",
+    ".agents/manifest.json",
+    ".agents/skills/canvas-plugin-development/SKILL.md",
+    ".agents/skills/canvas-plugin-verification/SKILL.md",
+    ".agents/skills/canvas-project-distribution/SKILL.md",
+    "canvas_data/plugins/README.md"
+  ]
+}

@@ -1,0 +1,6 @@
+# Lizmap WFS proxy regression verification project (demo.lizmap.com features/cats)
+base: 地理院タイル 標準 | https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png | 出典：国土地理院
+cam: Cats|40.75|-73.98|h=12000|p=-90
+wfs: Lizmap v_cat WFS proxy | https://demo.lizmap.com/lizmap/index.php/lizmap/service/?repository=features&project=cats | typename=v_cat | version=1.1.0 | outputformat=application/vnd.geo+json | srsname=EPSG:4326 | proxy=on | on
+wfs: Lizmap v_daily_path WFS proxy | https://demo.lizmap.com/lizmap/index.php/lizmap/service/?repository=features&project=cats | typename=v_daily_path | version=1.1.0 | outputformat=application/vnd.geo+json | srsname=EPSG:4326 | proxy=on | on
+wfs: Lizmap v_daily_territory WFS proxy | https://demo.lizmap.com/lizmap/index.php/lizmap/service/?repository=features&project=cats | typename=v_daily_territory | version=1.1.0 | outputformat=application/vnd.geo+json | srsname=EPSG:4326 | proxy=on | on

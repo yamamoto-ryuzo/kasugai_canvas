@@ -18,10 +18,11 @@ import {
 } from "../shared/ai-chat.js";
 import {
   detectBackend, backendUrl, isBackendAlive, getBackendCapabilities, hasBackendFeature, backendBaseUrl,
-  localNetworkPermission, localFileApiUrl, parseLocalFileReference, markBackendUnreachable,
+  localNetworkPermission, localFileApiUrl, parseLocalFileReference, markBackendUnreachable, fetchProxyTemplateUrl,
 } from "../shared/backend.js";
 import { buildViewUrl } from "../shared/kasc.js";
-import { loadQmlStyle, compileQmlStyle, setLayerVisibilityResolver, setExprFeatureResolver, setMapScaleGetter, markerLayersToCanvas, fillPartsToTile, rgbaToCss, evalMapTipTemplate } from "../shared/qml-style.js";
+import { fetchWmsCapabilities } from "../shared/wms-capabilities.js";
+import { loadQmlStyle, compileQmlStyle, setLayerVisibilityResolver, setExprFeatureResolver, setMapScaleGetter, setQgisProjectVariables, markerLayersToCanvas, fillPartsToTile, rgbaToCss, evalMapTipTemplate } from "../shared/qml-style.js";
 import { applyQmlStyleToDataSource, applyQmlStyleToPrimitive, buildLineDecorForGeojson, declutterAllLabels, installLabelDeclutter, installMapUnitScaler } from "./qml-render.js";
 import { wkbToGeoJsonGeometry, sanitizeVectorPropertyValue, quoteSqlIdent, quoteSqlLiteral } from "../shared/vector-decode.js";
 import { loadVectorItem, normalizeGeoJsonToFeatureCollection, applyJsonFgSemantics, reprojectJsonFg, summarizeFlatGeobufHeader, summarizeGeoParquetHeader, readFlatGeobufMeta, probeQmlSidecar } from "../shared/vector-load.js";
@@ -30,16 +31,18 @@ import { createMinimap } from "../shared/minimap.js";
 import { mountSunControls } from "../shared/sun-time.js";
 import { scaleNiceCeil } from "../shared/scale-nice.js";
 import { initGeoTools } from "./geo-tools.js";
-import { buildWmsTileTemplate, buildWmtsTileTemplate, rewriteKascLineVisibility, rewriteKascLineOpt, themeShowSet, kascTitleInTheme, normKascTitle, fillThemeSelect, resolveKascUrl, resolveExternalLocalFileUrl, registerExternalProjectEntries, readKascSource, loadKascBookmarks, parseQgisBookmarksXml, qgisBookmarkToCam, downloadQgisBookmarksXml, downloadKascCamLines, parseKasc, zoomToCamHeightView, camToZoomView, appendGroupedTitleOptions, syncBasemapList, fetchKascProjectTitle, projectsBaseUrl, projectsManifestUrl, hostedProjectsBaseUrl, applyPanelTitle, loadKascInfoContent, clearKascInfoContent, parseDefaultStyleSpec as parseKascDefaultStyleSpec, rememberedKascUrl, parseKascViewValue, parseKascPortalValue, parseKascLinkValue, parseKascProjectValue, parseKascNewsValue, splitKascTail, geojsonExtent, parseUrlDeepLink, setAllLayerGroupsExpanded } from "../shared/kasc.js";
+import { buildWmsTileTemplate, wmsLegendEntries, buildWmtsTileTemplate, rewriteKascLineVisibility, rewriteKascLineOpt, themeShowSet, kascTitleInTheme, normKascTitle, fillThemeSelect, resolveKascUrl, resolveExternalLocalFileUrl, registerExternalProjectEntries, readKascSource, loadKascBookmarks, parseQgisBookmarksXml, qgisBookmarkToCam, downloadQgisBookmarksXml, downloadKascCamLines, parseKasc, zoomToCamHeightView, camToZoomView, appendGroupedTitleOptions, syncBasemapList, fetchKascProjectTitle, projectsBaseUrl, projectsManifestUrl, hostedProjectsBaseUrl, applyPanelTitle, loadKascInfoContent, clearKascInfoContent, parseDefaultStyleSpec as parseKascDefaultStyleSpec, rememberedKascUrl, parseKascViewValue, parseKascPortalValue, parseKascLinkValue, parseKascProjectValue, parseKascNewsValue, splitKascTail, geojsonExtent, parseUrlDeepLink, setAllLayerGroupsExpanded } from "../shared/kasc.js";
 import { compileWhereExpression, filterGeoJsonByWhere } from "../shared/where-eval.js";
 import { executeOgrSelect } from "../shared/ogr-sql.js";
 import { createKascPortal } from "../shared/portal.js";
+import { syncLizmapBasemapButton } from "../shared/lizmap-link.js";
 import { createKascDashboard, featureCentroid } from "../shared/dashboard.js";
 import { parseKascDashValue, parseKascFormValue, parseKascStatValue, parseKascSearchValue, featurePopupMeta, togeojsonIconSpec, parseKascPluginSpec } from "../shared/kasc.js";
 import { createMvtImageryProvider, stripPmtilesScheme } from "../shared/mvt.js";
 import { configureLive, configureFollow, liveUpdate, liveNotifyCamera, liveNotifySelection, liveStatus, liveWritebackEntries, liveSendFeatures, liveQueryFeatures, liveSetFollow, liveIsFollowing, liveRefreshFollow, camFromGroundTargetLive } from "../shared/live.js";
 import { mountLivePanel, syncLivePanel } from "../shared/live-panel.js";
 import { mountEngineSwitcher } from "../shared/engine-switch.js";
+import { installLizmapSettingsTab } from "../shared/lizmap-ui.js";
 import { matchSessionState, bindSessionState, applySessionState, sessionInspectorFor, markSessionKascBase } from "../shared/session-state.js";
 import { initToolsDockUX } from "../shared/tools-dock-ux.js";
 import { initPrint } from "../shared/print.js";
@@ -47,7 +50,7 @@ import { formatLatLng, parseCoordinateQuery } from "../shared/coords-format.js";
 import { installLocalCrsUI } from "../shared/coords-local.js";
 import { computeGroupStats } from "../shared/attr-stats.js";
 import { rowsToXlsx, geometryToWKT } from "../shared/export-formats.js";
-import { matchAttrCellFilter } from "../shared/attr-widget.js";
+import { matchAttrCellFilter, attrEntriesFromProps } from "../shared/attr-widget.js";
 import { loadScriptOnce } from "../shared/lazy-lib.js";
 import { initUiConfig } from "../shared/ui-config.js";
 import { isGeoTiffType, resolveGeoTiffItem, buildGeoTiffOverlayDataSource, createGeoTiffImageryProvider } from "./geotiff-layer.js";
@@ -781,7 +784,10 @@ function renderLegendPanelPicker() {
   const layers = getOrderedLayerItems()
     .map(layer => ({ ref: layer, title: layer.title || layer.url || layer.id || "", entries: legendTabEntries(layer) }))
     .filter(l => l.entries.length);
-  const images = inspectorLegendImages;
+  // wms: レイヤ(ogcType==="wms")の GetLegendGraphic 画像も凡例候補へ(engine-wms 監査)
+  const images = inspectorLegendImages.concat(
+    getOrderedLayerItems().flatMap(l => wmsLegendEntries(l))
+  );
   let box = panel.querySelector(".legend-layer-picker");
   if (!layers.length && !images.length) { box?.remove(); return; }
   if (!box) {
@@ -3206,13 +3212,16 @@ function proxyFetchUrl(url, useProxy = false) {
   return `${backendUrl("/api/fetch")}?url=${encodeURIComponent(url)}`;
 }
 
-function proxyTemplateUrl(url, useProxy = true) {
-  return url;
+function proxyTemplateUrl(url, useProxy = false) {
+  // WMS/WMTS/XYZ のタイル画像は proxy=on 明示時のみ /api/fetch 経由。
+  // バックエンドを持たない CDN/サーバーレス配信では共有ヘルパが元 URL を返し、
+  // 従来どおり direct fallback になる
+  return fetchProxyTemplateUrl(url, useProxy);
 }
 
 function createUrlTemplateProvider(options) {
   const providerOptions = {
-    url: proxyTemplateUrl(options.url, options.proxy !== false),
+    url: proxyTemplateUrl(options.url, options.proxy === true),
     credit: new Cesium.Credit(sanitizedAttributionHtml(options.attribution || "")),
     maximumLevel: options.maximumLevel || DEFAULT_MAXIMUM_LEVEL,
     tileWidth: options.tileSize || 256,
@@ -3346,7 +3355,7 @@ async function buildDrapeCoverCanvas(provider, cov) {
 }
 
 function getDrapeCoverProvider(opts) {
-  const key = `${opts.url}|${opts.tileSize}|${opts.maximumLevel}|${opts.minimumLevel}|${opts.bbox}`;
+  const key = `${opts.url}|${opts.tileSize}|${opts.maximumLevel}|${opts.minimumLevel}|${opts.bbox}|${opts.proxy === true ? 1 : 0}`;
   let provider = drapeCoverProviders.get(key);
   if (!provider) {
     provider = createUrlTemplateProvider(opts);
@@ -5422,6 +5431,7 @@ async function refreshLayersImpl() {
         minimumLevel: selectedBasemap.minimumLevel,
         bbox: selectedBasemap.bbox,
         tileSize: selectedBasemap.tileSize || 256,
+        proxy: selectedBasemap.proxy === true,
       });
       basemapImageryLayer = new Cesium.ImageryLayer(provider, { alpha: (selectedBasemap.opacity ?? 1.0) * basemapOpacityFactor });
       basemapImageryLayer._baseAlpha = selectedBasemap.opacity ?? 1.0;
@@ -5527,6 +5537,7 @@ async function refreshLayersImpl() {
         minimumLevel: item.minimumLevel,
         bbox: item.bbox,
         tileSize: item.tileSize || 256,
+        proxy: item.proxy === true,
       });
       const imageryLayer = new Cesium.ImageryLayer(provider, { alpha: (item.opacity ?? 0.8) * layerOpacityFactor });
       imageryLayer._kasugaiLayerId = item.id;
@@ -8051,6 +8062,8 @@ function applyInspector(text) {
   inspectorTerrainUrl = "";
   // title: 行(複数ある場合は最後の行を採用)。null=行なし=既定表示に戻す
   let parsedPanelTitle = null;
+  // var: 行(QGIS プロジェクトカスタム変数)は地物/ラベル式の @<name> 解決へ渡す
+  const projectVariables = {};
   nextLines.forEach(line => {
     const separator = line.indexOf(":");
     if (separator < 0) return;
@@ -8060,6 +8073,12 @@ function applyInspector(text) {
     if (type === "title") {
       parsedPanelTitle = value || null;
       inspectorPanelTitle = parsedPanelTitle;
+    }
+    if (type === "var" || type === "projectvar") {
+      // var: 変数名 | 値 — 値に | を含められるよう最初の区切りだけで分解
+      const vsep = value.indexOf("|");
+      const name = (vsep < 0 ? value : value.slice(0, vsep)).trim();
+      if (name) projectVariables[name] = vsep < 0 ? "" : value.slice(vsep + 1).trim();
     }
     // live: <geo_webview HTTPサーバ base URL> — QGIS ライブ双方向連携(#62)。
     // 値は保持のみで、反映は applyInspector 末尾の liveConfigureFromSpec が行う
@@ -8456,7 +8475,7 @@ function applyInspector(text) {
           if ((key === "maximumLevel" || key === "maxZoom") && Number.isInteger(number) && number >= 0) options.maximumLevel = number;
           if ((key === "minimumLevel" || key === "minZoom") && Number.isInteger(number) && number >= 0) options.minimumLevel = number;
           if (key === "opacity" && Number.isFinite(number)) options.opacity = Math.max(0, Math.min(1, number));
-          if (key === "proxy" && /^(off|false|direct)$/i.test(raw)) options.proxy = false;
+          if (key === "proxy") options.proxy = /^(on|true|1|yes|auto)$/i.test(raw);
           if (key === "bbox" || key === "bounds" || key === "extent") {
             const nums = raw.split(",").map(v => Number(v.trim()));
             if (nums.length === 4 && nums.every(Number.isFinite)) options.bbox = nums;
@@ -8469,7 +8488,7 @@ function applyInspector(text) {
           attribution,
           tileSize: options.tileSize || 256,
           opacity: options.opacity ?? 1.0,
-          proxy: options.proxy !== false,
+          proxy: options.proxy === true,
           ...(options.maximumLevel === undefined ? {} : { maximumLevel: options.maximumLevel }),
           ...(options.minimumLevel === undefined ? {} : { minimumLevel: options.minimumLevel }),
           ...(options.bbox === undefined ? {} : { bbox: options.bbox }),
@@ -8542,7 +8561,7 @@ function applyInspector(text) {
         if ((key === "maximumLevel" || key === "maxZoom") && Number.isInteger(number) && number >= 0) options.maximumLevel = number;
         if ((key === "minimumLevel" || key === "minZoom") && Number.isInteger(number) && number >= 0) options.minimumLevel = number;
         if (key.toLowerCase() === "tilesize" && [256, 512].includes(number)) options.tileSize = number;
-        if (key === "proxy" && /^(off|false|direct)$/i.test(raw)) options.proxy = false;
+        if (key === "proxy") options.proxy = /^(on|true|1|yes|auto)$/i.test(raw);
         // bbox=西経,南緯,東経,北緯: タイルの存在範囲(rectangle)。未指定は全世界
         if (key === "bbox" || key === "bounds" || key === "extent") {
           const nums = raw.split(",").map(v => Number(v.trim()));
@@ -8550,7 +8569,7 @@ function applyInspector(text) {
         }
       });
       const id = `inspector-layer-${inspectorLayerIndex++}`;
-      const item = { id, title: displayTitle, sourceTitle: title, sourceLine: line, url, visible: !off, type: "tile", opacity: options.opacity ?? 0.8, attribution: parseAttributionField(parts[2]), proxy: options.proxy !== false, group, exclusiveGroup };
+      const item = { id, title: displayTitle, sourceTitle: title, sourceLine: line, url, visible: !off, type: "tile", opacity: options.opacity ?? 0.8, attribution: parseAttributionField(parts[2]), proxy: options.proxy === true, group, exclusiveGroup };
       if (options.maximumLevel !== undefined) item.maximumLevel = options.maximumLevel;
       if (options.minimumLevel !== undefined) item.minimumLevel = options.minimumLevel;
       if (options.bbox) item.bbox = options.bbox;
@@ -8586,14 +8605,14 @@ function applyInspector(text) {
         if ((key === "maximumLevel" || key === "maxZoom") && Number.isInteger(number) && number >= 0) options.maximumLevel = number;
         if ((key === "minimumLevel" || key === "minZoom") && Number.isInteger(number) && number >= 0) options.minimumLevel = number;
         if (key.toLowerCase() === "tilesize" && [256, 512].includes(number)) options.tileSize = number;
-        if (key === "proxy" && /^(off|false|direct)$/i.test(raw)) options.proxy = false;
+        if (key === "proxy") options.proxy = /^(on|true|1|yes|auto)$/i.test(raw);
         if (key === "bbox" || key === "bounds" || key === "extent") {
           const nums = raw.split(",").map(v => Number(v.trim()));
           if (nums.length === 4 && nums.every(Number.isFinite)) options.bbox = nums;
         }
       });
       const id = `inspector-layer-${inspectorLayerIndex++}`;
-      const item = { id, title: displayTitle, sourceTitle: title, sourceLine: line, url, visible: !off, type, opacity: options.opacity ?? 0.8, attribution: parseAttributionField(parts[2]) || kv.attr || null, proxy: options.proxy !== false, group, exclusiveGroup };
+      const item = { id, title: displayTitle, sourceTitle: title, sourceLine: line, url, visible: !off, type, opacity: options.opacity ?? 0.8, attribution: parseAttributionField(parts[2]) || kv.attr || null, proxy: options.proxy === true, group, exclusiveGroup };
       if (options.maximumLevel !== undefined) item.maximumLevel = options.maximumLevel;
       if (options.minimumLevel !== undefined) item.minimumLevel = options.minimumLevel;
       if (options.bbox) item.bbox = options.bbox;
@@ -8652,7 +8671,7 @@ function applyInspector(text) {
         if ((key === "maximumLevel" || key === "maxZoom") && Number.isInteger(number) && number >= 0) options.maximumLevel = number;
         if ((key === "minimumLevel" || key === "minZoom") && Number.isInteger(number) && number >= 0) options.minimumLevel = number;
         if (key.toLowerCase() === "tilesize" && [256, 512].includes(number)) options.tileSize = number;
-        if (key === "proxy" && /^(off|false|direct)$/i.test(raw)) options.proxy = false;
+        if (key === "proxy") options.proxy = /^(on|true|1|yes|auto)$/i.test(raw);
         if (key === "bbox" || key === "bounds" || key === "extent") {
           const nums = raw.split(",").map(v => Number(v.trim()));
           if (nums.length === 4 && nums.every(Number.isFinite)) options.bbox = nums;
@@ -8662,10 +8681,12 @@ function applyInspector(text) {
         ? buildWmsTileTemplate(url0, kv, "{westProjected},{southProjected},{eastProjected},{northProjected}")
         : buildWmtsTileTemplate(url0, kv);
       const id = `inspector-layer-${inspectorLayerIndex++}`;
-      const item = { id, title: displayTitle, sourceTitle: title, sourceLine: line, url, visible: !off, type: "tile", ogcType: type, opacity: options.opacity ?? 0.8, attribution: parseAttributionField(parts[2]) || kv.attr || null, proxy: options.proxy !== false, group, exclusiveGroup };
+      const item = { id, title: displayTitle, sourceTitle: title, sourceLine: line, url, visible: !off, type: "tile", ogcType: type, opacity: options.opacity ?? 0.8, attribution: parseAttributionField(parts[2]) || kv.attr || null, proxy: options.proxy === true, group, exclusiveGroup, opts: kv };
       // WMS GetFeatureInfo(属性問い合わせ)用に元エンドポイントと要求パラメータを保持する。
-      // 地図クリック時に小窓 GetFeatureInfo を発行して属性パネルへ追記する(engine-cesium 監査)
-      if (type === "wms" && kv.layers) {
+      // 地図クリック時に小窓 GetFeatureInfo を発行して属性パネルへ追記する(engine-cesium 監査)。
+      // popup=off(Lizmap の popup=False 等)では問い合わせ自体を行わない
+      const wmsPopupOff = /^(off|false|0|no)$/i.test(String(kv.popup ?? kv.identify ?? ""));
+      if (type === "wms" && kv.layers && !wmsPopupOff) {
         item.wmsInfo = {
           url: url0,
           layers: kv.layers,
@@ -8673,6 +8694,13 @@ function applyInspector(text) {
           styles: kv.styles || "",
           version: kv.version || "1.1.1",
           infoFormat: kv.infoformat || "application/json",
+          featureCount: kv.featurecount || kv.feature_count || "10",
+          time: kv.time || "",
+          elevation: kv.elevation || "",
+          exceptions: kv.exceptions || "",
+          sld: kv.sld || "",
+          sldBody: kv.sld_body || kv.sldbody || "",
+          dims: Object.fromEntries(Object.entries(kv).filter(([k]) => /^dim_[a-z0-9_]+$/i.test(k))),
         };
       }
       if (options.maximumLevel !== undefined) item.maximumLevel = options.maximumLevel;
@@ -9240,6 +9268,7 @@ function applyInspector(text) {
       layerOrder.push(id);
     }
   });
+  setQgisProjectVariables(projectVariables);
 
   // プラグイン宣言レイヤーは inspector テキスト由来ではないため、
   // パース後に末尾へ再登録する
@@ -9275,6 +9304,7 @@ function applyInspector(text) {
   renderPresets();
   renderLayerList();
   updateThemeSelect();
+  syncLizmapBasemapButton(inspectorLinks);
   updatePortalUI();
   kascDash().updateButton();
   renderFlyPathSelect();
@@ -13175,7 +13205,15 @@ function setupEvents() {
     p.set("HEIGHT", "8");
     p.set("FORMAT", "image/png");
     p.set("TRANSPARENT", "TRUE");
-    p.set("FEATURE_COUNT", "10");
+    p.set("FEATURE_COUNT", String(info.featureCount || "10"));
+    if (info.time) p.set("TIME", String(info.time));
+    if (info.elevation) p.set("ELEVATION", String(info.elevation));
+    if (info.exceptions) p.set("EXCEPTIONS", String(info.exceptions));
+    if (info.sld) p.set("SLD", String(info.sld));
+    if (info.sldBody) p.set("SLD_BODY", String(info.sldBody));
+    for (const [k, v] of Object.entries(info.dims || {})) {
+      if (v !== undefined && v !== null && v !== "") p.set("DIM_" + k.slice(4).toUpperCase(), String(v));
+    }
     if (is13) {
       p.set("CRS", "EPSG:4326");
       p.set("BBOX", `${south},${west},${north},${east}`); // EPSG:4326 は lat,lon 軸順
@@ -13202,7 +13240,9 @@ function setupEvents() {
         const entries = props && typeof props === "object" ? Object.entries(props) : [];
         if (entries.length) blocks.push({ title: attrLayerPathText(item) || item.title, entries });
       }
-      if (blocks.length) return blocks;
+      // 有効な JSON(FeatureCollection 空含む)はテキスト扱いしない。
+      // 空 FeatureCollection を生 JSON として属性パネルへ出すのはノイズなので表示しない
+      return blocks;
     } catch (_) { /* 非 JSON は下へ */ }
     const cleaned = String(text || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
     if (cleaned && cleaned.length > 2 && !/^no features|empty result/i.test(cleaned)) {
@@ -13427,7 +13467,8 @@ function setupEvents() {
         } catch (_) { mEl.remove(); }
         if (mEl.childNodes.length) fpBody.append(mEl);
       }
-      const table = buildAttrTable(record.entries);
+      const clickFieldMeta = record.item?.fieldMeta || record.item?.qmlStyle?.fields || record.item?._qml?.fields || null;
+      const table = buildAttrTable(attrEntriesFromProps(fpProps, clickFieldMeta, "wms"));
       fpBody.append(table);
       // 属性行クリックでその地物へ飛ぶ(属性テーブルの行クリックと同じ挙動)。
       // 位置が取れる entity 由来のレコードのみ対象
@@ -14055,13 +14096,13 @@ function setupVectorSearch() {
     if (!vectorAttrStatsMode) return;
     if (vectorAttrStatsGroup) {
       const prev = vectorAttrStatsGroup.value;
-      vectorAttrStatsGroup.innerHTML = vectorAttrWidgetAttributes.map(a => '<option>' + escapeHtml(a) + '</option>').join("");
+      vectorAttrStatsGroup.innerHTML = vectorAttrWidgetAttributes.map(a => '<option value="' + escapeHtml(a) + '">' + escapeHtml(vectorAttrDisplayAttr(a)) + '</option>').join("");
       if (vectorAttrWidgetAttributes.includes(prev)) vectorAttrStatsGroup.value = prev;
     }
     if (vectorAttrStatsValue) {
       const prev = vectorAttrStatsValue.value;
       vectorAttrStatsValue.innerHTML = '<option value="">' + escapeHtml(t("vattr.statsCountOnly")) + '</option>'
-        + vectorAttrWidgetAttributes.map(a => '<option>' + escapeHtml(a) + '</option>').join("");
+        + vectorAttrWidgetAttributes.map(a => '<option value="' + escapeHtml(a) + '">' + escapeHtml(vectorAttrDisplayAttr(a)) + '</option>').join("");
       if (vectorAttrWidgetAttributes.includes(prev)) vectorAttrStatsValue.value = prev;
     }
   }
@@ -14070,9 +14111,9 @@ function setupVectorSearch() {
   function syncVectorAttrColFilterOptions() {
     if (!vectorAttrColFilterField) return;
     // 再構築前の選択状態を引き継ぐ(change 未発火のプログラム的選択も拾う)
-    const cur = (vectorAttrColFilterField.value !== "" && vectorAttrColFilterField.selectedOptions[0]?.textContent) || vectorAttrColFilterAttr;
+    const cur = (vectorAttrColFilterField.value !== "" && vectorAttrColFilterField.selectedOptions[0]?.dataset.raw) || vectorAttrColFilterAttr;
     vectorAttrColFilterField.innerHTML = '<option value="">' + escapeHtml(t("vattr.colFilterNone")) + '</option>'
-      + vectorAttrWidgetAttributes.map((a, i) => '<option value="' + i + '">' + escapeHtml(a) + '</option>').join("");
+      + vectorAttrWidgetAttributes.map((a, i) => '<option value="' + i + '" data-raw="' + escapeHtml(a) + '">' + escapeHtml(vectorAttrDisplayAttr(a)) + '</option>').join("");
     const idx = cur ? vectorAttrWidgetAttributes.indexOf(cur) : -1;
     if (idx >= 0) {
       vectorAttrColFilterField.value = String(idx);
@@ -14191,6 +14232,40 @@ function setupVectorSearch() {
     return true;
   }
 
+  // 属性テーブル(WFS 相当のデータ公開面)へ QML の field メタを反映する。
+  // クリック識別(WMS 相当)とは別に HideFromWfs を適用し、QML の列非表示/列順も
+  // 位置揃えのまま rows.values へ反映する。別名は内部キー参照を壊さないよう
+  // vectorAttrDisplayAttr による表示時変換だけで扱う
+  function applyVectorAttrFieldMeta(attributes, rows, layerItem) {
+    const meta = layerItem?.fieldMeta || layerItem?.qmlStyle?.fields || layerItem?._qml?.fields || null;
+    if (!meta || !Array.isArray(attributes)) return { attributes, rows };
+    const orderIndex = new Map((meta.order || []).map((name, index) => [name, index]));
+    const kept = attributes.map((name, index) => ({ name, index }))
+      .filter(({ name }) => !meta.hidden?.has(name) && !meta.excludeWfs?.has(name));
+    if (meta.order?.length) {
+      kept.sort((a, b) => (orderIndex.get(a.name) ?? meta.order.length) - (orderIndex.get(b.name) ?? meta.order.length));
+    }
+    if (kept.length === attributes.length && kept.every((entry, index) => entry.index === index)) return { attributes, rows };
+    const nextRows = (rows || []).map(row => ({
+      ...row,
+      values: kept.map(({ index }) => row.values?.[index] ?? ""),
+    }));
+    return { attributes: kept.map(({ name }) => name), rows: nextRows };
+  }
+
+  function vectorAttrWidgetCurrentItem() {
+    const layerId = (vectorAttrWidgetLayerSelect && vectorAttrWidgetLayerSelect.value) || (vectorLayer && vectorLayer.value) || "";
+    return layerState.get(layerId) || null;
+  }
+
+  // 属性テーブル上の表示名。内部キー・ソート・フィルタ・集計・エクスポートは
+  // 生のフィールド名のまま扱い、QML <aliases> は QGIS 属性テーブルと同じく
+  // ヘッダ/列選択肢の表示へだけ適用する
+  function vectorAttrDisplayAttr(attr, layerItem = vectorAttrWidgetCurrentItem()) {
+    const meta = layerItem?.fieldMeta || layerItem?.qmlStyle?.fields || layerItem?._qml?.fields || null;
+    return meta?.alias?.[attr] || attr;
+  }
+
   async function buildVectorAttrWidgetRows() {
     const requestSeq = ++vectorAttrWidgetRequestSeq;
     const isCurrent = () => requestSeq === vectorAttrWidgetRequestSeq;
@@ -14222,8 +14297,9 @@ function setupVectorSearch() {
               ? await queryFgbAttributeRows(layerItem, searchText)
               : await queryDuckDbAttributeRows(layerItem, searchText);
         if (!isCurrent()) return;
-        vectorAttrWidgetAttributes = result.attributes;
-        vectorAttrWidgetRows = result.rows;
+        const shaped = applyVectorAttrFieldMeta(result.attributes, result.rows, layerItem);
+        vectorAttrWidgetAttributes = shaped.attributes;
+        vectorAttrWidgetRows = shaped.rows;
       } catch (e) {
         if (!isCurrent()) return;
         vectorAttrWidgetLoadError = true;
@@ -14300,6 +14376,9 @@ function setupVectorSearch() {
         if (deg && Number.isFinite(deg.lat) && Number.isFinite(deg.lng)) { rec.lat = deg.lat; rec.lng = deg.lng; }
       }
     }
+    const shaped = applyVectorAttrFieldMeta(vectorAttrWidgetAttributes, vectorAttrWidgetRows, layerItem);
+    vectorAttrWidgetAttributes = shaped.attributes;
+    vectorAttrWidgetRows = shaped.rows;
   }
 
   function renderVectorAttrWidget(filter = "") {
@@ -14346,7 +14425,7 @@ function setupVectorSearch() {
           properties: Object.fromEntries(vectorAttrWidgetAttributes.map((a, i) => [a, row.values[i]])),
         }));
         const stats = groupField ? computeGroupStats(features, groupField, valueField) : [];
-        const cols = [groupField || "?", t("vattr.statsCount"), ...(valueField ? ["sum", "avg", "min", "max"] : [])];
+        const cols = [groupField ? vectorAttrDisplayAttr(groupField) : "?", t("vattr.statsCount"), ...(valueField ? ["sum", "avg", "min", "max"] : [])];
         if (vectorAttrWidgetHead) {
           vectorAttrWidgetHead.innerHTML = '<tr>' + cols.map(c => '<th>' + escapeHtml(c) + '</th>').join("") + '</tr>';
         }
@@ -14362,7 +14441,7 @@ function setupVectorSearch() {
         vectorAttrWidgetHead.innerHTML = '<tr>' + vectorAttrWidgetAttributes.map((attr, idx) => {
           const active = vectorAttrWidgetSort.column === idx;
           const marker = active ? (vectorAttrWidgetSort.order > 0 ? ' ▲' : ' ▼') : '';
-          return '<th data-idx="' + idx + '" title="' + escapeHtml(t("vattr.sort")) + '"' + (active ? ' class="sorted"' : '') + '>' + escapeHtml(attr) + '<span class="sort-marker">' + marker + '</span></th>';
+          return '<th data-idx="' + idx + '" title="' + escapeHtml(t("vattr.sort")) + '"' + (active ? ' class="sorted"' : '') + '>' + escapeHtml(vectorAttrDisplayAttr(attr)) + '<span class="sort-marker">' + marker + '</span></th>';
         }).join("") + '</tr>';
       }
       if (!displayRows.length) {
@@ -14687,8 +14766,9 @@ function setupVectorSearch() {
     setSqlDialogStatus(t("sqldlg.testing"));
     try {
       const built = attrRowsFromFeatureCollection(await runSqlDialogQuery(item, parsed));
-      vectorAttrWidgetAttributes = built.attributes;
-      vectorAttrWidgetRows = built.rows;
+      const shaped = applyVectorAttrFieldMeta(built.attributes, built.rows, item);
+      vectorAttrWidgetAttributes = shaped.attributes;
+      vectorAttrWidgetRows = shaped.rows;
       vectorAttrWidgetSort = { column: -1, order: 1 };
       vectorAttrSqlView = { layerId: item.id };
       if (vectorAttrWidgetLayerSelect) vectorAttrWidgetLayerSelect.value = item.id;
@@ -14747,7 +14827,7 @@ function setupVectorSearch() {
 
   const onVectorAttrColFilter = () => renderVectorAttrWidget(vectorAttrWidgetSearch ? vectorAttrWidgetSearch.value : "");
   vectorAttrColFilterField?.addEventListener("change", () => {
-    vectorAttrColFilterAttr = vectorAttrColFilterField.value === "" ? "" : (vectorAttrColFilterField.selectedOptions[0]?.textContent || "");
+    vectorAttrColFilterAttr = vectorAttrColFilterField.value === "" ? "" : (vectorAttrColFilterField.selectedOptions[0]?.dataset.raw || "");
     onVectorAttrColFilter();
   });
   vectorAttrColFilterOp?.addEventListener("change", onVectorAttrColFilter);
@@ -15476,6 +15556,10 @@ window.kasugaiApi = {
   // プラグインがバックエンドAPI(/api/*)へ接続するためのURL解決。
   // 静的配信でローカルアプリを検出した環境ではそちらへ向く
   backendUrl,
+  // WMS GetCapabilities を機械可読メタデータとして返す(AI/プラグイン向け)
+  async getWmsCapabilities(url, opts = {}) {
+    return fetchWmsCapabilities(resolveProjectUrl(String(url || "")), opts);
+  },
   getProjectId() { return currentProjectId; },
   getCamera() {
     const carto = Cesium.Cartographic.fromCartesian(viewer.camera.position);
@@ -15992,6 +16076,9 @@ window.kasugaiApi = {
     select.dispatchEvent(new Event("change"));
     return true;
   },
+  getInspectorText() {
+    return document.querySelector("#inspector-input")?.value || "";
+  },
   applyInspector(text) {
     const input = document.querySelector("#inspector-input");
     if (!input || typeof text !== "string") return false;
@@ -16445,6 +16532,10 @@ window.kasugaiApi = {
   },
   getAuth() { return window.kasugaiAuth || null; },
 };
+
+// 全エンジン共通の Lizmap 連携ボタン。.kasc インスペクターへ変換結果を
+// 載せるだけなので、2D プレイヤーと同じ shared UI を Cesium でも使う
+installLizmapSettingsTab(window.kasugaiApi, { engine: "cesium" });
 
 // ---- プラグインパネル（ユーザーパネル追加機構）----
 // プラグインは registerPanel({id,title,icon,after,onInit,onShow,onHide}) で

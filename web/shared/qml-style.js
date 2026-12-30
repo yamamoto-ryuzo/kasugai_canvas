@@ -781,6 +781,26 @@ let exprVarResolver = null;
 export function setExpressionVariableResolver(fn) {
   exprVarResolver = (typeof fn === "function") ? fn : null;
 }
+
+// QGIS プロジェクトカスタム変数(@<name>)の現在値。
+// .kasc の `var: 名前 | 値` 行を読んだエンジンがプロジェクトごとに注入する。
+// QGIS のスコープ順に合わせ、地物/レイヤー変数(exprVarScope)より下位、
+// アプリ注入・組み込み既定より上位で参照する
+let qgisProjectVars = {};
+export function setQgisProjectVariables(vars) {
+  const out = {};
+  for (const [name, value] of Object.entries(vars || {})) {
+    const n = String(name || "").trim();
+    if (!n) continue;
+    // .kasc はテキスト形式なので型注釈を持たず、値は文字列として保持する。
+    // 数値への変換は式の演算子/関数側に任せ、"007" のようなコード値や
+    // 先頭ゼロを @<name> の表示結果から失わないようにする
+    out[n] = value == null ? "" : String(value);
+  }
+  qgisProjectVars = out;
+}
+export function getQgisProjectVariables() { return { ...qgisProjectVars }; }
+
 // @element/@変数 のスコープ束縛(array_filter/array_foreach/with_variable 等の
 // 式引数関数が要素評価時に push する。QGIS の QgsExpressionContextScope 相当)
 const exprVarScope = [];
@@ -788,8 +808,10 @@ function resolveExprVar(name) {
   for (let i = exprVarScope.length - 1; i >= 0; i--) {
     if (exprVarScope[i] && name in exprVarScope[i]) return exprVarScope[i][name];
   }
+  const key = String(name ?? "");
+  if (Object.prototype.hasOwnProperty.call(qgisProjectVars, key)) return qgisProjectVars[key];
   try {
-    const v = exprVarResolver ? exprVarResolver(String(name ?? "")) : undefined;
+    const v = exprVarResolver ? exprVarResolver(key) : undefined;
     if (v !== undefined) return v;
   } catch (e) { return null; }
   // 組み込み変数: @map_scale/@scale/$scale は setMapScaleGetter/setEvalScale の供給値を使う
@@ -4721,8 +4743,9 @@ export function compileQmlStyle(xmlText, baseUrl, preloadedImages = new Map(), e
 
   // ---- 属性表示メタデータ(#56) ----
   // <aliases><alias field= name=>、<attributetableconfig><column name= hidden=>、
-  // <previewExpression>(表示式)、<mapTip> を属性パネル/ポップアップ向けに抽出する
-  const fields = { alias: {}, hidden: new Set(), order: [], displayExpr: "", mapTip: "" };
+  // <previewExpression>(表示式)、<mapTip>、<fieldConfiguration> の
+  // configurationFlags(HideFromWms/HideFromWfs)を属性パネル/ポップアップ向けに抽出する
+  const fields = { alias: {}, hidden: new Set(), order: [], displayExpr: "", mapTip: "", excludeWms: new Set(), excludeWfs: new Set() };
   for (const al of doc.querySelectorAll("aliases > alias")) {
     const f = al.getAttribute("field"), n = al.getAttribute("name");
     if (f && n) fields.alias[f] = n;
@@ -4734,13 +4757,31 @@ export function compileQmlStyle(xmlText, baseUrl, preloadedImages = new Map(), e
     fields.order.push(nm);
     if (col.getAttribute("hidden") === "1") fields.hidden.add(nm);
   }
+  // QGIS 3.16+ は旧 <excludeAttributesWMS/WFS> を field configurationFlags
+  // として QML へ保存する。WMS 側は地物識別(クリック属性)へ、WFS 側は
+  // 属性テーブル/データ一覧へ対応させるため分けて保持する
+  for (const fel of doc.querySelectorAll("fieldConfiguration > field")) {
+    const nm = fel.getAttribute("name");
+    if (!nm) continue;
+    const flags = String(fel.getAttribute("configurationFlags") || "").toLowerCase();
+    if (/(^|[|,;\s])hidefromwms([|,;\s]|$)/.test(flags)) fields.excludeWms.add(nm);
+    if (/(^|[|,;\s])hidefromwfs([|,;\s]|$)/.test(flags)) fields.excludeWfs.add(nm);
+  }
+  // QGIS 3.14 以前の QML 形式。現行 QGIS は保存時に configurationFlags へ移すが、
+  // 旧 QML を直接参照するプロジェクトでも同じ意味になるよう読み互換する
+  for (const el of doc.querySelectorAll("excludeAttributesWMS > attribute")) {
+    if (el.textContent?.trim()) fields.excludeWms.add(el.textContent.trim());
+  }
+  for (const el of doc.querySelectorAll("excludeAttributesWFS > attribute")) {
+    if (el.textContent?.trim()) fields.excludeWfs.add(el.textContent.trim());
+  }
   fields.displayExpr = doc.querySelector("previewExpression")?.textContent?.trim() || "";
   // <mapTip enabled="0"> は QGIS で地図チップ無効を示すため無効扱いにする
   const mapTipEl = doc.querySelector("mapTip");
   fields.mapTip = mapTipEl?.getAttribute("enabled") === "0"
     ? "" : (mapTipEl?.textContent?.trim() || "");
   const displayFn = fields.displayExpr ? compileExpr(fields.displayExpr) : null;
-  const hasFieldMeta = Object.keys(fields.alias).length > 0 || fields.hidden.size > 0 || fields.order.length > 0 || !!fields.displayExpr || !!fields.mapTip;
+  const hasFieldMeta = Object.keys(fields.alias).length > 0 || fields.hidden.size > 0 || fields.order.length > 0 || fields.excludeWms.size > 0 || fields.excludeWfs.size > 0 || !!fields.displayExpr || !!fields.mapTip;
   // ValueMap の逆引き表を属性パネル等へも公開(represent_value と同じ lookup)
   if (Object.keys(valueMaps).length) fields.valueMap = valueMaps;
 

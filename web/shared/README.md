@@ -37,7 +37,8 @@ KASUGAI Canvas のマルチエンジン化に伴う、エンジン非依存モ�
 
 | ファイル | 役割 |
 |---|---|
-| `kasc.js` | .kasc 行パーサー＋プロジェクトローダー（cam↔zoom・URL ビュー・テーマ・ブックマーク・`?kasc=` 直読み。`portal:`/`view:`/`link:`/`html:` 行のパースもここ） |
+| `kasc.js` | .kasc 行パーサー＋プロジェクトローダー（cam↔zoom・URL ビュー・テーマ・ブックマーク・`?kasc=` 直読み。`portal:`/`view:`/`link:`/`html:` 行のパースもここ）。WMS/WMTS 行のタイルテンプレート正規化と WMS GetLegendGraphic URL もここ |
+| `wms-featureinfo.js` / `wms-capabilities.js` | WMS GetFeatureInfo の小窓 URL 組立・応答正規化・可視レイヤ一括問い合わせ／GetCapabilities の取得とレイヤ・スタイル・CRS・次元メタデータ解析。`kasugaiApi.getWmsCapabilities` から利用 |
 | `portal.js` | ポータルUI共有モジュール — 全画面オーバーレイ・view/link カード・html セクション・既定ガイド・`data-view/link/cam/base/clear/close` 委譲クリック。`createKascPortal(cfg)` で全エンジンが利用 |
 | `where-eval.js` | SQL WHERE サブセット評価器（`compileWhereExpression`/`filterGeoJsonByWhere`）。非クエリ系ベクター行の `where=` をクライアント側で評価 |
 | `ogr-sql.js` | OGR SQL の SELECT 文パーサ＋ブラウザ内実行（`parseOgrSelect`/`executeOgrSelect`）。`ogrsql:` 行・AI ツール `queryOgrSql` の JS 実行経路。SELECT 式/AS・DISTINCT・集計・JOIN・WHERE・ORDER BY・LIMIT/OFFSET・疑似フィールド対応 |
@@ -65,6 +66,9 @@ KASUGAI Canvas のマルチエンジン化に伴う、エンジン非依存モ�
 | `deck-drape.js` / `deck-ground.js` | 2D エンジン上の deck.gl 3D Tiles 表示（ドレープ・自動接地・建物基部正規化） |
 | `localfs.js` | `?kasc=local` のローカルフォルダ直読み（File System Access API） |
 | `remote-auth.js` | 認証付きリモートデータ取得(Basic/Bearer)。`?kasc=` の userinfo 抽出・401/403 時の資格情報ダイアログ・オリジン単位の認証レジストリ(sessionStorage)・`window.fetch` シムで同一オリジン全要求を `/api/fetch`+Authorization 経由へ切替。`fetchRemoteAuth()` がフォールバック全体を司る |
+| `lizmap.js` | Lizmap Web Client プロジェクト取り込みのエンジン非依存変換。地図/サービス/getProjectConfig URL の正規化・WMS/WFS Capabilities 解析・getProjectConfig(.qgs.cfg 相当 JSON)→`.kasc` 変換を行い、レイヤ順/グループ/初期表示/縮尺範囲/popup=off/list=off/初期範囲 cam:/startupBaselayer/externalAccess を写像する。ローカル `.qgs.cfg` の直接入力に加え、対になる `.qgs` のレイヤツリーから Capabilities なしでもグループ・順序・プロジェクトタイトルを補完し、`WFSLayers` 公開設定から WFS ベクター取込対象も推定できる。WMS モードに加え、公開 FeatureType を `wfs:` 行へ写像する WFS ベクターモードを持つ。正本の `view/map` 画面を指す `link: Lizmap` 行も出力する |
+| `lizmap-ui.js` | Lizmap 取り込み共通 UI と `kasugaiApi` 直接操作面。全エンジンの設定/管理画面へ標準機能として LIZMAP タブを追加し、`.qgs.cfg`/`.qgs` ファイル選択を含む共通の変換・適用経路を使う。CDN/静的のみとローカル・ホスト型バックエンドを検出表示し、`/api/capabilities` の機能とOGC CORS境界を案内する。AI/プラグイン/外部エージェント向けの `lizmapStatus` にも配信モードを返す |
+| `lizmap-link.js` / `lizmap-icon.png` | `.kasc` の `link: Lizmap` 行を検出し、全エンジンのベースマップコントロールへ正本 Lizmap 画面を開く共通ボタンを表示する。アイコンは 3liz/lizmap-web-client 同梱の logo.png(MPL-2.0)を利用 |
 | `kasc_loader.js` | geo_webview 生成ビューア HTML へのインライン埋め込み用ローダー |
 
 ※エンジン固有の描画コードは各エンジンフォルダに置き、本ディレクトリから参照する。

@@ -216,7 +216,11 @@ impl Acp {
             let inner = inner.clone();
             let id = id.clone();
             async move {
-                Self::send(&inner, json!({ "jsonrpc": "2.0", "id": id, "result": result })).await;
+                Self::send(
+                    &inner,
+                    json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+                )
+                .await;
             }
         };
         let reply_error = |inner: &Arc<AcpInner>, code: i64, message: String| {
@@ -255,27 +259,37 @@ impl Acp {
             };
             if is_map_tool {
                 // 地図操作のみ許可。allow_always があれば以降の往復を減らせる
-                let id = pick(&["allow_always", "allow_once"])
-                    .or_else(|| {
-                        options
-                            .first()
-                            .and_then(|o| o.get("optionId").and_then(|v| v.as_str()).map(String::from))
-                    });
+                let id = pick(&["allow_always", "allow_once"]).or_else(|| {
+                    options
+                        .first()
+                        .and_then(|o| o.get("optionId").and_then(|v| v.as_str()).map(String::from))
+                });
                 if let Some(id) = id {
-                    return reply(inner, json!({ "outcome": { "outcome": "selected", "optionId": id } }))
-                        .await;
+                    return reply(
+                        inner,
+                        json!({ "outcome": { "outcome": "selected", "optionId": id } }),
+                    )
+                    .await;
                 }
                 return reply(inner, json!({ "outcome": { "outcome": "cancelled" } })).await;
             }
             // kasugai 以外（ファイル・シェル等の内蔵ツール）は拒否する
             if let Some(id) = pick(&["reject_once", "reject_always"]) {
-                return reply(inner, json!({ "outcome": { "outcome": "selected", "optionId": id } }))
-                    .await;
+                return reply(
+                    inner,
+                    json!({ "outcome": { "outcome": "selected", "optionId": id } }),
+                )
+                .await;
             }
             return reply(inner, json!({ "outcome": { "outcome": "cancelled" } })).await;
         }
         // fs/terminal 等のクライアント側要求は未対応として拒否
-        reply_error(inner, -32601, format!("unsupported client method: {method}")).await;
+        reply_error(
+            inner,
+            -32601,
+            format!("unsupported client method: {method}"),
+        )
+        .await;
     }
 
     async fn handle_notify(inner: &Arc<AcpInner>, msg: &Value) {
@@ -320,7 +334,12 @@ impl Acp {
         }
     }
 
-    async fn rpc(inner: &Arc<AcpInner>, method: &str, params: Value, timeout_ms: u64) -> Result<Value, String> {
+    async fn rpc(
+        inner: &Arc<AcpInner>,
+        method: &str,
+        params: Value,
+        timeout_ms: u64,
+    ) -> Result<Value, String> {
         if inner.dead.load(Ordering::SeqCst) {
             return Err(format!("{} acp is not running", inner.label));
         }
@@ -442,7 +461,9 @@ fn tool_names(inner: &Arc<AcpInner>) -> std::sync::MutexGuard<'_, HashSet<String
 
 // 権限要求が kasugai MCP ツールかを判定する
 fn permission_tool_name(inner: &Arc<AcpInner>, tool_call: Option<&Value>) -> String {
-    let Some(tc) = tool_call else { return String::new() };
+    let Some(tc) = tool_call else {
+        return String::new();
+    };
     let cand = [
         tc.get("title").and_then(|v| v.as_str()),
         tc.get("kind").and_then(|v| v.as_str()),
@@ -517,7 +538,13 @@ fn devin_bin_candidates() -> Vec<String> {
         }
     } else if let Ok(home) = std::env::var("HOME") {
         let home = PathBuf::from(home);
-        list.push(home.join(".local").join("bin").join("devin").to_string_lossy().to_string());
+        list.push(
+            home.join(".local")
+                .join("bin")
+                .join("devin")
+                .to_string_lossy()
+                .to_string(),
+        );
         list.push("/usr/local/bin/devin".to_string());
         list.push("/opt/homebrew/bin/devin".to_string());
     }
@@ -614,7 +641,11 @@ impl DevinBridge {
         if changed {
             eprintln!(
                 "[bridge] Devin APIキーを{}しました。次の要求で devin acp を再認証します",
-                if key.is_empty() { "クリア" } else { "更新" }
+                if key.is_empty() {
+                    "クリア"
+                } else {
+                    "更新"
+                }
             );
             // 新しいキーで再評価させるため要認証フラグを戻す
             if let Ok(mut ar) = self.auth_required.lock() {
@@ -630,10 +661,7 @@ impl DevinBridge {
     }
 
     pub fn running(&self) -> bool {
-        self.acp
-            .try_lock()
-            .map(|a| a.is_some())
-            .unwrap_or(true)
+        self.acp.try_lock().map(|a| a.is_some()).unwrap_or(true)
     }
 
     // interactive=false では認証が必要でもブラウザ PKCE を開かない
@@ -654,11 +682,7 @@ impl DevinBridge {
                     if !interactive {
                         return Err(ERR_AUTH_REQUIRED.to_string());
                     }
-                    let api_key = self
-                        .api_key
-                        .lock()
-                        .map(|k| k.clone())
-                        .unwrap_or_default();
+                    let api_key = self.api_key.lock().map(|k| k.clone()).unwrap_or_default();
                     let a = a.clone();
                     match a.ensure_ready(&api_key, true).await {
                         Ok(()) => return Ok(a),
@@ -676,11 +700,7 @@ impl DevinBridge {
                 }
             }
         }
-        let api_key = self
-            .api_key
-            .lock()
-            .map(|k| k.clone())
-            .unwrap_or_default();
+        let api_key = self.api_key.lock().map(|k| k.clone()).unwrap_or_default();
         // バイナリ未検出（spawn ENOENT 等）は探索ノイズなので、実際に起動できた
         // 候補の失敗（認証エラー等）があればそちらを優先して報告する
         let mut last_err = String::new();
@@ -747,7 +767,10 @@ impl DevinBridge {
         } else {
             ""
         };
-        Err(format!("{} acp への接続に失敗しました: {err}{hint}", self.tag))
+        Err(format!(
+            "{} acp への接続に失敗しました: {err}{hint}",
+            self.tag
+        ))
     }
 
     async fn get_session(
@@ -759,12 +782,19 @@ impl DevinBridge {
     ) -> Result<String, String> {
         let sig = serde_json::to_string(&decls.iter().map(|d| &d.name).collect::<Vec<_>>())
             .unwrap_or_default();
-        let want_model = if model.is_empty() { model_default() } else { model.to_string() };
+        let want_model = if model.is_empty() {
+            model_default()
+        } else {
+            model.to_string()
+        };
         // (session_id, seeded) を返すのではなく内部で再利用判定し、再利用なら None
         let existing = self
             .sessions
             .lock()
-            .map(|s| s.get(project).map(|e| (e.session_id.clone(), e.tools_sig.clone(), e.model.clone())))
+            .map(|s| {
+                s.get(project)
+                    .map(|e| (e.session_id.clone(), e.tools_sig.clone(), e.model.clone()))
+            })
             .unwrap_or(None);
         if let Some((sid, tsig, m)) = &existing {
             if *tsig == sig && (want_model.is_empty() || *m == want_model) {
@@ -862,9 +892,9 @@ impl DevinBridge {
             .into_iter()
             .chain(from_models)
             .filter(|m| {
-                m.get("id").and_then(|v| v.as_str()).is_some_and(|id| {
-                    !id.is_empty() && seen.insert(id.to_string())
-                })
+                m.get("id")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|id| !id.is_empty() && seen.insert(id.to_string()))
             })
             .collect();
         if !merged.is_empty() {
@@ -1001,7 +1031,15 @@ impl DevinBridge {
             .acp
             .try_lock()
             .ok()
-            .and_then(|g| g.as_ref().map(|a| a.inner.model_options.try_lock().map(|m| !m.is_empty()).unwrap_or(false)))
+            .and_then(|g| {
+                g.as_ref().map(|a| {
+                    a.inner
+                        .model_options
+                        .try_lock()
+                        .map(|m| !m.is_empty())
+                        .unwrap_or(false)
+                })
+            })
             .unwrap_or(false);
         if !has_models {
             let mut warmup = self.models_warmup.lock().await;
@@ -1048,8 +1086,16 @@ impl DevinBridge {
         let (options, context_by_model, last_usage) = match self.acp.try_lock() {
             Ok(g) => match g.as_ref() {
                 Some(a) => (
-                    a.inner.model_options.try_lock().map(|m| m.clone()).unwrap_or_default(),
-                    a.inner.context_by_model.try_lock().map(|m| m.clone()).unwrap_or_default(),
+                    a.inner
+                        .model_options
+                        .try_lock()
+                        .map(|m| m.clone())
+                        .unwrap_or_default(),
+                    a.inner
+                        .context_by_model
+                        .try_lock()
+                        .map(|m| m.clone())
+                        .unwrap_or_default(),
                     a.inner.last_usage.try_lock().ok().and_then(|l| l.clone()),
                 ),
                 None => (Vec::new(), HashMap::new(), None),

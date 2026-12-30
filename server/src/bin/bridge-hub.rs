@@ -98,7 +98,10 @@ async fn shutdown_running_hub(port: u16) -> ExitCode {
             ExitCode::SUCCESS
         }
         Ok(resp) => {
-            eprintln!("bridge-hub: 停止要求が拒否されました: HTTP {}", resp.status());
+            eprintln!(
+                "bridge-hub: 停止要求が拒否されました: HTTP {}",
+                resp.status()
+            );
             ExitCode::FAILURE
         }
         Err(e) if e.is_connect() => {

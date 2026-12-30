@@ -1,0 +1,5 @@
+# engine-wms 監査検証プロジェクト(実 WMS エンドポイント: ows.terrestris.de)
+base: 地理院タイル 標準 | https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png | 出典：国土地理院
+cam:QGIS|35.68|139.75|h=80000|p=-90
+wms: OSM-WMS(terrestris) | https://ows.terrestris.de/osm/service | layers=OSM-WMS | transparent=true
+wms: TOPO-WMS(terrestris) | https://ows.terrestris.de/osm/service | layers=TOPO-WMS | off | transparent=true

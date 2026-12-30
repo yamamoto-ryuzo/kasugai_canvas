@@ -1,0 +1,1 @@
+{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"raw":"x","hide":"h","wfsout":"wf","wmsout":"wm","legacywms":"lwms","legacywfs":"lwfs"},"geometry":{"type":"Polygon","coordinates":[[[133,31],[143,31],[143,40],[133,40],[133,31]]]}}]}

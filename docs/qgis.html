@@ -10,7 +10,7 @@
 <body>
   <div class="container">
     <header>
-      <h1>KASUGAI Canvas <span class="version-badge">v7.4.6</span></h1>
+      <h1>KASUGAI Canvas <span class="version-badge">v7.4.7</span></h1>
       <p>QGIS・GDAL連携 — geo_webview によるエクスポート連携：実装済みの再現範囲と未対応課題</p>
     </header>
     <main>
@@ -158,6 +158,18 @@
       タイトル一致で記述）。テーマ記録の名前付きスタイルは
       <code>canvas_data/&lt;slug&gt;__&lt;theme&gt;.qml</code> として出力し
       <code>;style=</code> で付与（テーマ別スタイル切替を再現・v4.6.0〜）</td>
+      </tr>
+      <tr>
+      <td>プロジェクトタイトル</td>
+      <td><code>title:</code> 行として出力（<code>QgsProject.title()</code> 優先・
+      未設定時はファイル名）。Canvas のパネル左上とブラウザタブへ反映し、
+      KASC Import ではプロジェクトタイトル未設定時のみ QgsProject へ書き戻す</td>
+      </tr>
+      <tr>
+      <td>プロジェクトカスタム変数</td>
+      <td><code>var: 名前 | 値</code> 行として出力。QML 式内の
+      <code>@名前</code>・<code>var('名前')</code> を各エンジンの式評価で解決し、
+      KASC Import では QgsProject のカスタム変数へ書き戻す（既存変数は保持し同名のみ上書き）</td>
       </tr>
       <tr>
       <td>アトラス有効な印刷レイアウト</td>
@@ -342,6 +354,15 @@
       <td>レイヤ一覧に条件別スウォッチ表示＋凡例単位の表示/非表示
       （<code>legendHidden</code> → 再描画反映。AI ツール
       <code>setLayerLegendVisible</code>/<code>listLayers</code> からも操作可）</td>
+      </tr>
+      <tr>
+      <td>属性フィールド表示設定</td>
+      <td><code>&lt;aliases&gt;</code> の別名、<code>&lt;attributetableconfig&gt;</code>
+      の列順・hidden、<code>&lt;previewExpression&gt;</code>、マップヒントに加え、
+      フィールド <code>configurationFlags</code> の <code>HideFromWms</code>/<code>HideFromWfs</code>
+      （旧形式 <code>&lt;excludeAttributesWMS/WFS&gt;</code> も読み互換）を属性表示へ反映する。
+      クリック地物の識別は WMS 相当として HideFromWms を、属性テーブル等のデータ公開面は
+      WFS 相当として HideFromWfs を隠す。GSI Maps エンジンが iframe 内に出す Leaflet popup も同じ絞り込み後の内容へ置き換える</td>
       </tr>
       <tr>
       <td>未対応レンダラ/シンボル要素（2.5Dは固定高さ近似対応・未再現は⚠バッジ表示）</td>

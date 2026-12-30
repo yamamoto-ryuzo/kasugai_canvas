@@ -10,7 +10,7 @@
 <body>
   <div class="container">
     <header>
-      <h1>KASUGAI Canvas <span class="version-badge">v7.4.6</span></h1>
+      <h1>KASUGAI Canvas <span class="version-badge">v7.4.7</span></h1>
       <p>QGIS 双方向オーサリング — QGIS ⇄ Canvas の往復</p>
     </header>
     <main>
@@ -45,6 +45,16 @@
         </tbody>
       </table>
       <p>bridge API（<code>kascImport</code>・<code>liveControls</code>・<code>liveSetControls</code>・<code>liveAddToCanvas</code> 等）により、これらの往復操作は AI エージェントからも駆動できます。</p>
+
+      <h3>🗺 V8.0.0 準備: Lizmap プラグイン出力の取り込み</h3>
+      <p>Lizmap は QGIS Server を公開側に置く実運用ルートであり、Canvas では <strong>編集機能を移植せず、Lizmap プロジェクトの表示・配布写像として読み込む</strong>方針で整備します。OpenLayers 系 WebGIS としての互換性を意識しつつ、実装は OpenLayers 専用ではなくエンジン非依存の <code>.kasc</code> 変換に置くため、生成されたプロジェクトは Cesium・MapLibre・OpenLayers・Leaflet・GSI Maps・Navara の全エンジンで再生できます。</p>
+      <ul>
+        <li><strong>正本は Lizmap/QGIS 側</strong> — レイヤ構成・QML 描画・認証・ユーザー管理は Lizmap/QGIS Server に委ね、Canvas は再生系に留めます。Lizmap の <code>editionLayers</code> による編集 UI は移植対象外です</li>
+        <li><strong>プラグイン出力を直接入力</strong> — LIZMAP タブで <code>.qgs.cfg</code>（getProjectConfig 相当 JSON）を選択でき、Lizmap Plugin 4.x の metadata から URL/repository、ファイル名から project を推定します。対になる <code>.qgs</code> も選ぶと GetCapabilities を使わずレイヤツリーのグループ・順序・プロジェクトタイトルを補完し、<code>WFSLayers</code> から WFS ベクター取込対象も推定します</li>
+        <li><strong>2系統の写像</strong> — WMS 描画優位は QML を QGIS Server 側で再現し、WFS ベクター優位は公開 FeatureType を Canvas の属性・検索・3D ドレープ経路へ載せ、locateByLayer/attributeLayers/tooltipLayers は Canvas 汎用の検索・属性表示・ポップアップで代替します</li>
+        <li><strong>再現範囲</strong> — レイヤ順・グループ・初期表示・縮尺範囲・不透明度・popup/list フラグ・baselayers・startupBaselayer・外部 XYZ/WMS/WMTS ベースマップ・初期範囲を <code>.kasc</code> へ写像し、正本画面へ戻る <code>link: Lizmap</code> と Lizmap ボタンを付けます</li>
+      </ul>
+      <p>属性テーブル・検索・データviz・印刷レイアウトなど Lizmap 固有 UI は現時点では再現せず、変換時に警告として列挙します。詳細な操作手順は <a href="../use/7-2-プラグイン.html">プラグイン・外部連携</a> を参照してください。</p>
 
       <h3>🔎 構想（本格化対象）</h3>
       <ul>

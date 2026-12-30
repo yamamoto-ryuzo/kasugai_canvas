@@ -195,13 +195,24 @@ export function matchAttrCellFilter(cellText, op, input) {
 
 // ---- 属性タブ(クリックした地物の属性表示。Cesium 版 attr-panel 相当) ----
 
+// レイヤ/行オブジェクトに紐付く QML 属性メタを共通規則で取り出す。
+// Cesium は fieldMeta/qmlStyle.fields、2D エンジンは _qml.fields に保持する
+export function qmlFieldMetaFor(item) {
+  return item?.fieldMeta || item?.qmlStyle?.fields || item?._qml?.fields || null;
+}
+
 // 地物 properties → 属性テーブル行 [key, value] の配列。__kasc_* 内部値は除外。
 // fieldMeta(.qml の <aliases>/<attributetableconfig>)があれば、非表示フィールド
-// の除外・QML 定義順・別名表示を適用する(#56)
-export function attrEntriesFromProps(props, fieldMeta = null) {
+// の除外・QML 定義順・別名表示を適用する(#56)。
+// service="wms"(既定)は地物識別/クリック属性として HideFromWms を、
+// "wfs" は属性テーブル等のデータ公開面として HideFromWfs を追加で隠す
+export function attrEntriesFromProps(props, fieldMeta = null, service = "wms") {
   let entries = Object.entries(props || {}).filter(([key]) => !INTERNAL_PROP_RE.test(key));
   if (!fieldMeta) return entries;
-  if (fieldMeta.hidden?.size) entries = entries.filter(([k]) => !fieldMeta.hidden.has(k));
+  const serviceHidden = service === "wfs" ? fieldMeta.excludeWfs : fieldMeta.excludeWms;
+  if (fieldMeta.hidden?.size || serviceHidden?.size) {
+    entries = entries.filter(([k]) => !fieldMeta.hidden?.has(k) && !serviceHidden?.has(k));
+  }
   if (fieldMeta.order?.length) {
     const idx = new Map(fieldMeta.order.map((n, i) => [n, i]));
     entries = entries.slice().sort((a, b) =>
@@ -469,7 +480,9 @@ export function createAttrWidget({ listLayers, getFeatures, focusFeature, onCell
     const attrSet = new Set();
     for (const f of features) {
       for (const key of Object.keys(f?.properties || {})) {
-        if (!INTERNAL_PROP_RE.test(key) && !meta?.hidden?.has(key)) attrSet.add(key);
+        // 属性テーブルはデータ公開面のため WFS 除外指定も隠す
+        // (クリック識別の WMS 除外とは区別する)
+        if (!INTERNAL_PROP_RE.test(key) && !meta?.hidden?.has(key) && !meta?.excludeWfs?.has(key)) attrSet.add(key);
       }
     }
     const rawAttrs = [...attrSet].sort((a, b) => {
@@ -497,7 +510,7 @@ export function createAttrWidget({ listLayers, getFeatures, focusFeature, onCell
   // 読み込み済み QML(.fields)の順に探す
   function layerFieldMeta(layer) {
     const entry = layer?.entry;
-    return entry?.fieldMeta || entry?.item?.fieldMeta || entry?.item?._qml?.fields || null;
+    return qmlFieldMetaFor(entry) || qmlFieldMetaFor(entry?.item);
   }
 
   async function buildRows() {

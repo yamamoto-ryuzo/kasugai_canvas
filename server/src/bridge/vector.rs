@@ -134,7 +134,9 @@ async fn lock_write(
 ) -> Result<tokio::sync::MutexGuard<'static, ()>, String> {
     tokio::time::timeout_at(deadline, duckdb_lock().lock())
         .await
-        .map_err(|_| "duckdb が混み合っています（前の処理がデッドライン内に終わらない）".to_string())
+        .map_err(|_| {
+            "duckdb が混み合っています（前の処理がデッドライン内に終わらない）".to_string()
+        })
 }
 
 // ロック取得済みの書込み実行。-readonly 子プロセスの共有ロックと競合した
@@ -149,8 +151,7 @@ async fn duckdb_write(
     loop {
         match duckdb_once(cli, sql, true, false, deadline).await {
             Err(e) if is_lock_error(&e) => {
-                let remain =
-                    deadline.saturating_duration_since(tokio::time::Instant::now());
+                let remain = deadline.saturating_duration_since(tokio::time::Instant::now());
                 if remain < Duration::from_millis(500) {
                     return Err(e);
                 }
@@ -228,8 +229,14 @@ async fn duckdb_once(
         Err(_) => return Err("duckdb がタイムアウト".to_string()),
     };
     if !out.status.success() {
-        let stderr: String = String::from_utf8_lossy(&out.stderr).chars().take(2000).collect();
-        let stdout: String = String::from_utf8_lossy(&out.stdout).chars().take(1000).collect();
+        let stderr: String = String::from_utf8_lossy(&out.stderr)
+            .chars()
+            .take(2000)
+            .collect();
+        let stdout: String = String::from_utf8_lossy(&out.stdout)
+            .chars()
+            .take(1000)
+            .collect();
         return Err(format!(
             "duckdb 失敗 (code {:?}): {stderr}{stdout}",
             out.status.code()
@@ -248,13 +255,17 @@ fn parse_rows(out: &str) -> Result<Vec<Value>, String> {
     if let Ok(v) = serde_json::from_str::<Value>(t) {
         return Ok(v.as_array().cloned().unwrap_or_default());
     }
-    let start = t.rfind("\n[").map(|i| i + 1).or_else(|| t.find('[')).unwrap_or(0);
+    let start = t
+        .rfind("\n[")
+        .map(|i| i + 1)
+        .or_else(|| t.find('['))
+        .unwrap_or(0);
     let end = t.rfind(']').map(|i| i + 1).unwrap_or(t.len());
     if end <= start {
         return Err(format!("出力の解析に失敗: {}", &t[..t.len().min(500)]));
     }
-    let v: Value = serde_json::from_str(&t[start..end])
-        .map_err(|e| format!("出力の解析に失敗: {e}"))?;
+    let v: Value =
+        serde_json::from_str(&t[start..end]).map_err(|e| format!("出力の解析に失敗: {e}"))?;
     Ok(v.as_array().cloned().unwrap_or_default())
 }
 
@@ -312,7 +323,9 @@ async fn source_freshness(src: &str) -> Option<Value> {
         let r = client.head(src).send().await.ok()?;
         let h = r.headers();
         let gs = |k: &str| {
-            h.get(k).and_then(|v| v.to_str().ok()).map(|s| s.to_string())
+            h.get(k)
+                .and_then(|v| v.to_str().ok())
+                .map(|s| s.to_string())
         };
         Some(json!({
             "type": "remote",
@@ -362,8 +375,7 @@ fn freshness_changed(stored: &Value, probe: Value) -> Option<bool> {
             let b = probe.get("mtime").and_then(|v| v.as_u64());
             let sa = stored.get("size").and_then(|v| v.as_u64());
             let sb = probe.get("size").and_then(|v| v.as_u64());
-            if (a.is_some() && b.is_some() && a != b)
-                || (sa.is_some() && sb.is_some() && sa != sb)
+            if (a.is_some() && b.is_some() && a != b) || (sa.is_some() && sb.is_some() && sa != sb)
             {
                 return Some(true);
             }
@@ -523,7 +535,12 @@ fn kind_of(src: &str, declared: Option<&str>) -> Result<String, String> {
     }
 }
 
-fn reader_sql(kind: &str, src: &str, layer: Option<&str>, sql: Option<&str>) -> Result<String, String> {
+fn reader_sql(
+    kind: &str,
+    src: &str,
+    layer: Option<&str>,
+    sql: Option<&str>,
+) -> Result<String, String> {
     match kind {
         "sql" => {
             let s = sql.ok_or("kind:sql には sql= が必要です")?;
@@ -536,9 +553,7 @@ fn reader_sql(kind: &str, src: &str, layer: Option<&str>, sql: Option<&str>) -> 
                 .unwrap_or_default();
             Ok(format!("ST_Read('{}'{l})", lit(src)))
         }
-        "fgb" | "flatgeobuf" | "geojson" | "json" | "shp" => {
-            Ok(format!("ST_Read('{}')", lit(src)))
-        }
+        "fgb" | "flatgeobuf" | "geojson" | "json" | "shp" => Ok(format!("ST_Read('{}')", lit(src))),
         "csv" | "tsv" => Ok(format!(
             "read_csv('{}', header=true, auto_detect=true)",
             lit(src)
@@ -672,14 +687,22 @@ pub async fn register_source(body: Bytes) -> Response {
         Ok(v) => v,
         Err(r) => return r,
     };
-    let name = body.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let name = body
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
     if !valid_name(name) {
         return err(
             StatusCode::BAD_REQUEST,
             "name は [A-Za-z0-9_] 1〜64文字で指定してください",
         );
     }
-    let src = body.get("src").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let src = body
+        .get("src")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
     let inline_sql = body.get("sql").and_then(|v| v.as_str());
     let kind = match body.get("kind").and_then(|v| v.as_str()) {
         Some(k) if k.eq_ignore_ascii_case("sql") => "sql".to_string(),
@@ -712,10 +735,7 @@ pub async fn register_source(body: Bytes) -> Response {
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
     // force: true で spec 一致でも再取込み（リモートファイルの更新反映用）
-    let force = body
-        .get("force")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
+    let force = body.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
     let spec = json!({
         "src": src,
         "kind": kind,
@@ -861,7 +881,7 @@ pub async fn register_source(body: Bytes) -> Response {
             return err(
                 StatusCode::BAD_REQUEST,
                 "geometry 列を特定できません。geom_col= か lon=/lat= を指定してください",
-            )
+            );
         }
     };
     let star = match &gcol {
@@ -971,7 +991,12 @@ pub async fn remove_source(Path(name): Path<String>) -> Response {
             .and_then(|v| v.as_str().map(|s| s.to_string()))
             .map(|s| s.eq_ignore_ascii_case("view"))
             .unwrap_or(false),
-        Err(e) => return err(StatusCode::BAD_GATEWAY, format!("drop 前の型確認に失敗: {e}")),
+        Err(e) => {
+            return err(
+                StatusCode::BAD_GATEWAY,
+                format!("drop 前の型確認に失敗: {e}"),
+            )
+        }
     };
     let table = ident(&tname);
     let drop = if is_view {
@@ -1006,7 +1031,8 @@ fn parse_bbox(s: &str) -> Option<String> {
 
 // SELECT ... から GeoJSON 行を取り FeatureCollection テキストを組み立てる
 async fn geojson_from_select(select: &str, timeout_secs: u64) -> Result<String, String> {
-    let sql = format!("{PRELUDE} SELECT ST_AsGeoJSON(t.geom) AS g, * EXCLUDE(geom) FROM ({select}) t;");
+    let sql =
+        format!("{PRELUDE} SELECT ST_AsGeoJSON(t.geom) AS g, * EXCLUDE(geom) FROM ({select}) t;");
     let out = run_duckdb_read(&sql, timeout_secs).await?;
     let rows = parse_rows(&out)?;
     let mut feats = Vec::with_capacity(rows.len());
@@ -1067,7 +1093,12 @@ pub async fn geojson(
     if let Some(b) = q.get("bbox") {
         match parse_bbox(b) {
             Some(f) => conds.push(format!("ST_Intersects(geom, {f})")),
-            None => return err(StatusCode::BAD_REQUEST, "bbox は west,south,east,north 形式です"),
+            None => {
+                return err(
+                    StatusCode::BAD_REQUEST,
+                    "bbox は west,south,east,north 形式です",
+                )
+            }
         }
     }
     let where_clause = if conds.is_empty() {
@@ -1119,7 +1150,11 @@ pub async fn query(body: Bytes) -> Response {
         Ok(v) => v,
         Err(r) => return r,
     };
-    let sql = body.get("sql").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let sql = body
+        .get("sql")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
     let sql = sql.trim_end_matches(';').trim();
     let head = sql.split_whitespace().next().unwrap_or("").to_lowercase();
     if head != "select" && head != "with" {

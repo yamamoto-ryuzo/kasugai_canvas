@@ -26,7 +26,7 @@
 <body>
   <div class="container">
     <header>
-      <h1>KASUGAI Canvas <span class="version-badge">v7.4.6</span></h1>
+      <h1>KASUGAI Canvas <span class="version-badge">v7.4.7</span></h1>
       <p>【WebGIS】ブラウザ WebGIS — 外部ホストの .kasc + canvas_data/ を CDN エンジンで再生（インストール不要）</p>
     </header>
     <main>
@@ -46,6 +46,26 @@
           データは<strong>任意の静的ホスト</strong>に置くだけで、<code>?kasc=&lt;URL&gt;</code> で再生できます（サーバーレス・インストール不要）。
           CDN はエンジン本体のみを配信し、プロジェクトのカタログは持ちません — 変動するプロジェクト一覧は各データホスト側が持つ設計です。
         </p>
+        <h3>配信形態とCanvasサーバー機能の境界</h3>
+        <table>
+          <tr><th>モード</th><th>できること</th><th>OGCサービスの条件</th></tr>
+          <tr>
+            <td><strong>CDNのみ（サーバーレス）</strong></td>
+            <td>インストール不要の .kasc 再生、ブラウザー内の表示・検索・操作。Canvas API中継やサーバー保存はありません。</td>
+            <td>ブラウザーからLizmap/QGIS Serverへ直接接続するため、WMS/WMTS/WFSの配信元がCORSを許可する必要があります。</td>
+          </tr>
+          <tr>
+            <td><strong>CDN + ローカルCanvasアプリ</strong></td>
+            <td>同じCDN画面から、起動中のローカルCanvas APIを利用できます。外部データ中継、ローカルファイル/API等は接続先の <code>/api/capabilities</code> に従います。</td>
+            <td>ブラウザーのローカルネットワークアクセス許可が必要です。<code>proxy=on</code> の WMS/WMTS 画像タイル・WFS・GetFeatureInfo・凡例画像は /api/fetch 経由で取得でき、proxy=off/未指定は直接接続です。</td>
+          </tr>
+          <tr>
+            <td><strong>Canvasサーバー機能付き（Cloud Run / Workers等）</strong></td>
+            <td>同一ホストのAPIが通知する機能を有効化します。認証・公開範囲・書込み可否は各APIのサーバー設定に従います。</td>
+            <td>中継APIがある場合はブラウザーからLizmapへ直接接続せず取得できます。<code>proxy=on</code> の WMS/WMTS 画像タイルも /api/fetch 中継に対応します。</td>
+          </tr>
+        </table>
+        <p>サーバー機能の有無は配信URLではなく、起動時の <code>/api/capabilities</code> で検出します。LIZMAPタブにも実行モードと利用可能機能を表示します。どのモードでもQGISが正本、Lizmap/QGIS ServerがOGC配信とサーバー側描画の正本であり、Canvasサーバーは表示・配布用の任意API層です。CORS非対応のWMS/WMTS画像をCDNだけで取得することはできません。サーバーレス配信ではCORS許可が必要で、サーバー機能付き配信では <code>proxy=on</code> 行を対応する中継API経由にできます(proxy未指定/off は直接接続のままです)。</p>
         <figure class="mermaid-fig"><figcaption>QGIS → データホスト → ブラウザの構成</figcaption>
 <pre class="mermaid" aria-label="QGIS → データホスト → ブラウザの構成">
 flowchart LR

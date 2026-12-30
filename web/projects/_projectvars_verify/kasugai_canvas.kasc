@@ -1,0 +1,5 @@
+# project variables / excludeAttributes verification
+cam:audit|35.36|138.72|h=300000|p=-90
+var: audit_project_var | 42
+base: ベースマップなし | none
+geojson: audit | canvas_data/audit.geojson | on | style=canvas_data/audit.qml

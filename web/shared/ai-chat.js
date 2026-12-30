@@ -81,6 +81,7 @@ const CHAT_TOOL_API = {
   vectorSearch: "vectorSearch", getShareUrl: "getShareUrl", buildShareUrl: "buildShareUrl",
   showReport: "showReport", listProjects: "listProjects", registerProject: "local:registerProject", switchProject: "switchProject",
   toggleDrawMode: "toggleDrawMode", applyInspector: "applyInspector", exportInspector: "exportInspector",
+  lizmapConvert: "lizmapConvert", lizmapApply: "lizmapApply", lizmapOpen: "lizmapOpen", lizmapStatus: "lizmapStatus",
   liveSync: "liveSync",
   checkUpdate: "checkUpdate", installUpdate: "installUpdate",
   bridgeSetup: "local:bridgeSetup",
@@ -2415,6 +2416,57 @@ const CHAT_TOOLS = [{
       parameters: { type: "OBJECT", properties: {} },
     },
     {
+      name: "lizmapConvert",
+      description: "Lizmap Web Client の地図URL・サービスURL・getProjectConfig URLを .kasc へ変換し、本文・警告・レイヤ数を返す。地図へは適用しない。WMSモードはQMLをサーバ側再現、WFSモードは公開FeatureTypeをベクターとして取り込む",
+      parameters: {
+        type: "OBJECT",
+        properties: {
+          url: { type: "STRING", description: "Lizmap の /view/map?repository=…&project=…、service URL、または getProjectConfig URL。configJson の metadata から推定できる場合は省略可" },
+          repository: { type: "STRING", description: "URLに無い場合の repository" },
+          project: { type: "STRING", description: "URLに無い場合の project" },
+          vectorMode: { type: "STRING", description: "wms(既定)=WMS描画優位 / wfs=WFSベクター優位" },
+          capabilities: { type: "BOOLEAN", description: "WMS GetCapabilities からタイトル・グループ・順序も取得するか(既定true)" },
+          configJson: { type: "STRING", description: "省略可。Lizmapプラグイン出力 .qgs.cfg の JSON 文字列。指定時は getProjectConfig を省略し、この設定を直接変換する" },
+          qgsXml: { type: "STRING", description: "省略可。対になる QGIS プロジェクト .qgs の XML 文字列。Capabilities 未取得時にグループ・順序・プロジェクトタイトルと WFSLayers 公開設定を補完する" },
+        },
+      },
+    },
+    {
+      name: "lizmapApply",
+      description: "Lizmap プロジェクトを .kasc へ変換して現在の Canvas プロジェクトへ適用する。mode=replace はインスペクタ全体を置き換え、mode=append は既存設定へレイヤ行だけ追加する。replace は現在設定が失われるためユーザーが明示した場合のみ使う",
+      parameters: {
+        type: "OBJECT",
+        properties: {
+          url: { type: "STRING", description: "Lizmap の /view/map?repository=…&project=…、service URL、または getProjectConfig URL。configJson の metadata から推定できる場合は省略可" },
+          repository: { type: "STRING", description: "URLに無い場合の repository" },
+          project: { type: "STRING", description: "URLに無い場合の project" },
+          vectorMode: { type: "STRING", description: "wms(既定)=WMS描画優位 / wfs=WFSベクター優位" },
+          capabilities: { type: "BOOLEAN", description: "WMS GetCapabilities からタイトル・グループ・順序も取得するか(既定true)" },
+          configJson: { type: "STRING", description: "省略可。Lizmapプラグイン出力 .qgs.cfg の JSON 文字列。指定時は getProjectConfig を省略し、この設定を直接変換する" },
+          qgsXml: { type: "STRING", description: "省略可。対になる QGIS プロジェクト .qgs の XML 文字列。Capabilities 未取得時にグループ・順序・プロジェクトタイトルと WFSLayers 公開設定を補完する" },
+          mode: { type: "STRING", description: "replace(既定)=現在のインスペクタを置換 / append=既存へレイヤ追加" },
+        },
+      },
+    },
+    {
+      name: "lizmapOpen",
+      description: "指定した Lizmap プロジェクトの正確な正本画面(/view/map?repository=…&project=…)を新しいタブで開く。ログイン・ユーザー管理は Lizmap 側で行う",
+      parameters: {
+        type: "OBJECT",
+        properties: {
+          url: { type: "STRING", description: "Lizmap の地図/サービス/getProjectConfig URL" },
+          repository: { type: "STRING", description: "URLに無い場合の repository" },
+          project: { type: "STRING", description: "URLに無い場合の project" },
+        },
+        required: ["url"],
+      },
+    },
+    {
+      name: "lizmapStatus",
+      description: "Lizmap 連携の診断状態を返す。LIZMAPタブ・kasugaiApi メソッド・インスペクタ内 link: Lizmap・ベースマップコントロールの Lizmap ボタン・バックエンドプロキシ機能を確認できる",
+      parameters: { type: "OBJECT", properties: {} },
+    },
+    {
       name: "checkUpdate",
       description: "アプリの最新バージョンを確認する",
       parameters: { type: "OBJECT", properties: {} },
@@ -3434,7 +3486,7 @@ function getChatSandbox() {
 // プラグイン書き込み系は確認ダイアログを迂回できるためブロックする。
 // executeChatTool もブロックする: これを経由すると個別に遮断したAPIや
 // MCP書き込みツールへ迂回できてしまうため）
-const CHAT_SANDBOX_BLOCKED_API = new Set(["getGoogleApiKey", "getGoogleMapsApiKey", "getGoogleMapsWsApiKey", "getGeminiModel", "executeChatTool", "mcp", "applyInspector", "shutdownApp", "installUpdate", "saveStoragePlugin", "removeStoragePlugin", "setStoragePluginEnabled", "setStoragePluginError", "publishStoragePlugin", "saveDataFile", "deleteDataFile", "controlUi", "setLayerFilter"]);
+const CHAT_SANDBOX_BLOCKED_API = new Set(["getGoogleApiKey", "getGoogleMapsApiKey", "getGoogleMapsWsApiKey", "getGeminiModel", "executeChatTool", "mcp", "applyInspector", "lizmapApply", "shutdownApp", "installUpdate", "saveStoragePlugin", "removeStoragePlugin", "setStoragePluginEnabled", "setStoragePluginError", "publishStoragePlugin", "saveDataFile", "deleteDataFile", "controlUi", "setLayerFilter"]);
 
 // サンドボックスからの api.XXX 呼び出しを kasugaiApi に橋渡しする
 window.addEventListener("message", async event => {
@@ -3737,6 +3789,13 @@ export async function executeChatTool(name, args = {}) {
     return { ok: window.kasugaiApi.applyInspector(args.text) };
   }
   if (name === "exportInspector") return { ok: window.kasugaiApi.exportInspector() };
+  if (["lizmapConvert", "lizmapApply", "lizmapOpen", "lizmapStatus"].includes(name)) {
+    try {
+      return await window.kasugaiApi[name](args);
+    } catch (error) {
+      return { ok: false, message: String(error && error.message || error) };
+    }
+  }
   if (name === "checkUpdate") {
     const r = await window.kasugaiApi.checkUpdate();
     return r && typeof r === "object" ? r : { ok: !!r };
