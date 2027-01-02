@@ -1,5 +1,5 @@
 // =============================================================================
-// KASUGAI Canvas 埋め込みプラグイン for Lizmap Web Client (v7 同居/CDN 自動選択)
+// KASUGAI Canvas 埋め込みプラグイン for Lizmap Web Client (v8 アイコン横で同居/CDN を選択)
 // =============================================================================
 // 配置方法 (Lizmap カスタム JS 機構):
 //   サーバーの media/js/<repository>/<project>/ に本ファイルを置くと、
@@ -37,15 +37,17 @@
   // 同居版の有無をプローブして使用ベースを決める(auto 時)。
   // 結果は sessionStorage にキャッシュし、ページ遷移ごとの再プローブを避ける。
   var resolvedBase = null;
+  var cohostAvailable = false; // v8: 同居版の有無(選択肢の表示制御に使う)
   function probeBase(cb) {
-    if (CANVAS_MODE === "cohosted") return cb(COHOSTED_BASE);
+    if (CANVAS_MODE === "cohosted") { cohostAvailable = true; return cb(COHOSTED_BASE); }
     if (CANVAS_MODE === "cdn") return cb(CDN_BASE);
     var cached = null;
     try { cached = sessionStorage.getItem("kasugai-canvas-base"); } catch (e) {}
-    if (cached) return cb(cached);
+    if (cached) { cohostAvailable = (cached === COHOSTED_BASE); return cb(cached); }
     var probeUrl = COHOSTED_BASE + "/" + ENGINE + "/index.html";
     fetch(probeUrl, { method: "HEAD", cache: "no-store" }).then(function (res) {
       var base = res.ok ? COHOSTED_BASE : CDN_BASE;
+      cohostAvailable = res.ok;
       try { sessionStorage.setItem("kasugai-canvas-base", base); } catch (e) {}
       cb(base);
     }).catch(function () {
@@ -67,9 +69,9 @@
     return u.origin + path + "?" + q.toString();
   }
 
-  function canvasUrl() {
+  function canvasUrl(baseOverride) {
     var service = currentServiceUrl();
-    var base = resolvedBase || COHOSTED_BASE;
+    var base = baseOverride || resolvedBase || COHOSTED_BASE;
     // v3: Canvas 7.5.0 の ?lizmap= ブートパラメータでプロジェクトを直接開く
     return base + "/" + ENGINE + "/?lizmap=" + encodeURIComponent(service);
   }
@@ -127,6 +129,61 @@
     document.body.appendChild(ov);
   }
 
+  // v8: アイコン横の選択パネル。同居版(高機能: カメラ同期等・同一オリジン)と
+  // CDN 版(どの Lizmap でも使える汎用経路)を並べて提示する。
+  // 同居版が未インストールの環境では同居の選択肢を無効表示にする
+  function toggleChooser(anchor) {
+    var existing = document.getElementById("kasugai-canvas-chooser");
+    if (existing) { existing.remove(); return; }
+    var panel = document.createElement("div");
+    panel.id = "kasugai-canvas-chooser";
+    panel.style.cssText =
+      "position:fixed;z-index:2000;background:#fff;border:1px solid #ccc;border-radius:6px;" +
+      "box-shadow:0 4px 16px rgba(0,0,0,.3);padding:6px;min-width:210px;font-size:13px;";
+    var r = anchor.getBoundingClientRect();
+    panel.style.left = (r.right + 10) + "px";
+    panel.style.top = Math.max(8, r.top - 6) + "px";
+
+    function entry(label, note, url, enabled) {
+      var e = document.createElement(enabled ? "a" : "div");
+      e.style.cssText =
+        "display:block;padding:8px 10px;border-radius:4px;text-decoration:none;margin-bottom:2px;" +
+        (enabled ? "color:#222;cursor:pointer;" : "color:#999;");
+      if (enabled) {
+        e.href = url;
+        e.target = "kasugai-canvas-3d";
+        e.onmouseenter = function () { e.style.background = "#eef4ee"; };
+        e.onmouseleave = function () { e.style.background = ""; };
+        e.onclick = function () { panel.remove(); };
+      }
+      e.innerHTML = "<b>" + label + "</b><br><span style=\"font-size:11px;color:#777;\">" + note + "</span>";
+      return e;
+    }
+
+    panel.appendChild(entry(
+      "高機能 Canvas(同居版)",
+      cohostAvailable ? "同一サーバ版。カメラ同期等の連携に対応" : "このサーバには未インストール",
+      canvasUrl(COHOSTED_BASE),
+      cohostAvailable
+    ));
+    panel.appendChild(entry(
+      "CDN 版 Canvas",
+      "配信版。どの Lizmap サーバでも利用可(要サーバCORS許可)",
+      canvasUrl(CDN_BASE),
+      true
+    ));
+
+    document.body.appendChild(panel);
+    setTimeout(function () {
+      document.addEventListener("click", function h(ev) {
+        if (!panel.contains(ev.target) && ev.target !== anchor) {
+          panel.remove();
+          document.removeEventListener("click", h);
+        }
+      });
+    }, 0);
+  }
+
   function installButton() {
     if (document.getElementById("kasugai-canvas-btn")) return;
     // v5: 左の縦バー(#mapmenu)へネイティブメニュー項目として追加する。
@@ -138,16 +195,16 @@
       li.className = "kasugai-canvas nav-minidock";
       var a = document.createElement("a");
       a.id = "kasugai-canvas-btn";
-      // v6: JS の window.open ではなく実リンク + 名前付き target にする。
-      // ユーザーの実クリックなのでポップアップブロックに引っかからず、
-      // 同名 target により2回目以降は同じウィンドウが使い回される
-      a.href = canvasUrl();
-      a.target = "kasugai-canvas-3d";
+      // v8: クリックでアイコンの横に選択パネルを開き、
+      // 「高機能 Canvas(同居版)」と「CDN 版」をユーザーが選べるようにする。
+      // パネル内は実リンク+名前付き target なのでポップアップブロック非依存
+      a.href = "#";
+      a.onclick = function (ev) { ev.preventDefault(); toggleChooser(a); return false; };
       a.setAttribute("rel", "tooltip");
       a.setAttribute("data-original-title", "Canvas 3D");
       a.setAttribute("data-placement", "right");
       a.setAttribute("data-container", "#content");
-      a.title = "KASUGAI Canvas で3D表示を開く(" + (resolvedBase === CDN_BASE ? "CDN" : "同居") + "版)";
+      a.title = "KASUGAI Canvas で3D表示を開く";
       // Lizmap のアイコンはスプライト CSS 依存のため、自作の立方体 SVG を
       // インラインで入れる(サイズ・色は既存アイコンに合わせる)
       a.innerHTML =
