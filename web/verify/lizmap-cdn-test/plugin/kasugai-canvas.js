@@ -47,7 +47,30 @@
     return CANVAS_BASE + "/" + ENGINE + "/?lizmap=" + encodeURIComponent(service);
   }
 
+  // v6: 既定は「別ウィンドウ」で開く。2D(Lizmap)と3D(Canvas)を並べて見る
+  // 比較運用のためで、オーバーレイだと Lizmap 側が隠れてしまう。
+  // 同居=同一オリジンなので、開いたウィンドウとは postMessage で直接
+  // 通信でき、今後のカメラ同期(Lizmap OL ⇔ Canvas)の土台になる。
+  // 同名ウィンドウを使い回し、2回目以降はフォーカスだけ移す。
+  // ポップアップブロック時は従来のオーバーレイへフォールバックする。
+  var canvasWindow = null;
+  function openCanvasWindow() {
+    var w = Math.round(Math.min(screen.availWidth * 0.5, 1100));
+    var h = Math.round(Math.min(screen.availHeight * 0.9, 900));
+    var left = Math.round(screen.availWidth - w - 20);
+    var top = 40;
+    var features = "width=" + w + ",height=" + h + ",left=" + left + ",top=" + top + ",resizable=yes,scrollbars=no";
+    if (canvasWindow && !canvasWindow.closed) {
+      canvasWindow.focus();
+      return true;
+    }
+    canvasWindow = window.open(canvasUrl(), "kasugai-canvas-3d", features);
+    if (canvasWindow) { canvasWindow.focus(); return true; }
+    return false;
+  }
+
   function openOverlay() {
+    if (openCanvasWindow()) return;
     if (document.getElementById("kasugai-canvas-overlay")) {
       document.getElementById("kasugai-canvas-overlay").style.display = "flex";
       return;
@@ -88,7 +111,11 @@
       li.className = "kasugai-canvas nav-minidock";
       var a = document.createElement("a");
       a.id = "kasugai-canvas-btn";
-      a.href = "#";
+      // v6: JS の window.open ではなく実リンク + 名前付き target にする。
+      // ユーザーの実クリックなのでポップアップブロックに引っかからず、
+      // 同名 target により2回目以降は同じウィンドウが使い回される
+      a.href = canvasUrl();
+      a.target = "kasugai-canvas-3d";
       a.setAttribute("rel", "tooltip");
       a.setAttribute("data-original-title", "Canvas 3D");
       a.setAttribute("data-placement", "right");
@@ -103,7 +130,7 @@
         '<path d="M12 22 L12 12 L21 7 M12 12 L3 7"/>' +
         '</svg></span>' +
         '<span class="menu-title">Canvas 3D</span>';
-      a.onclick = function (e) { e.preventDefault(); openOverlay(); return false; };
+      // onclick は付けない。実リンクの既定動作(名前付き target で別ウィンドウ)を使う
       li.appendChild(a);
       ul.appendChild(li);
       return;
