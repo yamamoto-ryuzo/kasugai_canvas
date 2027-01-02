@@ -25,7 +25,7 @@
   "use strict";
 
   // ---- 設定(デプロイ時に必要に応じて変更) ----
-  var CANVAS_BASE = "/canvas/stable"; // v2 同居版: 同一オリジン(CORS 不要・認証 Cookie 継承)
+  var CANVAS_BASE = "/canvas/v750"; // v4: バージョン固定パス参照。stable パスだとブラウザのヒューリスティックキャッシュに古版が滞留し更新が反映されないため、バージョンごとの新パスで URL 自体を変えてキャッシュを無効化する(同一オリジンで CORS 不要・認証 Cookie 継承は変わらない)
   var ENGINE = "cesium"; // 3D/重いコンテンツは cesium。2D なら maplibre/openlayers
 
   // 現在の Lizmap プロジェクトの service URL を推定する
