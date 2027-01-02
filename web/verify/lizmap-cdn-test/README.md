@@ -83,3 +83,17 @@ ssh -i ~/.ssh/lizmap-yamakun-net ubuntu@157.120.32.254 \
 ### 残課題
 - Canvas 側 `?lizmap=<serviceUrl>` ブートパラメータ未実装(現状は手動取り込み or .kasc 指定)
 - ボタン押下で「このプロジェクト」を自動で開く接着は ?lizmap= 実装後に有効化
+
+## 2026-01-02 追記: 静的ファイルのキャッシュ対策
+
+症状: デプロイ更新後もブラウザに反映されない。原因は Apache が `/canvas/` 配下の静的ファイルに Cache-Control を返さず、ブラウザのヒューリスティックキャッシュが古い JS を保持し続けたこと(Canvas は app.js に ?t= バスティングを付けるが共有モジュール import には効かない)。
+
+対策: `lizmap-le-ssl.conf` に以下を追加済み(bak-20270102-cache あり):
+
+```
+<Location "/canvas/">
+  Header always set Cache-Control "no-cache"
+</Location>
+```
+
+no-cache は「毎回サーバへ再検証」の意味で、ETag により未変更なら 304 で転送量は増えない。**今後デプロイしたら即時反映される**。既存ブラウザの古いキャッシュだけは遡及して消せないため、一度だけ Ctrl+Shift+R(強制リロード)が必要。
