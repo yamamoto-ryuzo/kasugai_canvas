@@ -328,6 +328,17 @@ export function installLizmapApi(api, { engine = "" } = {}) {
     }
     const applied = await Promise.resolve(api.applyInspector(text));
     if (applied === false) throw new Error("インスペクタ適用に失敗しました");
+    // 取り込みはプロジェクト切替なので、表示位置もプロジェクトの初期範囲
+    // (先頭 cam: プリセット)へ合わせる。カメラ適用は最善努力で、
+    // プリセット登録の非同期タイミングを考慮して一拍置いてから実行する
+    setTimeout(() => {
+      try {
+        const presets = api.listCameraPresets?.() || [];
+        if (presets.length && typeof api.flyToPreset === "function") {
+          api.flyToPreset(presets[0]);
+        }
+      } catch (_) { /* カメラ移動失敗は無視(表示内容は正しい) */ }
+    }, 300);
     return {
       ...serializeLizmapConversion(converted, { includeText: false }),
       applied: true,
@@ -386,7 +397,57 @@ export function installLizmapApi(api, { engine = "" } = {}) {
       deployment: lizmapDeploymentInfo(),
     };
   };
+  bootLizmapFromUrl(api, engine);
   return api;
+}
+
+// ---- ?lizmap= ブートパラメータ ----------------------------------------------
+// Canvas を `?lizmap=<urlencoded Lizmap URL>` で起動したとき、getProjectConfig
+// → .kasc 変換を自動実行しその Lizmap プロジェクトを直接開く。
+// installLizmapApi は全6エンジンで起動時に走るため、この統合点で実装すれば
+// エンジンごとの個別対応は不要。詳細仕様は docs/use/ boot パラメータ章を参照。
+//
+// 優先順位: `?kasc=` / `?project=` が明示されている場合はそちらを優先し、
+// ?lizmap= は適用しない(プロジェクトソースの二重指定を防ぐ)。
+// オプション: `lizmap-vector=wfs` でベクターを WFS 取得モードにする。
+//
+// 適用タイミング: エンジンの初期プロジェクト読込が inspector を埋めるまで
+// 待ってから重ねて適用する。逆順だと初期プロジェクトの適用に上書きされて
+// 負けるため。待機は最大 20 秒で打ち切り、空プロジェクト環境でも適用する。
+function bootLizmapFromUrl(api, engine) {
+  let params;
+  try { params = new URLSearchParams(window.location.search); } catch (_) { return; }
+  const raw = params.get("lizmap");
+  if (!raw || !String(raw).trim()) return;
+  if (params.get("kasc") || params.get("project")) {
+    console.info("[lizmap-boot] ?kasc=/?project= が指定されているため ?lizmap= は適用しません(明示プロジェクト優先)");
+    return;
+  }
+  const vectorMode = /^(wfs|vector|vectors)$/i.test(String(params.get("lizmap-vector") || "")) ? "wfs" : "wms";
+  (async () => {
+    // 初期プロジェクト読込の完了を「inspector テキストが 1.5 秒間変化しない」
+    // ことで検出する。単純な非空待ちだと、初期パイプラインが複数回
+    // applyInspector するエンジンで後続適用に上書き負けするため。
+    // テキストが最後に変化してから STABLE_MS 経過したら安定とみなす。
+    const STABLE_MS = 1500;
+    const deadline = Date.now() + 20000;
+    let lastText = null;
+    let lastChange = Date.now();
+    while (Date.now() < deadline) {
+      const cur = String(api.getInspectorText?.() ?? document.querySelector("#inspector-input")?.value ?? "");
+      if (cur !== lastText) { lastText = cur; lastChange = Date.now(); }
+      if (cur.trim() && Date.now() - lastChange >= STABLE_MS) break;
+      await new Promise(r => setTimeout(r, 250));
+    }
+    // 初期適用のレイヤ構築(非同期の後処理)と競合しにくいよう僅かに待つ
+    await new Promise(r => setTimeout(r, 400));
+    try {
+      const out = await api.lizmapApply(raw, { vectorMode });
+      console.log(`[lizmap-boot] ${engine || "engine"}: applied "${out.title}" (${out.layerCount} layers)`, out.warnings || []);
+    } catch (error) {
+      console.warn(`[lizmap-boot] ${engine || "engine"}: 適用に失敗しました`, error);
+    }
+  })();
 }
 
 export function mountLizmapImportUI(container, api, {

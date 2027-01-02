@@ -1,0 +1,9 @@
+# Lizmap CDN-CANVAS 埋め込み検証プロジェクト
+# lizmap.yamakun.net montpellier プロジェクトの WMS を wms: 行で参照する。
+# QGIS Server(QGIS 本体)が QML を描画し、Canvas は OGC クライアントとして消費する構成。
+cam: Montpellier中心 | 43.607 | 3.880 | h=6000 | p=0 | d=0
+base: OpenStreetMap | https://tile.openstreetmap.org/{z}/{x}/{y}.png | OpenStreetMap contributors | maxZoom=19
+wms: トラム線(tramway) | https://lizmap.yamakun.net/lizmap/index.php/lizmap/service/?repository=montpellier&project=montpellier | layers=tramway | format=image/png | transparent=true
+wms: トラム停留所(tramstop) | https://lizmap.yamakun.net/lizmap/index.php/lizmap/service/?repository=montpellier&project=montpellier | layers=tramstop | format=image/png | transparent=true
+wms: 公共建物(publicbuildings) | https://lizmap.yamakun.net/lizmap/index.php/lizmap/service/?repository=montpellier&project=montpellier | layers=publicbuildings | format=image/png | transparent=true
+wms: 地区統計(SousQuartiers) | https://lizmap.yamakun.net/lizmap/index.php/lizmap/service/?repository=montpellier&project=montpellier | layers=SousQuartiers | format=image/png | transparent=true

@@ -1,0 +1,85 @@
+# Lizmap CDN-CANVAS 埋め込み 最小実証 (2027-01-02)
+
+「Lizmap 埋め込み方針は、CDN-CANVAS を埋め込む」の最小実証記録。
+
+## 検証した構成
+
+```
+[Lizmap (lizmap.yamakun.net)]  montpellier プロジェクト(QGIS Server の WMS)
+   ↑ OGC WMS (cross-origin)
+[CDN-CANVAS]  https://yamamoto-ryuzo.github.io/kasugai-canvas-web/stable/<engine>/?kasc=...
+```
+
+## 成果物
+
+| ファイル | 内容 |
+|---|---|
+| `test.kasc` | montpellier WMS 4層(tramway/tramstop/publicbuildings/SousQuartiers)+OSM base+カメラを引く検証プロジェクト |
+| `test-cors.kasc` | 同上をローカル CORS プロキシ経由にしたシミュレート版 |
+| `serve.py` | 検証用配信+CORSプロキシ(8521)。CORS 有効化済みサーバの挙動をシミュレート |
+| `plugin/kasugai-canvas.js` | **Lizmap 埋め込みプラグイン v1 ドラフト**。`media/js/<repo>/<project>/` に置けば地図画面に「Canvas 3D」ボタン+全画面オーバーレイ iframe を追加 |
+| `../results/probe-lizmap-cdn.mjs` | CDN x 実 Lizmap WMS の端到端プローブ |
+| `../results/probe-lizmap-cdn-*.png` | スクリーンショット証跡 |
+
+## 検証結果(実測)
+
+### 成功した部分
+1. **CDN-CANVAS が .kasc の wms: 行で Lizmap プロジェクトを正しく解釈**: maplibre/cesium 両エンジンでレイヤ一覧に4層が表示・チェック状態、カメラは Montpellier 中心に正しく適用(screenshot 証跡あり)
+2. **lizmap.yamakun.net の WMS 自体は健全**: 手組み GetMap URL(EPSG:3857・v1.1.1)に 200 image/png で応答
+3. **GetMap リクエストは Canvas から実際に発行される**(ネットワーク観測で確認)
+
+### 判明したブロッカー(本番でも該当)
+- **lizmap.yamakun.net は CORS ヘッダを返さない**(2027-01-02 実測: `Access-Control-Allow-Origin` なし)。MapLibre/Cesium は fetch でタイルを取るため、ブラウザがブロックし描画できない
+- 対処: **サーバ管理者が CORS を有効化する必要がある**(nginx/apache の Header 追加または QGIS Server CORS プラグイン)。これは任意 WebGIS が別オリジンから WMS を消費する際の標準要件
+
+### テスト環境固有のノイズ(本番では発生しない)
+- ローカルプロキシ検証は `https(github.io) → http(127.0.0.1)` の Mixed Content で阻まれた。本番は両端 HTTPS のため非該当
+- なおエンジンの WMS 描画チェーン自体は `probe-wms-featureinfo.mjs`(mock WMS・CORS あり)で全6エンジン 12/12 pass 済み(2026-12-28)であり、CORS さえ有効なら描画できることは既証
+
+## 埋め込みに必要な残タスク
+
+1. **[ユーザー/管理者] lizmap.yamakun.net への CORS 有効化** — `Access-Control-Allow-Origin` を WMS/WFS 応答に付与
+2. **[ユーザー/管理者] plugin/kasugai-canvas.js の配置** — `media/js/<repository>/<project>/` への設置(サーバ側ファイル配置権限が必要)
+3. **[Canvas 開発] `?lizmap=<serviceUrl>` ブートパラメータ** — 起動時に lizmap.js 変換を自動実行する接着。現状プラグインは service URL をクリップボードにコピーするフォールバック(手動で LIZMAP タブ取り込み)。これが実装されればボタン一発で開く
+4. (任意) Canvas→Lizmap カメラ連動・認証つきプロジェクトでの資格情報引き継ぎ
+
+---
+
+## 2027-01-02 実サーバデプロイ記録(run R-ec92f5c28913) — テストサイトとして恒久保持(ユーザー指示)
+
+**lizmap.yamakun.net への同居デプロイを完了。このテストサイトは削除せず今後も検証に利用する。**
+
+### サーバ実態(調査結果)
+- 実際のホスティングは **WebARENA Indigo VPS**(AcuGIS ではない。AcuGIS は構想段階)
+- 現行サーバ IP: **157.120.32.254**(DNS 解決先)。ユーザー提示の 164.70.90.148 は旧インスタンスと思われ SSH 到達不可
+- Ubuntu 24.04.3 / apache2 + php8.3-fpm + PostgreSQL 16 / **Py-QGIS-Server**(port 7200, workers=4, rootdir=/var/www, lizmap_api 有効)
+- Lizmap 3.9.7: `/var/www/html/lizmap` → symlink `/var/www/lizmap-web-client-3.9.7/lizmap/www`
+- リポジトリ: `montpellier`(Demo) `/var/www/lizmap-web-client-3.9.7/lizmap/lizmap-modules/lizmapdemo/qgis-projects/demoqgis`
+- SSH: ubuntu@157.120.32.254, 鍵 `~/.ssh/lizmap-yamakun-net`(正本は `G:\マイドライブ\lizmap.yamakun.net\identity`)、**sudo パスワードレス可**
+- 接続情報は `C:\devin\.env` に集約済み
+
+### デプロイ済み資産(すべて恒久保持)
+| パス | 内容 |
+|---|---|
+| `/var/www/html/canvas/stable/` | Canvas エンジン(kasugai-canvas-web stable 同期・48MB)。`https://lizmap.yamakun.net/canvas/stable/<engine>/` で公開中 |
+| `/var/www/html/canvas-test/lizmap-demo.kasc` | montpellier WMS 4レイヤ検証プロジェクト |
+| `demoqgis/media/js/default/kasugai-canvas.js` | 埋め込みプラグイン v2 同居版(背景クリック誤閉じ防止) |
+| `/etc/apache2/sites-enabled/lizmap-le-ssl.conf` | `Header always set Access-Control-Allow-Origin "*"` 追加(bak-20270102 バックアップあり) |
+
+### 検証結果(2027-01-02)
+1. **同一オリジン WMS 描画**: `/canvas/stable/maplibre/?kasc=...lizmap-demo.kasc` で montpellier WMS 4レイヤ(tramway/tramstop/publicbuildings/SousQuartiers)が完全描画 — スクリーンショット証跡あり。CORS ブロッカー解消を実証
+2. **cesium でもプロジェクト消費確認**(3D globe + OSM + レイヤ一覧)
+3. **Lizmap 埋め込み**: montpellier 地図画面に「Canvas 3D」ボタン表示 → 押下で全画面オーバーレイ + iframe 内 Canvas Cesium(3D 建物描画)動作。v2 で誤閉じ修正済み
+4. **CORS 有効化済み**のため CDN(github.io)からの消費経路も疎通可能になった
+
+### 更新手順(Canvas 側更新時)
+```
+cd /c/devin/kasugai-canvas-web && tar czf /tmp/canvas-stable.tgz -C stable .
+scp -i ~/.ssh/lizmap-yamakun-net /tmp/canvas-stable.tgz ubuntu@157.120.32.254:/tmp/
+ssh -i ~/.ssh/lizmap-yamakun-net ubuntu@157.120.32.254 \
+  "sudo tar xzf /tmp/canvas-stable.tgz -C /var/www/html/canvas/stable && sudo chown -R www-data:www-data /var/www/html/canvas"
+```
+
+### 残課題
+- Canvas 側 `?lizmap=<serviceUrl>` ブートパラメータ未実装(現状は手動取り込み or .kasc 指定)
+- ボタン押下で「このプロジェクト」を自動で開く接着は ?lizmap= 実装後に有効化

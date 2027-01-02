@@ -204,6 +204,7 @@
           href: 'tech/1-1-配信実行形態.html', text: '1-1 配信・実行形態',
           children: [
             { href: 'datahost.html', text: 'ブラウザ WebGIS（外部ホスト配信）' },
+            { href: 'boot-params.html', text: 'URL ブートパラメータ（kasc/project/lizmap/カメラ）' },
             { href: 'runtime-cache.html', text: 'ランタイム永続キャッシュ' },
           ]
         },

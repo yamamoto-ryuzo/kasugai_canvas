@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>URL ブートパラメータ — KASUGAI Canvas ドキュメント</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="nav.js" defer></script>
+  <style>
+    .param-table code { white-space: nowrap; }
+    .param-table td:first-child { white-space: nowrap; font-weight: 700; }
+    .ex { background: #f6f8fa; border-radius: 6px; padding: 10px 14px; font-family: ui-monospace, Consolas, monospace; font-size: .85em; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .new75 { background: #e9f7ee; color: #237a44; border: 1px solid #2e9e56; font-size: .72em; padding: .1em .55em; border-radius: 8px; font-weight: 700; white-space: nowrap; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>KASUGAI Canvas <span class="version-badge">v7.4.7</span></h1>
+      <p>URL ブートパラメータ — 起動 URL でプロジェクト・エンジン・カメラ・動作モードを指定する</p>
+    </header>
+    <main>
+      <section>
+        <h2>1. 概要</h2>
+        <p>
+          KASUGAI Canvas はブラウザで開く URL だけで「どのプロジェクトを・どのエンジンで・どの視点で・どの動作モードで」起動するかを制御できます。
+          これはコア方針「配布形態の交換可能性」の一部で、ローカルアプリ・CDN ホスト版・サーバ同居配信のいずれでも<strong>同じパラメータ仕様</strong>が使えます。
+          パーマリンク(共有 URL)もこの仕組みで生成されるため、ここで説明するパラメータはそのまま連携・埋め込み・納品物の起動制御に使えます。
+        </p>
+        <div class="ex">https://&lt;ホスト&gt;/&lt;エンジン&gt;/ ? &lt;ブートパラメータ&gt; # &lt;カメラパラメータ&gt;
+例:
+https://yamamoto-ryuzo.github.io/kasugai-canvas-web/stable/cesium/?kasc=https%3A%2F%2Fexample.com%2Fscene.kasc#latitude=35.68&amp;longitude=139.69&amp;height=3000&amp;pitch=-45&amp;heading=0</div>
+      </section>
+
+      <section>
+        <h2>2. プロジェクトソースの指定(3系統・排他)</h2>
+        <p>どのプロジェクトを開くかは次の3系統です。<strong>同時に指定した場合は <code>kasc</code> / <code>project</code> が優先</strong>され、<code>lizmap</code> は適用されません(二重指定防止)。いずれも無ければ既定プロジェクト(<code>projects/default/</code>)が開きます。</p>
+        <table class="param-table">
+          <tr><th>パラメータ</th><th>値</th><th>動作</th></tr>
+          <tr>
+            <td><code>kasc</code></td>
+            <td>.kasc の URL(URL エンコード必須)</td>
+            <td>外部ホストの .kasc を直接読み込む。ブラウザ WebGIS(サーバーレス)の基本形。開いた .kasc の祖先に projects.json(群マニフェスト)があれば、同一ホストの他プロジェクトがプロジェクト選択ドロップダウンに並ぶ</td>
+          </tr>
+          <tr>
+            <td><code>project</code></td>
+            <td>プロジェクト ID</td>
+            <td>配信元の <code>projects/&lt;id&gt;/kasugai_canvas.kasc</code> を読み込む。ローカルアプリでは登録済みプロジェクト名、CDN では同梱の <code>default</code> / <code>sample_qgis</code></td>
+          </tr>
+          <tr>
+            <td><code>lizmap</code> <span class="new75">7.5.0</span></td>
+            <td>Lizmap の URL(URL エンコード必須)</td>
+            <td>Lizmap プロジェクトを起動時に自動変換して直接開く(§3)</td>
+          </tr>
+        </table>
+      </section>
+
+      <section>
+        <h2>3. <code>?lizmap=</code> — Lizmap プロジェクト直接起動 <span class="new75">7.5.0 新機能</span></h2>
+        <p>
+          Lizmap Web Client のプロジェクトを、Canvas 起動と同時に自動で取り込んで開くブートパラメータです。
+          内部では起動時に <code>getProjectConfig</code> を取得し、WMS/WFS GetCapabilities を読み、<code>.kasc</code> へ変換してインスペクタへ適用します(L1: OGC 標準クライアント経路。詳細は <a href="tech/1-1-QGIS連携.html">QGIS連携</a> と LIZMAP タブ)。
+        </p>
+        <h3>指定できる URL の形</h3>
+        <table class="param-table">
+          <tr><th>形式</th><th>例</th></tr>
+          <tr><td>地図画面 URL</td><td>…/lizmap/index.php/view/map?repository=montpellier&amp;project=montpellier</td></tr>
+          <tr><td>WMS サービス URL</td><td>…/lizmap/index.php/lizmap/service/?repository=montpellier&amp;project=montpellier</td></tr>
+          <tr><td>getProjectConfig URL</td><td>…/service/getProjectConfig?repository=…&amp;project=…</td></tr>
+        </table>
+        <p>いずれの形でも <code>repository</code> と <code>project</code> からサービスルートを正規化します(パス埋め込み形 <code>/service/&lt;repository&gt;/&lt;project&gt;</code> も受理)。URL 全体を <strong>URL エンコード</strong>して指定してください。</p>
+        <div class="ex">https://lizmap.yamakun.net/canvas/stable/cesium/?lizmap=https%3A%2F%2Flizmap.yamakun.net%2Flizmap%2Findex.php%2Flizmap%2Fservice%2F%3Frepository%3Dmontpellier%26project%3Dmontpellier</div>
+        <h3>オプション</h3>
+        <table class="param-table">
+          <tr><th>パラメータ</th><th>値</th><th>動作</th></tr>
+          <tr>
+            <td><code>lizmap-vector</code> <span class="new75">7.5.0</span></td>
+            <td><code>wfs</code></td>
+            <td>ベクターレイヤを WFS 経由の地物取得で読む(編集・属性操作が可能)。省略時は WMS ラスタ描画(QGIS Server が QML で描画した正確な見た目)</td>
+          </tr>
+        </table>
+        <h3>動作の約束事</h3>
+        <ul>
+          <li>初期プロジェクト(既定プロジェクト)の読込完了後に重ねて適用します。起動直後に一瞬既定プロジェクトが表示されてから切り替わります</li>
+          <li>変換された .kasc には正本の Lizmap 画面へ戻る <code>link: Lizmap</code> 行が含まれ、ベースマップコントロールに「Lizmap」ボタンが現れます</li>
+          <li>レイヤの表示/非表示・グループ階層・プロジェクトタイトル・初期範囲(カメラ)は Lizmap の .qgs.cfg 解釈に従います</li>
+        </ul>
+        <h3>CORS と同一オリジン</h3>
+        <ul>
+          <li><strong>同一オリジン同居</strong>(Lizmap サーバ上の <code>/canvas/</strong> 配信)では制約なく動作し、Lizmap の認証 Cookie もそのまま引き継がれます — <strong>認証付きプロジェクトでも使える唯一の形態</strong>です</li>
+          <li>別オリジン(CDN 等)から使う場合は、Lizmap サーバ側で <code>Access-Control-Allow-Origin</code> が必要です(Apache/nginx のヘッダ設定で対応可能)</li>
+        </ul>
+        <h3>Lizmap 埋め込みプラグインとの連携</h3>
+        <p>
+          Lizmap のカスタム JS 機構(<code>media/js/&lt;repository&gt;/default/</code>)にプラグインを置くと、地図画面に「Canvas 3D」ボタンが追加され、
+          <strong>表示中のプロジェクトをこのパラメータ付きでオーバーレイ起動</strong>します。プラグインの雛形はリポジトリの <code>web/verify/lizmap-cdn-test/plugin/kasugai-canvas.js</code> にあります。
+        </p>
+      </section>
+
+      <section>
+        <h2>4. エンジンの選択</h2>
+        <p>描画エンジンは URL の<strong>パス</strong>で選びます: <code>/cesium/</code> <code>/maplibre/</code> <code>/openlayers/</code> <code>/leaflet/</code> <code>/gsimaps/</code> <code>/navara/</code>。ブートパラメータとカメラは全エンジン共通で、画面下部の engine: リンクで切り替えてもプロジェクトと視点が引き継がれます(切替リンク内部で <code>engine</code> パラメータを使用)。</p>
+      </section>
+
+      <section>
+        <h2>5. カメラの指定(ハッシュ)</h2>
+        <p>
+          初期視点は URL ハッシュで指定します。地図を操作するとハッシュは自動で更新され、そのままパーマリンクとして使えます。
+          プロジェクト側に <code>cam:</code> 行がある場合はそちらが初期値になり、ハッシュ指定があればそれが優先されます。
+        </p>
+        <table class="param-table">
+          <tr><th>キー</th><th>意味</th></tr>
+          <tr><td><code>#latitude</code></td><td>中心緯度(度)</td></tr>
+          <tr><td><code>#longitude</code></td><td>中心経度(度)</td></tr>
+          <tr><td><code>#height</code></td><td>視点高さ(m。2D エンジンではズームへ換算)</td></tr>
+          <tr><td><code>#pitch</code></td><td>俯角(度。-90=真俯瞰。3D エンジンのみ)</td></tr>
+          <tr><td><code>#heading</code></td><td>方位(度。北=0・時計回り)</td></tr>
+        </table>
+        <div class="ex">…/cesium/?kasc=…#latitude=43.607&amp;longitude=3.880&amp;height=6000&amp;pitch=-90&amp;heading=0</div>
+      </section>
+
+      <section>
+        <h2>6. 表示・動作オプション</h2>
+        <table class="param-table">
+          <tr><th>パラメータ</th><th>値</th><th>動作</th></tr>
+          <tr><td><code>key</code></td><td>Google Maps API キー</td><td>Google タイル(tile.googleapis.com)利用時のキーを URL で指定。管理画面の保存値より優先される共有用の経路</td></tr>
+          <tr><td><code>panel</code></td><td>パネルモード</td><td>ui.config.json の UI カスタマイズと同系のパネル表示制御(テスト・デモ用)</td></tr>
+          <tr><td><code>follow</code> / <code>present</code></td><td>Live モード指定</td><td>QGIS Live 連携のフォロー/プレゼン動作を起動時に指定(詳細は Live 連携ドキュメント)</td></tr>
+          <tr><td><code>selmode</code></td><td><code>color</code> / <code>filter</code></td><td>地物選択の表現方法(色替え/絞り込み)の初期値</td></tr>
+        </table>
+      </section>
+
+      <section>
+        <h2>7. 利用例</h2>
+        <h3>CDN で外部ホストのプロジェクトを開く(サーバーレス WebGIS)</h3>
+        <div class="ex">https://yamamoto-ryuzo.github.io/kasugai-canvas-web/stable/cesium/?kasc=https%3A%2F%2Fyamamoto-ryuzo.github.io%2Fkasugai_canvas_webGIS%2Fdefault%2Fkasugai_canvas.kasc</div>
+        <h3>同居サーバで Lizmap プロジェクトを開く</h3>
+        <div class="ex">https://lizmap.yamakun.net/canvas/stable/cesium/?lizmap=https%3A%2F%2Flizmap.yamakun.net%2Flizmap%2Findex.php%2Flizmap%2Fservice%2F%3Frepository%3Dmontpellier%26project%3Dmontpellier</div>
+        <h3>ローカルアプリで登録プロジェクトを開く</h3>
+        <div class="ex">http://127.0.0.1:8510/cesium/?project=default</div>
+      </section>
+
+      <section>
+        <h2>8. 補足: 内部利用のパラメータ</h2>
+        <p>次のパラメータは UI 連携・OAuth リダイレクト・切替機構が内部利用するもので、外部から指定する用途は想定していません: <code>state</code> / <code>error</code>(Box OAuth)、<code>mcp-session-id</code>(MCP 接続)、<code>hosted</code>(ベンダ描画ガード)、<code>remote</code> / <code>drive</code>(クラウドストレージ設定)、<code>repository</code>(Lizmap 正規化の内部処理)。</p>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

@@ -1,0 +1,110 @@
+// =============================================================================
+// KASUGAI Canvas 埋め込みプラグイン for Lizmap Web Client (v3 同居版 ?lizmap= 直起動)
+// =============================================================================
+// 配置方法 (Lizmap カスタム JS 機構):
+//   サーバーの media/js/<repository>/<project>/ に本ファイルを置くと、
+//   そのプロジェクトの地図画面で自動的に読み込まれる。
+//   例: media/js/montpellier/montpellier/kasugai-canvas.js
+//
+// 動作:
+//   1. Lizmap の地図画面に「Canvas 3D」ボタンを追加する
+//   2. クリックで全画面オーバーレイを開き、CDN 配信の KASUGAI Canvas を
+//      iframe 埋め込みで起動する
+//   3. Canvas 側は lizmap.js 変換(getProjectConfig → .kasc)で
+//      このプロジェクトを読み込む
+//
+// 前提条件(重要):
+//   * QGIS Server/Lizmap 側で CORS(Access-Control-Allow-Origin) が
+//     有効であること。CDN(github.io) からの fetch がブラウザに止められる
+//     ため、無効な場合はタイルが描画されない(2027-01 実測で確認)。
+//     nginx/apache で Header 追加、または QGIS Server プラグインで対応する。
+//   * Canvas 側に ?lizmap=<serviceUrl> 起動パラメータの実装が必要
+//     (下記 GLUE_TODO。未実装の場合は Canvas の LIZMAP タブから手動取り込み)。
+// =============================================================================
+(function () {
+  "use strict";
+
+  // ---- 設定(デプロイ時に必要に応じて変更) ----
+  var CANVAS_BASE = "/canvas/stable"; // v2 同居版: 同一オリジン(CORS 不要・認証 Cookie 継承)
+  var ENGINE = "cesium"; // 3D/重いコンテンツは cesium。2D なら maplibre/openlayers
+
+  // 現在の Lizmap プロジェクトの service URL を推定する
+  function currentServiceUrl() {
+    var u = new URL(window.location.href);
+    var path = u.pathname.replace(/\/view\/map.*$/, "/lizmap/service/");
+    var q = new URLSearchParams();
+    // Lizmap の map URL は /index.php/view/map?repository=X&project=Y
+    var repo = u.searchParams.get("repository") || "";
+    var proj = u.searchParams.get("project") || "";
+    if (repo) q.set("repository", repo);
+    if (proj) q.set("project", proj);
+    return u.origin + path + "?" + q.toString();
+  }
+
+  function canvasUrl() {
+    var service = currentServiceUrl();
+    // v3: Canvas 7.5.0 の ?lizmap= ブートパラメータでプロジェクトを直接開く
+    return CANVAS_BASE + "/" + ENGINE + "/?lizmap=" + encodeURIComponent(service);
+  }
+
+  function openOverlay() {
+    if (document.getElementById("kasugai-canvas-overlay")) {
+      document.getElementById("kasugai-canvas-overlay").style.display = "flex";
+      return;
+    }
+    var ov = document.createElement("div");
+    ov.id = "kasugai-canvas-overlay";
+    ov.style.cssText =
+      "position:fixed;inset:0;z-index:5000;background:rgba(0,0,0,.55);" +
+      "display:flex;align-items:center;justify-content:center;";
+    var box = document.createElement("div");
+    box.style.cssText =
+      "position:relative;width:92vw;height:92vh;background:#fff;border-radius:8px;overflow:hidden;box-shadow:0 8px 40px rgba(0,0,0,.4);";
+    var close = document.createElement("button");
+    close.textContent = "✕ 閉じる";
+    close.style.cssText =
+      "position:absolute;top:8px;right:8px;z-index:10;padding:6px 12px;" +
+      "border:0;border-radius:4px;background:#c33;color:#fff;cursor:pointer;";
+    close.onclick = function () { ov.style.display = "none"; };
+    var frame = document.createElement("iframe");
+    frame.src = canvasUrl();
+    frame.style.cssText = "width:100%;height:100%;border:0;";
+    frame.setAttribute("allow", "fullscreen");
+    box.appendChild(close);
+    box.appendChild(frame);
+    ov.appendChild(box);
+    // v2: 背景クリックでは閉じない(誤閉じ防止)。✕ボタンのみで閉じる
+    document.body.appendChild(ov);
+  }
+
+  function installButton() {
+    if (document.getElementById("kasugai-canvas-btn")) return;
+    var btn = document.createElement("button");
+    btn.id = "kasugai-canvas-btn";
+    btn.textContent = "Canvas 3D";
+    btn.title = "KASUGAI Canvas(同居 /canvas/)で3D表示を開く";
+    btn.style.cssText =
+      "position:fixed;bottom:14px;right:14px;z-index:1500;padding:8px 14px;" +
+      "border:0;border-radius:6px;background:#2f7d4f;color:#fff;font-weight:bold;" +
+      "cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.3);";
+    btn.onclick = openOverlay;
+    document.body.appendChild(btn);
+  }
+
+  // Lizmap の UI 構築完了を待つ(uicreated イベント)。なければ DOM 準備で即時。
+  function boot() {
+    if (window.lizMap && lizMap.events) {
+      // uicreated は1度だけ発火。既に発火済みでもボタンは表示する
+      lizMap.events.on({
+        uicreated: function () { installButton(); }
+      });
+    }
+    installButton(); // 保険(二重設置は installButton 内で防止)
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot);
+  } else {
+    boot();
+  }
+})();
