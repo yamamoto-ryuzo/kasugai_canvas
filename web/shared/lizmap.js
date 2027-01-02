@@ -628,18 +628,6 @@ function normalizeLizmapExternalAccess(raw) {
   return { type: "unsupported", rawType: type, url };
 }
 
-function groupVisibilityMap(layersObj) {
-  const map = new Map();
-  for (const [key, entry] of Object.entries(layersObj || {})) {
-    if (entry?.type !== "group") continue;
-    const visible = lizmapBool(entry.toggled, true);
-    for (const k of [key, entry.name, entry.title]) {
-      if (k) map.set(String(k).toLowerCase(), visible);
-    }
-  }
-  return map;
-}
-
 function countConfigSection(value) {
   if (!value) return 0;
   if (Array.isArray(value)) return value.length;
@@ -735,7 +723,6 @@ export async function lizmapConfigToKasc(config, {
     return a.index - b.index;
   });
 
-  const groupVis = groupVisibilityMap(layersObj);
   const options = config.options || {};
   const startupRaw = String(options.startupBaselayer || "").trim();
   const startupId = normalizeLizmapStartupBaselayer(startupRaw);
@@ -755,6 +742,7 @@ export async function lizmapConfigToKasc(config, {
   const knownExternalBase = new Set(["osm-mapnik", "osm-stamen-toner", "osm-cyclemap", "google-street", "google-satellite", "google-hybrid", "google-terrain", "bing-road", "bing-satellite", "bing-hybrid"]);
   const unsupportedExternalTypes = new Set();
   const wmsLines = [];
+  const legendLines = [];
   let singleTileCount = 0;
   for (const { key, layer, cap } of cfgItems) {
     const name = String(layer.name || key || "").trim();
@@ -783,11 +771,12 @@ export async function lizmapConfigToKasc(config, {
       continue;
     }
 
-    let inheritedOff = false;
-    for (const g of [...(cap?.groupNames || []), ...(cap?.groupTitles || [])]) {
-      if (groupVis.get(String(g).toLowerCase()) === false) inheritedOff = true;
-    }
-    let visible = lizmapBool(layer.toggled, true) && !inheritedOff;
+    // 可視性は葉レイヤ自身の toggled を正とする。Lizmap のグループ toggled は
+    // 子へカスケードしない — montpellier デモで Tramway グループ toggled=False
+    // でも子の tramway/tramstop(toggled=True)が実際に描画されることを実機確認済み。
+    // グループのチェックは Lizmap UI では子の一括切替用であって、初期表示状態は
+    // 各レイヤの toggled が決める(写像の忠実度: Lizmap OL の見え方に合わせる)
+    let visible = lizmapBool(layer.toggled, true);
     const group = cap?.group || "";
     const titleText = layer.title || cap?.title || name;
     const fullTitle = group ? `${group}/${titleText}` : titleText;
@@ -919,6 +908,23 @@ export async function lizmapConfigToKasc(config, {
     parts.push(visible ? "on" : "off");
     if (lizmapBool(layer.singleTile, false)) singleTileCount++;
     wmsLines.push(`wms: ${parts.join(" | ")}`);
+    // 凡例の復元: QGIS Server の GetLegendGraphic は QML シンボルを
+    // サーバ側で描いた凡例画像を返すため、Canvas 側でシンボルを再解釈
+    // しなくても Lizmap と同じ凡例を提示できる。displayInLegend=False の
+    // レイヤは Lizmap でも凡例に出ないため発行しない。
+    // 画像は <img> 直読みのため CORS 不要(同一オリジン・CDN いずれでも表示可)
+    if (lizmapBool(layer.displayInLegend, true)) {
+      try {
+        const lu = new URL(serviceUrl);
+        lu.searchParams.set("SERVICE", "WMS");
+        lu.searchParams.set("VERSION", wmsVersion);
+        lu.searchParams.set("REQUEST", "GetLegendGraphic");
+        lu.searchParams.set("LAYER", name);
+        lu.searchParams.set("FORMAT", "image/png");
+        lu.searchParams.set("TRANSPARENT", "true");
+        legendLines.push(`legend: ${kascEscape(lineTitle)} | ${lu.href}`);
+      } catch (_) { /* URL 構築に失敗した場合は凡例行を省略 */ }
+    }
   }
   if (singleTileCount) {
     warnings.push(`singleTile=True の ${singleTileCount} レイヤは Canvas の 256px タイル WMS で近似します(ラベル配置は Lizmap と差が出る場合があります)`);
@@ -983,6 +989,7 @@ export async function lizmapConfigToKasc(config, {
   const cam = cameraExtent ? cameraFromExtent(cameraExtent) : null;
   if (cam) lines.push(`cam: Lizmap初期範囲|${cam.latitude.toFixed(7)}|${cam.longitude.toFixed(7)}|h=${cam.height}|p=-90`);
   lines.push(...wmsLines);
+  if (legendLines.length) lines.push(...legendLines);
 
   // ベクター属性を必要とする Lizmap 機能は、WMS 画像だけでは再現できない。
   // 通常空の layouts/relations はノイズにしない
@@ -1010,7 +1017,7 @@ export async function lizmapConfigToKasc(config, {
 
   return {
     text: `${lines.join("\n")}\n`,
-    layersText: `${wmsLines.join("\n")}\n`,
+    layersText: `${[...wmsLines, ...legendLines].join("\n")}\n`,
     warnings,
     skipped,
     layerCount: wmsLines.length,
