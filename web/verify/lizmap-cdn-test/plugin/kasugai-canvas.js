@@ -1,5 +1,5 @@
 // =============================================================================
-// KASUGAI Canvas 埋め込みプラグイン for Lizmap Web Client (v3 同居版 ?lizmap= 直起動)
+// KASUGAI Canvas 埋め込みプラグイン for Lizmap Web Client (v7 同居/CDN 自動選択)
 // =============================================================================
 // 配置方法 (Lizmap カスタム JS 機構):
 //   サーバーの media/js/<repository>/<project>/ に本ファイルを置くと、
@@ -25,8 +25,34 @@
   "use strict";
 
   // ---- 設定(デプロイ時に必要に応じて変更) ----
-  var CANVAS_BASE = "/canvas/v750"; // v4: バージョン固定パス参照。stable パスだとブラウザのヒューリスティックキャッシュに古版が滞留し更新が反映されないため、バージョンごとの新パスで URL 自体を変えてキャッシュを無効化する(同一オリジンで CORS 不要・認証 Cookie 継承は変わらない)
+  // v7: 同居 Canvas(本格版・バージョン固定パス)と CDN 版の自動選択。
+  // CANVAS_MODE: "auto"(既定: 同居をプローブし無ければCDN) / "cohosted" / "cdn"
+  // これにより Canvas をサーバへインストールしていない一般の Lizmap でも
+  // プラグインを置くだけで CDN 版 Canvas が使える(要: サーバ側 CORS 許可)。
+  var CANVAS_MODE = "auto";
+  var COHOSTED_BASE = "/canvas/v750"; // 同居版。バージョン固定パスでブラウザのヒューリスティックキャッシュ滞留を回避(v4 由来)
+  var CDN_BASE = "https://yamamoto-ryuzo.github.io/kasugai-canvas-web/stable"; // CDN 版(GitHub Pages。max-age=600 なので恒久キャッシュ問題は起きにくい)
   var ENGINE = "cesium"; // 3D/重いコンテンツは cesium。2D なら maplibre/openlayers
+
+  // 同居版の有無をプローブして使用ベースを決める(auto 時)。
+  // 結果は sessionStorage にキャッシュし、ページ遷移ごとの再プローブを避ける。
+  var resolvedBase = null;
+  function probeBase(cb) {
+    if (CANVAS_MODE === "cohosted") return cb(COHOSTED_BASE);
+    if (CANVAS_MODE === "cdn") return cb(CDN_BASE);
+    var cached = null;
+    try { cached = sessionStorage.getItem("kasugai-canvas-base"); } catch (e) {}
+    if (cached) return cb(cached);
+    var probeUrl = COHOSTED_BASE + "/" + ENGINE + "/index.html";
+    fetch(probeUrl, { method: "HEAD", cache: "no-store" }).then(function (res) {
+      var base = res.ok ? COHOSTED_BASE : CDN_BASE;
+      try { sessionStorage.setItem("kasugai-canvas-base", base); } catch (e) {}
+      cb(base);
+    }).catch(function () {
+      try { sessionStorage.setItem("kasugai-canvas-base", CDN_BASE); } catch (e) {}
+      cb(CDN_BASE);
+    });
+  }
 
   // 現在の Lizmap プロジェクトの service URL を推定する
   function currentServiceUrl() {
@@ -43,8 +69,9 @@
 
   function canvasUrl() {
     var service = currentServiceUrl();
+    var base = resolvedBase || COHOSTED_BASE;
     // v3: Canvas 7.5.0 の ?lizmap= ブートパラメータでプロジェクトを直接開く
-    return CANVAS_BASE + "/" + ENGINE + "/?lizmap=" + encodeURIComponent(service);
+    return base + "/" + ENGINE + "/?lizmap=" + encodeURIComponent(service);
   }
 
   // v6: 既定は「別ウィンドウ」で開く。2D(Lizmap)と3D(Canvas)を並べて見る
@@ -120,7 +147,7 @@
       a.setAttribute("data-original-title", "Canvas 3D");
       a.setAttribute("data-placement", "right");
       a.setAttribute("data-container", "#content");
-      a.title = "KASUGAI Canvas(同居 /canvas/)で3D表示を開く";
+      a.title = "KASUGAI Canvas で3D表示を開く(" + (resolvedBase === CDN_BASE ? "CDN" : "同居") + "版)";
       // Lizmap のアイコンはスプライト CSS 依存のため、自作の立方体 SVG を
       // インラインで入れる(サイズ・色は既存アイコンに合わせる)
       a.innerHTML =
@@ -138,7 +165,7 @@
     var btn = document.createElement("button");
     btn.id = "kasugai-canvas-btn";
     btn.textContent = "Canvas 3D";
-    btn.title = "KASUGAI Canvas(同居 /canvas/)で3D表示を開く";
+    btn.title = "KASUGAI Canvas で3D表示を開く";
     btn.style.cssText =
       "position:fixed;bottom:14px;left:50%;transform:translateX(-50%);z-index:1500;padding:8px 14px;" +
       "border:0;border-radius:6px;background:#2f7d4f;color:#fff;font-weight:bold;" +
@@ -149,13 +176,18 @@
 
   // Lizmap の UI 構築完了を待つ(uicreated イベント)。なければ DOM 準備で即時。
   function boot() {
-    if (window.lizMap && lizMap.events) {
-      // uicreated は1度だけ発火。既に発火済みでもボタンは表示する
-      lizMap.events.on({
-        uicreated: function () { installButton(); }
-      });
-    }
-    installButton(); // 保険(二重設置は installButton 内で防止)
+    // v7: 先に同居/CDN をプローブしてからメニューを設置する。
+    // リンクの href にベースが必要なため、プローブ完了後にのみ設置する
+    probeBase(function (base) {
+      resolvedBase = base;
+      if (window.lizMap && lizMap.events) {
+        // uicreated は1度だけ発火。既に発火済みでもボタンは表示する
+        lizMap.events.on({
+          uicreated: function () { installButton(); }
+        });
+      }
+      installButton(); // 保険(二重設置は installButton 内で防止)
+    });
   }
 
   if (document.readyState === "loading") {
