@@ -113,3 +113,7 @@ no-cache は「毎回サーバへ再検証」の意味で、ETag により未変
 プラグイン v4: `CANVAS_BASE = "/canvas/v750"`。**今後の更新手順**: (1)stable を更新 (2)`cp -r stable v<版>` で新版本パス作成 (3)プラグインの CANVAS_BASE を書き換えて media/js へ再配置。プラグイン js は Lizmap が mtime クエリを付けるため自動でキャッシュ bust される。
 
 検証: キャッシュ保持ブラウザで lizmap-ui.js transferSize=11182(ネットワーク取得)・t=4s で montpellier 適用・カメラ 43.607/3.881 を確認。
+
+## 2026-01-02 追記3: プラグイン v5 — 左縦バーのネイティブメニュー化
+
+v4 までの右下 floating ボタンは縮尺バー・座標表示・overview と重なっていたため廃止。Lizmap 左の縦バー `#mapmenu ul.nav-list` へ `li.kasugai-canvas.nav-minidock` として挿入する方式に変更(アイコンはインライン SVG の立方体、ツールチップ「Canvas 3D」)。#mapmenu が無い環境では中央下 floating へフォールバック。

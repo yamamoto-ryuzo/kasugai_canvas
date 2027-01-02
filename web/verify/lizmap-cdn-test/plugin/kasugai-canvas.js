@@ -79,12 +79,41 @@
 
   function installButton() {
     if (document.getElementById("kasugai-canvas-btn")) return;
+    // v5: 左の縦バー(#mapmenu)へネイティブメニュー項目として追加する。
+    // 他の縮尺バー・座標表示との重なりを避けるため(右下の floating ボタンは廃止)。
+    // 見つからない場合のみ floating ボタンへフォールバックする
+    var ul = document.querySelector("#mapmenu ul.nav-list");
+    if (ul) {
+      var li = document.createElement("li");
+      li.className = "kasugai-canvas nav-minidock";
+      var a = document.createElement("a");
+      a.id = "kasugai-canvas-btn";
+      a.href = "#";
+      a.setAttribute("rel", "tooltip");
+      a.setAttribute("data-original-title", "Canvas 3D");
+      a.setAttribute("data-placement", "right");
+      a.setAttribute("data-container", "#content");
+      a.title = "KASUGAI Canvas(同居 /canvas/)で3D表示を開く";
+      // Lizmap のアイコンはスプライト CSS 依存のため、自作の立方体 SVG を
+      // インラインで入れる(サイズ・色は既存アイコンに合わせる)
+      a.innerHTML =
+        '<span class="icon" style="display:inline-block;text-align:center;">' +
+        '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#fff" stroke-width="1.6" stroke-linejoin="round" style="vertical-align:middle;">' +
+        '<path d="M12 2 L21 7 L21 17 L12 22 L3 17 L3 7 Z"/>' +
+        '<path d="M12 22 L12 12 L21 7 M12 12 L3 7"/>' +
+        '</svg></span>' +
+        '<span class="menu-title">Canvas 3D</span>';
+      a.onclick = function (e) { e.preventDefault(); openOverlay(); return false; };
+      li.appendChild(a);
+      ul.appendChild(li);
+      return;
+    }
     var btn = document.createElement("button");
     btn.id = "kasugai-canvas-btn";
     btn.textContent = "Canvas 3D";
     btn.title = "KASUGAI Canvas(同居 /canvas/)で3D表示を開く";
     btn.style.cssText =
-      "position:fixed;bottom:14px;right:14px;z-index:1500;padding:8px 14px;" +
+      "position:fixed;bottom:14px;left:50%;transform:translateX(-50%);z-index:1500;padding:8px 14px;" +
       "border:0;border-radius:6px;background:#2f7d4f;color:#fff;font-weight:bold;" +
       "cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.3);";
     btn.onclick = openOverlay;
