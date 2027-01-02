@@ -424,28 +424,56 @@ function bootLizmapFromUrl(api, engine) {
     return;
   }
   const vectorMode = /^(wfs|vector|vectors)$/i.test(String(params.get("lizmap-vector") || "")) ? "wfs" : "wms";
+
+  // 起動ベール: ?lizmap= 起動では初期プロジェクト(東京デモ)が一瞬表示される
+  // のを防ぐため、適用が終わるまで画面全体を覆う。エンジンが初期プロジェクト
+  // 読込をスキップする場合(window.__kasugaiLizmapSkipsInitial)は読込自体も
+  // 走らないが、スキップ未対応エンジンでも表示上は Tokyo を見せない
+  const veil = document.createElement("div");
+  veil.id = "lizmap-boot-veil";
+  veil.style.cssText =
+    "position:fixed;inset:0;z-index:99999;background:#f4f7f8;display:flex;" +
+    "align-items:center;justify-content:center;flex-direction:column;gap:10px;" +
+    "font:14px/1.5 system-ui,sans-serif;color:#37505c;";
+  veil.innerHTML =
+    '<div style="font-size:15px;font-weight:600;">KASUGAI Canvas</div>' +
+    '<div>Lizmap プロジェクトを読み込んでいます…</div>';
+  (document.body || document.documentElement).appendChild(veil);
+  const removeVeil = () => { veil.style.opacity = "0"; veil.style.transition = "opacity .4s"; setTimeout(() => veil.remove(), 450); };
+
   (async () => {
-    // 初期プロジェクト読込の完了を「inspector テキストが 1.5 秒間変化しない」
-    // ことで検出する。単純な非空待ちだと、初期パイプラインが複数回
-    // applyInspector するエンジンで後続適用に上書き負けするため。
-    // テキストが最後に変化してから STABLE_MS 経過したら安定とみなす。
-    const STABLE_MS = 1500;
-    const deadline = Date.now() + 20000;
-    let lastText = null;
-    let lastChange = Date.now();
-    while (Date.now() < deadline) {
-      const cur = String(api.getInspectorText?.() ?? document.querySelector("#inspector-input")?.value ?? "");
-      if (cur !== lastText) { lastText = cur; lastChange = Date.now(); }
-      if (cur.trim() && Date.now() - lastChange >= STABLE_MS) break;
-      await new Promise(r => setTimeout(r, 250));
+    if (window.__kasugaiLizmapSkipsInitial) {
+      // エンジンが初期プロジェクト読込をスキップする場合は inspector への
+      // 競合書込みが存在しないため、安定待ちなしで即時適用できる
+      await new Promise(r => setTimeout(r, 300));
+    } else {
+      // 初期プロジェクト読込の完了を「inspector テキストが 1.5 秒間変化しない」
+      // ことで検出する。単純な非空待ちだと、初期パイプラインが複数回
+      // applyInspector するエンジンで後続適用に上書き負けするため。
+      // テキストが最後に変化してから STABLE_MS 経過したら安定とみなす。
+      const STABLE_MS = 1500;
+      const deadline = Date.now() + 20000;
+      let lastText = null;
+      let lastChange = Date.now();
+      while (Date.now() < deadline) {
+        const cur = String(api.getInspectorText?.() ?? document.querySelector("#inspector-input")?.value ?? "");
+        if (cur !== lastText) { lastText = cur; lastChange = Date.now(); }
+        if (cur.trim() && Date.now() - lastChange >= STABLE_MS) break;
+        await new Promise(r => setTimeout(r, 250));
+      }
+      // 初期適用のレイヤ構築(非同期の後処理)と競合しにくいよう僅かに待つ
+      await new Promise(r => setTimeout(r, 400));
     }
-    // 初期適用のレイヤ構築(非同期の後処理)と競合しにくいよう僅かに待つ
-    await new Promise(r => setTimeout(r, 400));
     try {
       const out = await api.lizmapApply(raw, { vectorMode });
       console.log(`[lizmap-boot] ${engine || "engine"}: applied "${out.title}" (${out.layerCount} layers)`, out.warnings || []);
+      // カメラの flyTo 完了を待たずにベールを開ける(飛行中の描画は正しい
+      // プロジェクトなので見せてよい)。僅かに遅らせレイヤ構築の山を避ける
+      setTimeout(removeVeil, 1200);
     } catch (error) {
       console.warn(`[lizmap-boot] ${engine || "engine"}: 適用に失敗しました`, error);
+      veil.innerHTML = '<div style="color:#a33;">Lizmap プロジェクトの読み込みに失敗しました。コンソールを確認してください。</div>';
+      setTimeout(removeVeil, 4000);
     }
   })();
 }

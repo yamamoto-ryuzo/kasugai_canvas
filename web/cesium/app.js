@@ -234,6 +234,11 @@ let currentProjectId = currentKascUrl
   ? (decodeURIComponent(new URL(currentKascUrl).pathname.split("/").pop() || "")
       .replace(/\.kasc$/i, "") || "kasc")
   : (urlParams.get("project") || "default");
+// ?lizmap= 起動(?kasc=/?project= なし)では初期プロジェクト(東京デモ)を
+// 読み込まない。表示のちらつき防止に加えて読込時間そのものを省き、
+// shared/lizmap-ui.js の bootLizmapFromUrl が安定待ちなしで即時適用できる
+// ようにするためのフラグ。他エンジンでも同じ条件で立てる
+window.__kasugaiLizmapSkipsInitial = !!(urlParams.get("lizmap") && !urlParams.get("kasc") && !urlParams.get("project"));
 // ?project= 読込でローカルアプリ側に無く配信元側へフォールバックした場合の
 // プロジェクト基準URL。通常は null（projectsBaseUrl(currentProjectId) を使う）
 let projectBaseOverride = null;
@@ -1396,6 +1401,13 @@ async function loadInspectorConfig() {
   try {
     // プロジェクト読込ごとの起動時ポータル自動表示を1回に戻す
     portalAutoOpened = false;
+    if (window.__kasugaiLizmapSkipsInitial) {
+      // ?lizmap= 起動: 初期プロジェクトは読まず、bootLizmapFromUrl の
+      // 変換適用だけを待つ。ここで inspector を触ると変換結果を上書き
+      // してしまうため、何も書かずに返す
+      setInspectorStatus("Lizmap プロジェクトを読み込んでいます…");
+      return;
+    }
     const projectId = currentProjectId || "default";
     let staticUrl = currentKascUrl
       || `${projectsBaseUrl(projectId)}kasugai_canvas.kasc`;
